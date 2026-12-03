@@ -120,6 +120,13 @@ export default function OrderDetail() {
   // 否则会出现"照片都拷完了还在改今天要带什么灯"这种无意义且会误导操作记录的动作。
   const planLocked = !['pending_deposit', 'waiting_shoot'].includes(status)
   const paidEnough = (o?.paidAmount ?? 0) >= (o?.totalAmount ?? 0)
+  // 每个阶段看的东西不一样：不要用一套卡片从头摆到尾。
+  const vis = {
+    settle: ['retouch_review', 'pending_balance', 'delivered'].includes(status),
+    files: ['selecting', 'retouch_review'].includes(status),
+    copy: ['copying', 'copied'].includes(status),
+    plan: ['pending_deposit', 'waiting_shoot'].includes(status),
+  }
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
 
@@ -385,8 +392,8 @@ export default function OrderDetail() {
             </div>
           </Widget>
 
-          {/* 2. 交付结算：钱 → 时间 → 链接 → 本地备份 → 清单 */}
-          <Widget
+          {/* 2. 交付结算：钱 → 时间 → 链接 → 本地备份 → 清单（只在交付相关阶段出现） */}
+          {vis.settle ? <Widget
             title="交付结算"
             hint="这一格回答四件事：钱收齐没有、什么时候给的、客户从哪拿、你本地那份在哪"
             right={
@@ -442,10 +449,10 @@ export default function OrderDetail() {
             {!paidEnough && status !== 'cancelled' ? (
               <p className="hint-line">尾款没齐也能先给链接，但「完单」会拦你——这是故意的。</p>
             ) : null}
-          </Widget>
+          </Widget> : null}
 
-          {/* 3. 文件：交付之后不再展示，避免把"交付"当成"传文件" */}
-          <Widget
+          {/* 3. 文件：只在选图与试修阶段出现 */}
+          {vis.files ? <Widget
             title="文件"
             hint="原图不上云：这里只有「待选」「选图结果」「试修」三样，原片留在你电脑上"
             className={status === 'delivered' ? 'is-hidden' : undefined}
@@ -538,7 +545,7 @@ export default function OrderDetail() {
                 e.target.value = ''
               }}
             />
-          </Widget>
+          </Widget> : null}
 
           {/* 3. 沟通（独立小组件） */}
           <Widget
@@ -638,7 +645,7 @@ export default function OrderDetail() {
             </div>
           </Widget>
 
-          <Widget
+          {vis.copy ? <Widget
             title="拷贝与文件夹"
             hint="原片不出你这台电脑，这里只记它在哪"
             right={<Badge tone={o.copyFolder ? 'ok' : 'muted'}>{o.copyFolder ? '已绑定' : '未绑定'}</Badge>}
@@ -653,9 +660,9 @@ export default function OrderDetail() {
                 </Button>
               </div>
             ) : null}
-          </Widget>
+          </Widget> : null}
 
-          <Widget
+          {vis.plan ? <Widget
             title="拍摄计划"
             hint={planLocked ? '拍完了，计划只读；要补记请让店长改' : '客户的需求 & 你要做的事，出一次就够了'}
             right={
@@ -699,7 +706,7 @@ export default function OrderDetail() {
               }}
             />
             <p className="muted-sm">设备清单在手机端「今日出行」里勾：已装包 / 现场可用 / 缺件。</p>
-          </Widget>
+          </Widget> : null}
 
           <Widget title="操作记录">
             <ul className="log-list">
