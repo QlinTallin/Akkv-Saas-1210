@@ -123,6 +123,8 @@ export default function OrderDetail() {
   const planLocked = !['pending_deposit', 'waiting_shoot'].includes(status)
   const paidEnough = (o?.paidAmount ?? 0) >= (o?.totalAmount ?? 0)
   // 每个阶段看的东西不一样：不要用一套卡片从头摆到尾。
+  // 计划/拷贝是这两个阶段的"正事"，占满主窗口；其余阶段用右栏放辅助信息
+  const wideStage = ['waiting_shoot', 'copying', 'copied', 'retouch_review'].includes(status)
   const vis = {
     settle: ['retouch_review', 'pending_balance', 'delivered'].includes(status),
     files: status === 'selecting',
@@ -290,7 +292,7 @@ export default function OrderDetail() {
 
       {msg ? <div className="alert">{msg}</div> : null}
 
-      <div className="widgets">
+      <div className={wideStage ? 'widgets widgets-wide' : 'widgets'}>
         <div className="widgets-main">
           {/* 1. 流程 */}
           <Widget
