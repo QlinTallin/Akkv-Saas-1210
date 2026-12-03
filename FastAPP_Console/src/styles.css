@@ -2510,3 +2510,22 @@ label.check, label.perm-item, .perm-item {
 
 /* 半宽卡里的表不再强撑 860px，否则后几列被推到可视区外 */
 .card .table { min-width: 0; }
+
+/* ---------- 2026-12-03 四连修 ---------- */
+/* 1) 排期：允许收窄，别用硬最小宽度把整页撑开 */
+.sched-week, .week-grid { grid-template-columns: 96px repeat(7, minmax(84px, 1fr)) !important; }
+.sched-cell, .day-cell { min-height: 68px !important; padding: 6px 8px !important; }
+@media (max-width: 1400px) {
+  .sched-week, .week-grid { grid-template-columns: 84px repeat(7, minmax(72px, 1fr)) !important; }
+}
+
+/* 2) 订单展开行：内容贴左但要有内边距，别顶到单元格边上 */
+.table tr.detail > td { padding: 12px 16px 14px !important; }
+.table tr.detail .kv, .table tr.detail .detail-body { padding-left: 0; }
+
+/* 3) 设置里的复选框组：一律"框在左、字紧跟"，横着流，不要一左一右 */
+label:has(> input[type='checkbox']) { display: inline-flex !important; align-items: center !important; justify-content: flex-start !important; gap: 8px !important; }
+.perm-grid, .day-grid, .check-grid { display: flex !important; flex-wrap: wrap !important; gap: 8px 18px !important; justify-content: flex-start !important; }
+
+/* 4) 空状态别占一大块：给最小高度但收一半 */
+.empty, .empty-state { min-height: 96px !important; padding: 18px 16px !important; }
