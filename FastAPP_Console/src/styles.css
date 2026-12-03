@@ -2492,5 +2492,3 @@ label.check, label.perm-item, .perm-item {
 .ellipsis { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 
 /* 计划 / 拷贝 / 试修阶段：主列占满，右栏收到下面 */
-.widgets.widgets-wide { grid-template-columns: minmax(0, 1fr); }
-.widgets.widgets-wide .widgets-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }

@@ -607,6 +607,94 @@ export default function OrderDetail() {
             </Widget>
           ) : null}
 
+          {vis.plan ? <Widget
+            title="拍摄计划"
+            hint={planLocked ? '拍完了，计划只读；要补记请让店长改' : '客户的需求 & 你要做的事，出一次就够了'}
+            right={
+              <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
+                传 PDF
+              </Button>
+            }
+          >
+            {planLocked ? (
+              <p className="plan-note-readonly">{planNote || <span className="muted-sm">没有写计划备注</span>}</p>
+            ) : (
+              <textarea
+                className="input"
+                rows={3}
+                placeholder="今天拍什么、几点到、谁在场"
+                value={planNote}
+                onChange={(e) => setPlanNote(e.target.value)}
+                onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
+              />
+            )}
+            <ul className="file-list">
+              {(data?.files ?? [])
+                .filter((f) => f.kind === 'plan')
+                .map((f) => (
+                  <li key={f.id}>
+                    <a href={f.url} target="_blank" rel="noreferrer">
+                      {f.name}
+                    </a>
+                  </li>
+                ))}
+            </ul>
+            <input
+              ref={planRef}
+              type="file"
+              accept="application/pdf"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) void upload('plan', f)
+                e.target.value = ''
+              }}
+            />
+            <p className="muted-sm">设备清单在手机端「今日出行」里勾：已装包 / 现场可用 / 缺件。</p>
+          </Widget> : null}
+
+          {vis.copy ? <Widget
+            title="拷贝作业"
+            hint="原片不出这台电脑；这里只记它在哪、有没有校验过"
+            right={<Badge tone={o?.copyFolder ? 'ok' : 'muted'}>{o?.copyFolder ? '已绑定' : '未绑定'}</Badge>}
+          >
+            <div className="settle-grid">
+              <div className="settle-cell">
+                <span className="muted-sm">源（存储卡）</span>
+                <b>未检测</b>
+                <span className="muted-sm">需要桌面程序读盘符</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">目标位置</span>
+                <b className="ellipsis">{o?.copyFolder ?? '—'}</b>
+                <span className="muted-sm">按 QTNA-单号-阶段-序号 命名</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">MD5 校验</span>
+                <b>{o?.copyFolder ? '待校验' : '—'}</b>
+                <span className="muted-sm">逐张比对，不一致不合并</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">状态</span>
+                <b>{o?.copiedAt ? '已拷贝' : '待拷贝'}</b>
+                <span className="muted-sm">{o?.copiedAt ? new Date(o.copiedAt).toLocaleString('zh-CN', { hour12: false }) : ''}</span>
+              </div>
+            </div>
+            {!o?.copyFolder ? (
+              <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
+                <Field
+                  label="目标文件夹（今天先手动填，接上桌面端后自动）"
+                  value={folderDraft}
+                  onChange={setFolderDraft}
+                  placeholder="D:\\2026\\1203-CP30\\RAW"
+                />
+                <Button variant="primary" disabled={busy || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
+                  确认已拷贝
+                </Button>
+              </div>
+            ) : null}
+          </Widget> : null}
+
           {/* 3. 沟通（独立小组件） */}
           <Widget
             title="客户沟通"
@@ -705,93 +793,9 @@ export default function OrderDetail() {
             </div>
           </Widget>
 
-          {vis.copy ? <Widget
-            title="拷贝作业"
-            hint="原片不出这台电脑；这里只记它在哪、有没有校验过"
-            right={<Badge tone={o?.copyFolder ? 'ok' : 'muted'}>{o?.copyFolder ? '已绑定' : '未绑定'}</Badge>}
-          >
-            <div className="settle-grid">
-              <div className="settle-cell">
-                <span className="muted-sm">源（存储卡）</span>
-                <b>未检测</b>
-                <span className="muted-sm">需要桌面程序读盘符</span>
-              </div>
-              <div className="settle-cell">
-                <span className="muted-sm">目标位置</span>
-                <b className="ellipsis">{o?.copyFolder ?? '—'}</b>
-                <span className="muted-sm">按 QTNA-单号-阶段-序号 命名</span>
-              </div>
-              <div className="settle-cell">
-                <span className="muted-sm">MD5 校验</span>
-                <b>{o?.copyFolder ? '待校验' : '—'}</b>
-                <span className="muted-sm">逐张比对，不一致不合并</span>
-              </div>
-              <div className="settle-cell">
-                <span className="muted-sm">状态</span>
-                <b>{o?.copiedAt ? '已拷贝' : '待拷贝'}</b>
-                <span className="muted-sm">{o?.copiedAt ? new Date(o.copiedAt).toLocaleString('zh-CN', { hour12: false }) : ''}</span>
-              </div>
-            </div>
-            {!o?.copyFolder ? (
-              <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
-                <Field
-                  label="目标文件夹（今天先手动填，接上桌面端后自动）"
-                  value={folderDraft}
-                  onChange={setFolderDraft}
-                  placeholder="D:\\2026\\1203-CP30\\RAW"
-                />
-                <Button variant="primary" disabled={busy || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
-                  确认已拷贝
-                </Button>
-              </div>
-            ) : null}
-          </Widget> : null}
 
-          {vis.plan ? <Widget
-            title="拍摄计划"
-            hint={planLocked ? '拍完了，计划只读；要补记请让店长改' : '客户的需求 & 你要做的事，出一次就够了'}
-            right={
-              <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
-                传 PDF
-              </Button>
-            }
-          >
-            {planLocked ? (
-              <p className="plan-note-readonly">{planNote || <span className="muted-sm">没有写计划备注</span>}</p>
-            ) : (
-              <textarea
-                className="input"
-                rows={3}
-                placeholder="今天拍什么、几点到、谁在场"
-                value={planNote}
-                onChange={(e) => setPlanNote(e.target.value)}
-                onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
-              />
-            )}
-            <ul className="file-list">
-              {(data?.files ?? [])
-                .filter((f) => f.kind === 'plan')
-                .map((f) => (
-                  <li key={f.id}>
-                    <a href={f.url} target="_blank" rel="noreferrer">
-                      {f.name}
-                    </a>
-                  </li>
-                ))}
-            </ul>
-            <input
-              ref={planRef}
-              type="file"
-              accept="application/pdf"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void upload('plan', f)
-                e.target.value = ''
-              }}
-            />
-            <p className="muted-sm">设备清单在手机端「今日出行」里勾：已装包 / 现场可用 / 缺件。</p>
-          </Widget> : null}
+
+
 
           <Widget title="操作记录">
             <ul className="log-list">
