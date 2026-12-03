@@ -47,3 +47,7 @@ dist-h5/
 发布包/
 归档/
 .Playwright/
+
+# 桌面端构建产物：不进库（1.2GB，换机器重编即可）
+FastAPP_Console/src-tauri/target/
+FastAPP_Console/src-tauri/gen/schemas/
