@@ -42,3 +42,8 @@ _extracted/
 *.aab
 .swc/
 dist-h5/
+
+# 发布包与归档不进版本库（历史包最多几十 MB，Git 里没意义）
+发布包/
+归档/
+.Playwright/
