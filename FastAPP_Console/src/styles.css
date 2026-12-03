@@ -324,7 +324,9 @@ a {
 
 /* ---------- 卡片 ---------- */
 
-.card {
+/* .card 与 .widget 是同一张脸：背景/边框/圆角/阴影/padding 只写这一处 */
+.card,
+.widget {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2105,8 +2107,7 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .widgets { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .widgets-main, .widgets-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
-/* 与 .card 同一张脸：同一个页面里不该有两种卡片 */
-.widget { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 15px 17px; min-width: 0; }
+/* .widget 的卡片外观统一走上面的 .card 公共规则，这里只放内容布局 */
 .widget-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .widget-h h3 { font-size: 13.5px; font-weight: 600; margin: 0; }
 .widget-h p { margin: 3px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
