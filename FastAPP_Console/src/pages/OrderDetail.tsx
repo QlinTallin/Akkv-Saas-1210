@@ -84,6 +84,16 @@ function Widget({
   )
 }
 
+type CardInfo = { letter: string; dcim: string; files: number; bytes: number }
+
+/** Tauri 外壳里的全局对象（withGlobalTauri 打开后才有） */
+function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const w = window as unknown as { __TAURI__?: { core?: { invoke?: (c: string, a?: Record<string, unknown>) => Promise<T> } } }
+  const fn = w.__TAURI__?.core?.invoke
+  if (!fn) return Promise.reject(new Error('NO_TAURI'))
+  return fn(cmd, args)
+}
+
 export default function OrderDetail() {
   const { id = '' } = useParams()
   const [data, setData] = useState<OrderFull | null>(null)
@@ -99,6 +109,38 @@ export default function OrderDetail() {
   const planRef = useRef<HTMLInputElement>(null)
   const retouchRef = useRef<HTMLInputElement>(null)
   const [folderDraft, setFolderDraft] = useState('')
+  const [cards, setCards] = useState<CardInfo[]>([])
+  const [card, setCard] = useState<CardInfo | null>(null)
+  const [scanned, setScanned] = useState(false)
+  const inDesktop = typeof window !== 'undefined' && !!(window as unknown as { __TAURI__?: unknown }).__TAURI__
+
+  /** 扫描插着的存储卡：只有桌面版能读盘，浏览器里给明确提示 */
+  const scanCards = async () => {
+    setScanned(false)
+    try {
+      const list = await tauriInvoke<[string, string, number, number][]>('list_cards')
+      const mapped: CardInfo[] = list.map(([letter, dcim, files, bytes]) => ({ letter, dcim, files, bytes }))
+      setCards(mapped)
+      if (mapped.length === 1) pickCard(mapped[0])
+    } catch (err) {
+      setMsg(err instanceof Error && err.message === 'NO_TAURI' ? '读卡要在桌面版（.exe）里操作' : `扫描失败：${String(err)}`)
+    } finally {
+      setScanned(true)
+    }
+  }
+
+  /** 选中一张卡：带出盘符，并按日期猜一个目标目录 */
+  const pickCard = (c: CardInfo) => {
+    setCard(c)
+    if (!folderDraft.trim()) {
+      const now = new Date()
+      const y = now.getFullYear()
+      const m = `${now.getMonth() + 1}`.padStart(2, '0')
+      const d = `${now.getDate()}`.padStart(2, '0')
+      const who = data?.customer?.nickname ?? '未命名'
+      setFolderDraft(`D:\\${y}\\${m}${d}-${who}\\RAW`)
+    }
+  }
 
   async function load() {
     try {
@@ -662,8 +704,8 @@ export default function OrderDetail() {
             <div className="settle-grid">
               <div className="settle-cell">
                 <span className="muted-sm">源（存储卡）</span>
-                <b>未检测</b>
-                <span className="muted-sm">需要桌面程序读盘符</span>
+                <b>{card ? `${card.letter}: · ${card.files} 张` : '未检测'}</b>
+                <span className="muted-sm">{card ? card.dcim : '点下面的「扫描插着的卡」'}</span>
               </div>
               <div className="settle-cell">
                 <span className="muted-sm">目标位置</span>
@@ -682,9 +724,30 @@ export default function OrderDetail() {
               </div>
             </div>
             {!o?.copyFolder ? (
+              <>
+                <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'center' }}>
+                  <Button disabled={busy || !inDesktop} onClick={() => void scanCards()}>
+                    {inDesktop ? '扫描插着的卡' : '读卡需要桌面版'}
+                  </Button>
+                  {cards.length > 0 ? (
+                    <span className="muted-sm">
+                      {cards.map((c) => (
+                        <button
+                          key={c.letter}
+                          className="chip-btn"
+                          onClick={() => pickCard(c)}
+                          title="用这张卡，并自动填目标文件夹"
+                        >
+                          {c.letter}: {c.files} 张 · {(c.bytes / 1073741824).toFixed(1)} GB
+                        </button>
+                      ))}
+                    </span>
+                  ) : null}
+                  {scanned && cards.length === 0 ? <span className="muted-sm">没找到带 DCIM 的卡</span> : null}
+                </div>
               <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
                 <Field
-                  label="目标文件夹（今天先手动填，接上桌面端后自动）"
+                  label="目标文件夹"
                   value={folderDraft}
                   onChange={setFolderDraft}
                   placeholder="D:\\2026\\1203-CP30\\RAW"
@@ -693,6 +756,7 @@ export default function OrderDetail() {
                   确认已拷贝
                 </Button>
               </div>
+              </>
             ) : null}
           </Widget> : null}
 
