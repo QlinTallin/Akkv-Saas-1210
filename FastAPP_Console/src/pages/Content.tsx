@@ -508,10 +508,10 @@ export function Packages({
                   {yuan(p.price)}
                   {p.price_xiaqi !== null ? ` / 夏七 ${yuan(p.price_xiaqi)}` : ''}
                 </td>
-                <td className="num">
+                <td>
                   {p.duration_min} 分 + {p.buffer_min} 分
                 </td>
-                <td className="num">{p.retouch_count === null ? '按工作室设置' : `${p.retouch_count} 张`}</td>
+                <td>{p.retouch_count === null ? '按工作室设置' : `${p.retouch_count} 张`}</td>
                 <td>{p.active === 1 ? <Badge tone="ok">在架</Badge> : <Badge tone="muted">已下架</Badge>}</td>
                 <td>
                   <div className="row-actions">

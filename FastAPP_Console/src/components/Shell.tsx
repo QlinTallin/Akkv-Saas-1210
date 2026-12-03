@@ -153,9 +153,6 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
           <div className="topbar-right">
             <div className="menu-wrap">
-              <button className="icon-btn" onClick={() => setMenu((v) => !v)} aria-label="设置" title="设置">
-                ⚙
-              </button>
               <button className="icon-btn" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={toggle}>
                 {theme === 'dark' ? '☀' : '☾'}
               </button>
