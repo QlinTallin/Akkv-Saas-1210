@@ -529,7 +529,7 @@ a {
   background: var(--sage);
 }
 
-/* 勾选框：全局 input 设了 width:100%，不单独压回来会变成一个大蓝方块 */
+/* 勾选框尺寸统一在「全局尺寸基线」一节定义，这里只管行内布局 */
 .check {
   display: inline-flex;
   align-items: center;
@@ -537,14 +537,6 @@ a {
   font-size: 13px;
   color: var(--ink2);
   cursor: pointer;
-}
-
-.check input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  margin: 0;
-  accent-color: var(--primary);
 }
 
 /* 文案预览：模拟小程序首页头图那块 */
@@ -648,9 +640,10 @@ a {
 
 .row-actions {
   display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
   align-items: center;
+  justify-content: flex-end;
 }
 
 /* ---------- 表单 ---------- */
@@ -793,25 +786,29 @@ textarea.input:focus {
 
 .table {
   width: 100%;
-  min-width: 860px; /* 窄于此就横向滚动，别把「单人正片」压成竖排字 */
+  min-width: 0; /* 宽表交给卡片 overflow-x 兜底，不再强撑 860px */
   border-collapse: collapse;
   font-size: 13px;
 }
 
-.table th {
+/* 表头与单元格共用一条底边，避免两处各写一次 */
+.table th,
+.table td {
+  border-bottom: 1px solid var(--border);
   text-align: left;
+}
+
+.table th {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.4px;
   padding: 0 10px 8px;
-  border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 
 .table td {
   padding: 9px 10px;
-  border-bottom: 1px solid var(--border);
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -822,6 +819,14 @@ textarea.input:focus {
   white-space: normal;
 }
 
+/* 订单展开行：内容贴左但要有内边距，别顶到单元格边上 */
+.table tr.detail > td { padding: 12px 16px 14px; }
+.table tr.detail .kv, .table tr.detail .detail-body { padding-left: 0; }
+
+/* 长串（订单号、路径、手机号）不许把卡片撑破 */
+.table td,
+.table th { overflow-wrap: anywhere; }
+
 .table tbody tr:last-child td {
   border-bottom: none;
 }
@@ -830,11 +835,16 @@ textarea.input:focus {
   background: var(--surface-2);
 }
 
+/* 文本左、数字右、最后一列（操作列）右对齐且不换行；居中只给显式 .center */
 .table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.table th.center,
+.table td.center { text-align: center; }
+.table th:last-child,
+.table td:last-child { text-align: right; white-space: nowrap; }
 
 /* ---------- 标签 / 徽章 ---------- */
 
@@ -1007,7 +1017,8 @@ textarea.input:focus {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 32px 12px;
+  padding: 18px 16px;
+  min-height: 96px;
   color: var(--muted);
   text-align: center;
 }
@@ -1868,13 +1879,11 @@ body { overflow-x: auto; }
 .pe-field input, .pe-field select { height: 32px; }
 .pe-checks { display: flex; gap: 16px; flex-wrap: wrap; }
 .pe-checks .check { white-space: nowrap; }
-.pe-checks .check input[type='checkbox'] { width: 15px; height: 15px; }
 .pe-hint { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .pe-foot { display: flex; gap: 8px; padding-top: 2px; }
 
-/* 表单里的勾选项：别被 .form-grid 拉成整格、也别让勾选框继承满宽 */
+/* 表单里的勾选项：别被 .form-grid 拉成整格；勾选框尺寸走全局基线 */
 .form-grid .check { flex-direction: row; align-items: center; white-space: nowrap; }
-.check input[type='checkbox'] { width: 15px; height: 15px; flex: 0 0 auto; }
 
 /* 自由布局里非卡片的包裹层（统计行 / 侧栏组）也要能滚，不能撑破格子 */
 .free-inner > div { min-height: 0; overflow: auto; }
@@ -1897,16 +1906,8 @@ body { overflow-x: auto; }
   line-height: 1.5;
 }
 .check:hover { border-color: var(--primary); }
-.check input[type='radio'],
-.check input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  margin: 0;
-  accent-color: var(--primary);
-}
 .check > span { flex: 1 1 auto; min-width: 0; white-space: normal; word-break: break-word; }
-.check > span > em { display: block; margin: 2px 0 0 !important; font-size: 11.5px; }
+.check > span > em { display: block; margin: 2px 0 0; font-size: 11.5px; }
 
 /* 偏好/定价页里的分组行 */
 .check-list { display: flex; flex-direction: column; gap: 8px; }
@@ -2248,13 +2249,7 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .tag-admin { background: var(--primary-soft); color: var(--primary); }
 .tag-off { background: #f3e2e2; color: #a44; }
 .staff-perms { padding: 4px 4px 14px 46px; }
-.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 16px; }
-.perm-item {
-  display: flex; align-items: center; justify-content: flex-start;
-  gap: 8px; min-width: 0; white-space: nowrap;
-  font-size: 13px; color: var(--ink-2); cursor: pointer;
-}
-.perm-item input { margin: 0; flex: 0 0 auto; width: 15px; height: 15px; }
+.perm-item { cursor: pointer; } /* 布局统一走 label:has(> input[type=checkbox]) */
 
 /* 权限勾选：三列等宽，文字不换行（之前复选框和字被挤成两行） */
 
@@ -2275,25 +2270,29 @@ details.adv[open] > summary { margin-bottom: 10px; }
 
 /* ---------- 全局尺寸基线（2026-12-03） ----------
    ① 所有元素按 border-box 算，输入框不再撑出卡片；
-   ② 勾选框/单选框统一 15px，绝不继承输入框的满宽；
-   ③ 勾选行一律"框在左、字在右"紧贴，不许被 space-between 拉开。 */
+   ② 勾选框/单选框统一 15px，绝不继承输入框的满宽（全文件只此一处）；
+   ③ 勾选行一律"框在左、字紧跟"，不许被 space-between 拉开（全文件只此一处）。 */
 *, *::before, *::after { box-sizing: border-box; }
 
-input[type='checkbox'], input[type='radio'] {
-  width: 15px; height: 15px; min-width: 15px; min-height: 15px;
-  flex: 0 0 15px; margin: 0; padding: 0;
-  accent-color: var(--primary); cursor: pointer;
+input[type='checkbox'] {
+  width: 15px; height: 15px; flex: 0 0 15px;
+  margin: 0; padding: 0; cursor: pointer;
+  accent-color: var(--primary);
+}
+input[type='radio'] {
+  width: 15px; height: 15px;
+  margin: 0; padding: 0; cursor: pointer;
+  accent-color: var(--primary);
 }
 
-label.check, label.perm-item, .perm-item {
-  display: inline-flex !important; align-items: center !important;
-  justify-content: flex-start !important; gap: 8px !important;
+label:has(> input[type='checkbox']) {
+  display: inline-flex; align-items: center;
+  justify-content: flex-start; gap: 8px;
   min-width: 0; font-size: 13px; line-height: 1.45;
   color: var(--ink2); white-space: normal;
 }
-.perm-item input[type='checkbox'] { margin-top: 0; }
 
-.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 20px; }
+.perm-grid { display: flex; flex-wrap: wrap; gap: 8px 18px; align-content: flex-start; }
 .perm-item > span { min-width: 0; white-space: normal; }
 
 .card, .widget { overflow-wrap: anywhere; }
@@ -2315,13 +2314,7 @@ label.check, label.perm-item, .perm-item {
 .card .card { margin-top: 16px; }
 
 /* ---------- 表格右侧操作列（2026-12-03） ----------
-   以前 .row-actions 允许换行，td 一窄就变成"修改 / 下架"上下两行，
-   整行高度被撑高、跟表头对不上。这里锁死：不换行、右对齐、按钮压到 28px。 */
-.row-actions {
-  display: flex !important; flex-wrap: nowrap !important;
-  align-items: center; justify-content: flex-end; gap: 6px;
-}
-.table th:last-child, .table td:last-child { white-space: nowrap; text-align: right; }
+   .row-actions 的不换行/右对齐已在通用组件一处定义，这里只压按钮高度。 */
 .table .row-actions .btn, .table .row-actions button.btn {
   padding: 4px 9px; height: 28px; font-size: 12px; line-height: 1;
 }
@@ -2350,20 +2343,13 @@ label.check, label.perm-item, .perm-item {
 /* 表格列宽定死，避免"表头一列、按钮另一列" */
 .price-table th:nth-child(6), .price-table td:nth-child(6) { width: 88px; }
 .price-table th:last-child, .price-table td:last-child { width: 136px; }
-.price-table .row-actions { justify-content: flex-end; }
-
 /* 优惠券表：操作列固定宽度，四个按钮一行排开，不许往左顶 */
 .coupon-table th:last-child, .coupon-table td:last-child { width: 232px; }
-.coupon-table .row-actions { justify-content: flex-end; flex-wrap: nowrap; }
 
 /* 一行里混排"按钮 + 有标签的输入框"时，按钮贴底，跟输入框下沿对齐 */
 .row > .btn, .row > button.btn { align-self: flex-end; }
 
-/* 表头与数据同一套对齐：文本左、数字右、操作列右；不用居中（居中会跟两边都不齐） */
-.table th, .table td { text-align: left; }
-.table th.num, .table td.num { text-align: right; }
-.table th:last-child, .table td:last-child { text-align: right; }
-.table th.center, .table td.center { text-align: center; }
+/* 表格里的徽标/标签按行内块排，别撑成整格 */
 .table td .badge, .table td .tag { display: inline-block; }
 
 /* ============================================================
@@ -2505,28 +2491,3 @@ label.check, label.perm-item, .perm-item {
 /* 卡片里塞了表格时，允许卡片自己横向滚（否则宽表会溢出卡片边界）
    :has() 只在真的含 table 的卡上生效，不影响其它卡 */
 .card:has(> .table), .widget:has(> .table) { overflow-x: auto; }
-
-/* 长串（订单号、路径、手机号）不许把卡片撑破 */
-.table td, .table th { overflow-wrap: anywhere; }
-
-/* 半宽卡里的表不再强撑 860px，否则后几列被推到可视区外 */
-.card .table { min-width: 0; }
-
-/* ---------- 2026-12-03 四连修 ---------- */
-/* 1) 排期：允许收窄，别用硬最小宽度把整页撑开 */
-.sched-week, .week-grid { grid-template-columns: 96px repeat(7, minmax(84px, 1fr)) !important; }
-.sched-cell, .day-cell { min-height: 68px !important; padding: 6px 8px !important; }
-@media (max-width: 1400px) {
-  .sched-week, .week-grid { grid-template-columns: 84px repeat(7, minmax(72px, 1fr)) !important; }
-}
-
-/* 2) 订单展开行：内容贴左但要有内边距，别顶到单元格边上 */
-.table tr.detail > td { padding: 12px 16px 14px !important; }
-.table tr.detail .kv, .table tr.detail .detail-body { padding-left: 0; }
-
-/* 3) 设置里的复选框组：一律"框在左、字紧跟"，横着流，不要一左一右 */
-label:has(> input[type='checkbox']) { display: inline-flex !important; align-items: center !important; justify-content: flex-start !important; gap: 8px !important; }
-.perm-grid, .day-grid, .check-grid { display: flex !important; flex-wrap: wrap !important; gap: 8px 18px !important; justify-content: flex-start !important; }
-
-/* 4) 空状态别占一大块：给最小高度但收一半 */
-.empty, .empty-state { min-height: 96px !important; padding: 18px 16px !important; }
