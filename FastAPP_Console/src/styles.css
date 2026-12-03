@@ -2364,3 +2364,94 @@ label.check, label.perm-item, .perm-item {
 .table th:last-child, .table td:last-child { text-align: right; }
 .table th.center, .table td.center { text-align: center; }
 .table td .badge, .table td .tag { display: inline-block; }
+
+/* ============================================================
+   品牌色板 v2（2026-12-03）—— 替换旧的"沉闷暗红 + 发黄米白"
+   亮色：画布 #F4F6FB / 卡 #FFF / 次级底 #EEF1F7 / 樱绯粉 #C84B70 / 暮夜靛 #4E5D94
+   暗色：画布 #0E1017 / 卡 #171A24 / 次级底 #1F2330 / 樱粉 #F47296 / 靛蓝 #8BA0E6
+   状态：正常 #26936A(#50C898) / 进行中 #C78124(#EBB054) / 警告 #D4465C(#F26D82)
+   ============================================================ */
+:root {
+  --primary: #c84b70;
+  --primary-dark: #a83a5b;
+  --primary-soft: rgba(200, 75, 112, .10);
+  --secondary: #4e5d94;
+
+  --bg: #f4f6fb;
+  --card: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #eef1f7;
+
+  --ink: #181c28;
+  --ink2: #4b5468;
+  --muted: #7b8497;
+  --border: #e3e7f0;
+  --border-strong: #d2d8e4;
+
+  --sage: #26936a;
+  --sage-soft: rgba(38, 147, 106, .10);
+  --lavender: #4e5d94;
+  --lavender-soft: rgba(78, 93, 148, .10);
+  --mist: #4e5d94;
+  --mist-soft: rgba(78, 93, 148, .08);
+
+  --ok: #26936a;
+  --ok-soft: rgba(38, 147, 106, .10);
+  --warn: #c78124;
+  --warn-soft: rgba(199, 129, 36, .12);
+  --danger: #d4465c;
+  --danger-soft: rgba(212, 70, 92, .10);
+  --info: #4e5d94;
+  --info-soft: rgba(78, 93, 148, .08);
+
+  --nav-bg: #ffffff;
+  --nav-ink: #4b5468;
+  --nav-muted: #8a92a3;
+  --nav-active: rgba(200, 75, 112, .10);
+  --shadow: 0 1px 2px rgba(24, 28, 40, .04), 0 8px 20px -12px rgba(24, 28, 40, .10);
+}
+
+:root[data-theme='dark'] {
+  --primary: #f47296;
+  --primary-dark: #ff90ae;
+  --primary-soft: rgba(244, 114, 150, .16);
+  --secondary: #8ba0e6;
+
+  --bg: #0e1017;
+  --card: #171a24;
+  --surface: #171a24;
+  --surface-2: #1f2330;
+
+  --ink: #eef1f8;
+  --ink2: #b9c0d2;
+  --muted: #7c8598;
+  --border: #242a38;
+  --border-strong: #303848;
+
+  --sage: #50c898;
+  --sage-soft: rgba(80, 200, 152, .14);
+  --lavender: #8ba0e6;
+  --lavender-soft: rgba(139, 160, 230, .14);
+  --mist: #8ba0e6;
+  --mist-soft: rgba(139, 160, 230, .12);
+
+  --ok: #50c898;
+  --ok-soft: rgba(80, 200, 152, .14);
+  --warn: #ebb054;
+  --warn-soft: rgba(235, 176, 84, .14);
+  --danger: #f26d82;
+  --danger-soft: rgba(242, 109, 130, .14);
+  --info: #8ba0e6;
+  --info-soft: rgba(139, 160, 230, .12);
+
+  --nav-bg: #141722;
+  --nav-ink: #c3cad9;
+  --nav-muted: #778093;
+  --nav-active: rgba(244, 114, 150, .18);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .30), 0 10px 24px -14px rgba(0, 0, 0, .55);
+}
+
+/* 禁止整行拉伸的空白大卡：卡片按内容宽度收缩，最多占满一列 */
+.grid-4 > .stat, .grid-3 > .stat { width: 100%; }
+.card-title + .row { margin-top: 2px; }
+.card:has(> .empty-inline) { min-height: 0; }
