@@ -2455,3 +2455,14 @@ label.check, label.perm-item, .perm-item {
 .grid-4 > .stat, .grid-3 > .stat { width: 100%; }
 .card-title + .row { margin-top: 2px; }
 .card:has(> .empty-inline) { min-height: 0; }
+
+/* 计划冻结后的只读展示 */
+.plan-note-readonly {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}

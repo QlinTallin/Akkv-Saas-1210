@@ -116,6 +116,9 @@ export default function OrderDetail() {
 
   const o = data?.order
   const status = o?.status ?? 'pending_deposit'
+  // 计划是"拍之前"的东西：一旦点过"已拍完"（copying 及之后），计划就该冻结，
+  // 否则会出现"照片都拷完了还在改今天要带什么灯"这种无意义且会误导操作记录的动作。
+  const planLocked = !['pending_deposit', 'waiting_shoot'].includes(status)
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
 
@@ -593,21 +596,25 @@ export default function OrderDetail() {
 
           <Widget
             title="拍摄计划"
-            hint="客户的需求 & 你要做的事，出一次就够了"
+            hint={planLocked ? '拍完了，计划只读；要补记请让店长改' : '客户的需求 & 你要做的事，出一次就够了'}
             right={
-              <Button disabled={busy} onClick={() => planRef.current?.click()}>
+              <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
                 传 PDF
               </Button>
             }
           >
-            <textarea
-              className="input"
-              rows={3}
-              placeholder="今天拍什么、几点到、谁在场"
-              value={planNote}
-              onChange={(e) => setPlanNote(e.target.value)}
-              onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
-            />
+            {planLocked ? (
+              <p className="plan-note-readonly">{planNote || <span className="muted-sm">没有写计划备注</span>}</p>
+            ) : (
+              <textarea
+                className="input"
+                rows={3}
+                placeholder="今天拍什么、几点到、谁在场"
+                value={planNote}
+                onChange={(e) => setPlanNote(e.target.value)}
+                onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
+              />
+            )}
             <ul className="file-list">
               {(data?.files ?? [])
                 .filter((f) => f.kind === 'plan')
