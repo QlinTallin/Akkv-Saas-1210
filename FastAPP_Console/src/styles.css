@@ -2496,8 +2496,10 @@ label.check, label.perm-item, .perm-item {
 /* ---------------- 尺寸下限与小屏溢出（2026-12-03） ----------------
    一条原则：卡片先给足最小高度，宁可整页滚，也不要在卡片里再套一层滚动条。
    自由布局里的时间线/表格卡最容易被压扁，所以单独兜一个下限。 */
-.free-inner > .card, .free-inner > .rail-card { min-height: 420px; }
-.free-inner > .card.stat, .free-inner > .card:has(.stat-value) { min-height: 132px; }
+.free-inner > .card, .free-inner > .rail-card { min-height: clamp(200px, 38vh, 460px); }
+.free-inner > .card.stat, .free-inner > .card:has(.stat-value) { min-height: 120px; }
+/* 窗口变矮/变窄时卡片跟着缩，而不是固定 420 再把内容挤进内层滚动条 */
+@media (max-height: 820px) { .free-inner > .card, .free-inner > .rail-card { min-height: clamp(180px, 34vh, 380px); } }
 
 /* 卡片里塞了表格时，允许卡片自己横向滚（否则宽表会溢出卡片边界）
    :has() 只在真的含 table 的卡上生效，不影响其它卡 */
