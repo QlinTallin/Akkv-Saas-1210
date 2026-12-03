@@ -3,7 +3,8 @@ import { useAuth } from '../auth'
 import { ApiError, api, getToken, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
 import { Button, Card, Field } from '../ui'
 import { useTheme } from '../theme'
-import { clearLocalCache, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
+import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
+import { BackdropSettings } from '../components/BackdropSettings'
 
 /**
  * 设置页：分两层摆，别混。
@@ -141,7 +142,8 @@ export default function AppSettings() {
   }
 
   async function savePrefs(patch: UserPrefs) {
-    const next = { ...prefs, ...patch }
+    // 用整份缓存合并：壁纸等 setPref 写过的东西不能被这里覆盖掉
+    const next = { ...allPrefs(), ...patch }
     setPrefs(next)
     try {
       await api.savePrefs(next)
@@ -321,6 +323,8 @@ export default function AppSettings() {
           <Button variant={theme === 'dark' ? 'primary' : undefined} onClick={() => setTheme('dark')}>深色</Button>
         </div>
       </Card>
+
+      <BackdropSettings />
 
       <Card>
         <div className="card-title">订单列表怎么展示</div>

@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { Backdrop } from './components/Backdrop'
 import { Shell } from './components/Shell'
 import { isStaff, useAuth } from './auth'
 import Login from './pages/Login'
@@ -33,24 +34,28 @@ function page(element: JSX.Element) {
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/" element={page(<Dashboard />)} />
-      <Route path="/orders" element={page(<Orders />)} />
-      <Route path="/schedule" element={page(<Schedule />)} />
-      <Route path="/photos" element={page(<Photos />)} />
-      <Route path="/settings" element={page(<AppSettings />)} />
-      <Route path="/coupons" element={page(<Coupons />)} />
-      <Route path="/content" element={page(<Content />)} />
-      <Route path="/analytics" element={page(<Analytics />)} />
-      <Route path="/pricebook" element={page(<PriceBook />)} />
-      <Route path="/devices" element={page(<Devices />)} />
-      <Route path="/pricing" element={page(<Pricing />)} />
-      <Route path="/orders/:id" element={page(<OrderDetail />)} />
-      <Route path="/backfill" element={page(<Backfill />)} />
-      <Route path="/staff" element={page(<Staff />)} />
-      <Route path="/prefs" element={page(<Preferences />)} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      {/* 背景层在最底下（z-index:0），内容容器 .shell/.login-wrap 提到 z-index:1 保证可点 */}
+      <Backdrop />
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/" element={page(<Dashboard />)} />
+        <Route path="/orders" element={page(<Orders />)} />
+        <Route path="/schedule" element={page(<Schedule />)} />
+        <Route path="/photos" element={page(<Photos />)} />
+        <Route path="/settings" element={page(<AppSettings />)} />
+        <Route path="/coupons" element={page(<Coupons />)} />
+        <Route path="/content" element={page(<Content />)} />
+        <Route path="/analytics" element={page(<Analytics />)} />
+        <Route path="/pricebook" element={page(<PriceBook />)} />
+        <Route path="/devices" element={page(<Devices />)} />
+        <Route path="/pricing" element={page(<Pricing />)} />
+        <Route path="/orders/:id" element={page(<OrderDetail />)} />
+        <Route path="/backfill" element={page(<Backfill />)} />
+        <Route path="/staff" element={page(<Staff />)} />
+        <Route path="/prefs" element={page(<Preferences />)} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </>
   )
 }

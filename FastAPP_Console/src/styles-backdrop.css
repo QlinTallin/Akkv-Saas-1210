@@ -1,0 +1,271 @@
+/* ============================================================================
+   背景与毛玻璃（0.2.0 新增）
+   ----------------------------------------------------------------------------
+   铁律：不开壁纸时这一层必须什么都不改变。
+   所以所有玻璃样式都挂在 :root[data-backdrop='on'] 下面 —— Backdrop 组件只在
+   真的挂上背景（图片/视频有 URL、或纯色）时才给 <html> 加这个属性。
+   变量由 Backdrop.tsx 写在 documentElement 内联样式上：
+     --bd-blur  玻璃模糊半径（px）
+     --bd-dim   壁纸底色遮罩（0–1）
+     --glass-alpha 卡片/侧栏/顶栏的半透明底色（0.40–1.00）
+   ========================================================================== */
+
+/* —— 背景层：固定在 z-index:0，内容容器抬到 z-index:1 保证可点 —— */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #0d0e12;
+}
+
+.backdrop-media {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 黑色遮罩压在壁纸之上、所有 UI 之下 */
+.backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, var(--bd-dim, 0.25));
+}
+
+/* 整个 app 内容容器（登录页同样）都在背景层之上；position:relative 不改变任何布局 */
+.shell,
+.login-wrap {
+  position: relative;
+  z-index: 1;
+}
+
+/* —— 玻璃配色：浅色主题用暖白，深色主题用暖黑；边框是发丝高光 —— */
+:root {
+  --glass-rgb: 255, 253, 249;
+  --glass-border: rgba(255, 255, 255, 0.55);
+}
+
+:root[data-theme='dark'] {
+  --glass-rgb: 26, 27, 22;
+  --glass-border: rgba(255, 255, 255, 0.12);
+}
+
+/* —— 毛玻璃只在开启壁纸时生效 ——
+   :not(.stat) 是为了不盖掉统计卡左侧 3px 的色调条（.stat.sage 等）。 */
+:root[data-backdrop='on'] .card,
+:root[data-backdrop='on'] .widget,
+:root[data-backdrop='on'] .rail-card,
+:root[data-backdrop='on'] .sidebar,
+:root[data-backdrop='on'] .topbar {
+  background: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
+  -webkit-backdrop-filter: blur(var(--bd-blur, 16px)) saturate(140%);
+  backdrop-filter: blur(var(--bd-blur, 16px)) saturate(140%);
+}
+
+:root[data-backdrop='on'] .card:not(.stat),
+:root[data-backdrop='on'] .widget,
+:root[data-backdrop='on'] .rail-card,
+:root[data-backdrop='on'] .sidebar,
+:root[data-backdrop='on'] .topbar {
+  border-color: var(--glass-border);
+}
+
+/* 顶栏/侧栏在玻璃下面要能透出壁纸，否则固定底色会把它盖死 */
+:root[data-backdrop='on'] .topbar {
+  background: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
+}
+
+/* 下拉/输入框在玻璃卡里仍是实底的，不然字会糊在照片上 */
+:root[data-backdrop='on'] .input,
+:root[data-backdrop='on'] select,
+:root[data-backdrop='on'] textarea {
+  background: var(--card);
+}
+
+/* ============================================================================
+   设置页「外观与壁纸」折叠区块
+   结构：.wp-card（Card，去掉默认内边距）
+         ├─ button.wp-head        外层标题行（默认折叠）
+         └─ .wp-body
+              └─ .wp-blocks        竖排的可折叠小块
+                   └─ .wp-block
+                        ├─ button.wp-block-head
+                        └─ .wp-cols   展开时内部横向两列
+   ========================================================================== */
+.wp-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.wp-head,
+.wp-block-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wp-head {
+  padding: 15px 18px;
+}
+
+.wp-head:hover,
+.wp-block-head:hover {
+  background: rgba(128, 128, 128, 0.07);
+}
+
+.wp-head-t {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.wp-head-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wp-chev {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.wp-body {
+  padding: 0 18px 16px;
+}
+
+.wp-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wp-block {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(128, 128, 128, 0.045);
+  overflow: hidden;
+}
+
+.wp-block-head {
+  padding: 10px 12px;
+}
+
+.wp-block-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.wp-block-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 展开的小块内部：横向两列 —— 设置页纵向已经很长，别再一列到底 */
+.wp-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px 24px;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 980px) {
+  .wp-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wp-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wp-kind {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.wp-kind:hover {
+  border-color: var(--primary);
+}
+
+.wp-kind.active {
+  border-color: var(--primary);
+  background: rgba(169, 78, 102, 0.14);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.wp-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.wp-color input[type='color'] {
+  width: 36px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+/* 真正的 <input type=file> 必须存在（点击按钮再触发它），但不露脸 */
+.wp-file-input {
+  display: none;
+}
+
+.wp-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wp-range {
+  width: 100%;
+  margin: 2px 0;
+  accent-color: var(--primary);
+}
+
+.wp-card .field-hint {
+  line-height: 1.5;
+}
+
+.wp-warn {
+  color: var(--danger);
+}

@@ -52,6 +52,11 @@ export function getPref<T>(key: string, fallback: T): T {
   return (v as T) ?? fallback
 }
 
+/** 当前整份偏好快照（只读用）。设置页保存局部补丁时用它合并，避免覆盖 setPref 刚写进去的键。 */
+export function allPrefs(): UserPrefs {
+  return { ...cache }
+}
+
 export function setPref(key: string, value: unknown): void {
   cache = { ...cache, [key]: value }
   persistLocal()
