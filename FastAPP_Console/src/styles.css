@@ -2492,3 +2492,16 @@ label.check, label.perm-item, .perm-item {
 .ellipsis { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 
 /* 计划 / 拷贝 / 试修阶段：主列占满，右栏收到下面 */
+
+/* ---------------- 尺寸下限与小屏溢出（2026-12-03） ----------------
+   一条原则：卡片先给足最小高度，宁可整页滚，也不要在卡片里再套一层滚动条。
+   自由布局里的时间线/表格卡最容易被压扁，所以单独兜一个下限。 */
+.free-inner > .card, .free-inner > .rail-card { min-height: 420px; }
+.free-inner > .card.stat, .free-inner > .card:has(.stat-value) { min-height: 132px; }
+
+/* 卡片里塞了表格时，允许卡片自己横向滚（否则宽表会溢出卡片边界）
+   :has() 只在真的含 table 的卡上生效，不影响其它卡 */
+.card:has(> .table), .widget:has(> .table) { overflow-x: auto; }
+
+/* 长串（订单号、路径、手机号）不许把卡片撑破 */
+.table td, .table th { overflow-wrap: anywhere; }
