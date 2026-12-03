@@ -1,0 +1,75 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { api } from '@/api'
+import { setUnauthorizedHandler } from '@/api/http'
+import type { Me } from '@/api/types'
+import { clearSession, getToken, loadApiBase, setSession } from '@/lib/storage'
+
+interface AuthValue {
+  user: Me | null
+  ready: boolean
+  isStaff: boolean
+  login: (phone: string, code: string) => Promise<Me>
+  logout: () => Promise<void>
+  refresh: () => Promise<void>
+}
+
+const AuthContext = createContext<AuthValue | null>(null)
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<Me | null>(null)
+  const [ready, setReady] = useState(false)
+
+  const logout = useCallback(async () => {
+    await clearSession()
+    setUser(null)
+  }, [])
+
+  const refresh = useCallback(async () => {
+    const token = await getToken()
+    if (!token) {
+      setUser(null)
+      return
+    }
+    try {
+      setUser(await api.me())
+    } catch {
+      await clearSession()
+      setUser(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      await loadApiBase()
+      await refresh()
+      setReady(true)
+    })()
+    setUnauthorizedHandler(() => {
+      void logout()
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [refresh, logout])
+
+  const login = useCallback(async (phone: string, code: string) => {
+    const res = await api.phoneLogin(phone, code)
+    if (res.user.role === 'customer') {
+      throw new Error('这是客户账号，请用工作室的管理员或摄影师手机号登录')
+    }
+    await setSession(res.token, res.user)
+    setUser(res.user)
+    return res.user
+  }, [])
+
+  const value = useMemo<AuthValue>(
+    () => ({ user, ready, isStaff: !!user && user.role !== 'customer', login, logout, refresh }),
+    [user, ready, login, logout, refresh],
+  )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+export function useAuth(): AuthValue {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth 必须在 AuthProvider 内使用')
+  return ctx
+}

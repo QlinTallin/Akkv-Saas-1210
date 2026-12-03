@@ -1,0 +1,430 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { requireAuth } from '../auth'
+import { exec, one, query, tx } from '../db'
+import { ApiError, h, ok } from '../http'
+import { newId, newOrderNo } from '../lib/id'
+import { mapOrder, type OrderRow } from '../lib/mappers'
+import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
+import { assertTransition, type OrderStatus } from '../lib/order-status'
+import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
+import { bookSlot, releaseSlot } from '../services/schedule'
+import { buildPayParams, createJsapiPrepay, isWxpayConfigured } from '../lib/wxpay'
+
+export const ordersRouter = Router()
+
+const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type, package_id, package_name,
+  package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
+  scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
+  contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note, created_at, updated_at`
+
+async function loadOrder(id: string): Promise<OrderRow | null> {
+  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+}
+
+async function loadDepositRule(): Promise<DepositRule> {
+  const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
+  if (!row) return { rate: 0.3, minDepositCents: 5000 }
+  const raw = typeof row.v === 'string' ? JSON.parse(row.v) : row.v
+  const o = (raw ?? {}) as { depositRate?: number; minDepositCents?: number }
+  return {
+    rate: typeof o.depositRate === 'number' ? o.depositRate : 0.3,
+    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 5000,
+  }
+}
+
+function isMerchant(role: string): boolean {
+  return role === 'admin' || role === 'photographer'
+}
+
+// ------------------------------------------------------------
+// GET /api/orders?status=xxx —— 我的订单
+// ------------------------------------------------------------
+ordersRouter.get(
+  '/',
+  requireAuth,
+  h(async (req, res) => {
+    const status = String(req.query.status ?? '').trim()
+    const params: unknown[] = [req.user!.id]
+    let sql = `SELECT ${ORDER_FIELDS} FROM orders WHERE user_id = ?`
+    if (status) {
+      sql += ' AND status = ?'
+      params.push(status)
+    }
+    sql += ' ORDER BY created_at DESC LIMIT 100'
+    const rows = await query<OrderRow>(sql, params)
+    ok(res, rows.map(mapOrder))
+  }),
+)
+
+// ------------------------------------------------------------
+// GET /api/orders/:id
+// ------------------------------------------------------------
+ordersRouter.get(
+  '/:id',
+  requireAuth,
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
+      throw ApiError.forbidden('无权查看这个订单', 'NOT_ORDER_OWNER')
+    }
+    ok(res, mapOrder(order))
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders —— 创建订单
+// 重点：金额一律服务端重算，不信前端传来的数字
+// ------------------------------------------------------------
+const createSchema = z.object({
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  serviceType: z.enum(['zhengpian', 'changzhao']),
+  packageId: z.string().min(1),
+  guestCount: z.number().int().min(1).max(30),
+  scheduledDate: z.string(),
+  slotStart: z.string().regex(/^\d{2}:\d{2}$/),
+  slotEnd: z.string().regex(/^\d{2}:\d{2}$/),
+  locationType: z.enum(['outdoor', 'comic_con']),
+  locationDetail: z.string().max(255).default(''),
+  contactName: z.string().min(1).max(32),
+  contactPhone: z.string().regex(/^1[3-9]\d{9}$/, '手机号格式不正确'),
+  contactWechat: z.string().max(64).optional(),
+  couponId: z.string().optional(),
+  note: z.string().max(500).optional(),
+})
+
+ordersRouter.post(
+  '/',
+  requireAuth,
+  h(async (req, res) => {
+    const input = createSchema.parse(req.body)
+    if (!isDate(input.scheduledDate)) throw ApiError.badRequest('拍摄日期格式不正确', 'BAD_DATE')
+    if (input.scheduledDate < todayStr()) throw ApiError.badRequest('不能预约过去的日期', 'DATE_IN_PAST')
+
+    const pkg = await one<
+      {
+        id: string
+        name: string
+        price: number
+        price_xiaqi: number | null
+        per_person: number
+        min_guests: number
+        service_type: string
+        active: number
+        duration_min: number | null
+        buffer_min: number | null
+      }
+    >(
+      'SELECT id, name, price, price_xiaqi, per_person, min_guests, service_type, active, duration_min, buffer_min FROM packages WHERE id = ? LIMIT 1',
+      [input.packageId],
+    )
+    if (!pkg || pkg.active !== 1) throw ApiError.notFound('套餐不存在或已下架', 'PACKAGE_NOT_FOUND')
+    if (pkg.service_type !== input.serviceType) {
+      throw ApiError.badRequest('套餐类型与接单类型不一致', 'SERVICE_TYPE_MISMATCH')
+    }
+    if (pkg.per_person === 1 && input.guestCount < pkg.min_guests) {
+      throw ApiError.badRequest(`这个套餐至少 ${pkg.min_guests} 人起`, 'MIN_GUESTS')
+    }
+    if (pkg.per_person !== 1 && input.guestCount > 1 && pkg.service_type === 'zhengpian') {
+      throw ApiError.badRequest('该套餐不支持多人，请选择团片套餐', 'NOT_PER_PERSON')
+    }
+
+    const subtotal = subtotalOf(
+      { price: pkg.price, priceXiaqi: pkg.price_xiaqi, perPerson: pkg.per_person === 1 },
+      input.photographer,
+      input.guestCount,
+    )
+
+    // 优惠券：必须是本人未用、未过期、且适用于本单
+    let discount = 0
+    let usedCouponId: string | null = null
+    if (input.couponId) {
+      const uc = await one<
+        { id: string; status: string; coupon_id: string }
+      >('SELECT id, status, coupon_id FROM user_coupons WHERE user_id = ? AND coupon_id = ? LIMIT 1', [
+        req.user!.id,
+        input.couponId,
+      ])
+      if (!uc) throw ApiError.badRequest('优惠券不存在', 'COUPON_NOT_FOUND')
+      if (uc.status === 'used') throw ApiError.conflict('这张券已经用过了', 'COUPON_USED')
+      const coupon = await one<
+        { id: string; type: 'amount' | 'percent'; value: number; min_amount: number; target_type: string; valid_to: string }
+      >('SELECT id, type, value, min_amount, target_type, valid_to FROM coupons WHERE id = ? LIMIT 1', [input.couponId])
+      if (!coupon) throw ApiError.badRequest('优惠券不存在', 'COUPON_NOT_FOUND')
+      if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
+      if (coupon.target_type !== 'all' && coupon.target_type !== input.serviceType) {
+        throw ApiError.badRequest('这张券不适用于当前套餐', 'COUPON_NOT_APPLICABLE')
+      }
+      discount = couponDiscount(
+        { id: coupon.id, type: coupon.type, value: coupon.value, minAmount: coupon.min_amount },
+        subtotal,
+      )
+      if (discount <= 0) throw ApiError.badRequest('未满足用券门槛', 'COUPON_THRESHOLD')
+      usedCouponId = coupon.id
+    }
+
+    const amounts = calcAmounts(subtotal, discount, await loadDepositRule())
+    const orderId = newId()
+    const orderNo = newOrderNo()
+
+    await tx(async (conn) => {
+      // 先占时段再插单：两个人同时点"提交"，第二个人会在这里被拦住
+      await bookSlot(conn, {
+        date: input.scheduledDate,
+        photographer: input.photographer,
+        slotStart: input.slotStart,
+        slotEnd: input.slotEnd,
+        durationMin: pkg.duration_min ?? 120,
+        bufferMin: pkg.buffer_min ?? 30,
+      })
+
+      await conn.query(
+        `INSERT INTO orders (
+          id, order_no, user_id, photographer, status, service_type, package_id, package_name, package_price,
+          guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
+          scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail,
+          contact_name, contact_phone, contact_wechat, coupon_id, note
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          orderId,
+          orderNo,
+          req.user!.id,
+          input.photographer,
+          'pending_deposit',
+          input.serviceType,
+          pkg.id,
+          pkg.name,
+          pkg.price,
+          input.guestCount,
+          amounts.total,
+          amounts.deposit,
+          amounts.balance,
+          amounts.discount,
+          input.scheduledDate,
+          input.slotStart,
+          input.slotEnd,
+          // 手排时段时，客户选的 slotEnd - slotStart 才是这场真正占的时长
+          Math.max(0, minutesOf(input.slotEnd) - minutesOf(input.slotStart)) || (pkg.duration_min ?? 0),
+          pkg.buffer_min ?? 0,
+          input.locationType,
+          input.locationDetail ?? '',
+          input.contactName,
+          input.contactPhone,
+          input.contactWechat ?? null,
+          usedCouponId,
+          input.note ?? null,
+        ],
+      )
+
+      if (usedCouponId) {
+        await conn.query('UPDATE user_coupons SET status = ?, used_at = NOW(), order_id = ? WHERE user_id = ? AND coupon_id = ?', [
+          'used',
+          req.user!.id,
+          orderId,
+          usedCouponId,
+        ])
+      }
+
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+        newId(),
+        orderId,
+        'create',
+        req.user!.id,
+        JSON.stringify({ total: amounts.total, deposit: amounts.deposit, discount: amounts.discount }),
+      ])
+    })
+
+    const created = await loadOrder(orderId)
+    ok(res, mapOrder(created!))
+  }),
+)
+
+// ------------------------------------------------------------
+// PATCH /api/orders/:id —— 客户只能改备注 / 取消
+// ------------------------------------------------------------
+const patchSchema = z.object({
+  note: z.string().max(500).optional(),
+  status: z.literal('cancelled').optional(),
+})
+
+ordersRouter.patch(
+  '/:id',
+  requireAuth,
+  h(async (req, res) => {
+    const patch = patchSchema.parse(req.body ?? {})
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能修改自己的订单', 'NOT_ORDER_OWNER')
+
+    if (patch.status === 'cancelled') {
+      const from = order.status as OrderStatus
+      assertTransition(from, 'cancelled', 'customer')
+      // 拍摄前 3 天内取消提示（产品规则在 policies 里写明了，这里只做拦截说明）
+      const daysToShoot = diffDays(order.scheduled_date, todayStr())
+      if (from === 'waiting_shoot' && daysToShoot >= 0 && daysToShoot < 3) {
+        // 不硬拦，交给商家决定退款，但记一条日志方便回溯
+        await exec('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+          newId(),
+          id,
+          'cancel_within_3_days',
+          req.user!.id,
+          JSON.stringify({ daysToShoot }),
+        ])
+      }
+      await tx(async (conn) => {
+        await conn.query('UPDATE orders SET status = ? WHERE id = ?', ['cancelled', id])
+        // 券退回、时段释放：这两件事任何一件漏了都会产生"占着不用的档期"
+        await conn.query(
+          'UPDATE user_coupons SET status = ?, used_at = NULL, order_id = NULL WHERE order_id = ? AND status = ?',
+          ['unused', id, 'used'],
+        )
+      })
+      await releaseSlot(order.scheduled_date, order.photographer, order.slot_start)
+      await exec('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
+        newId(),
+        id,
+        'cancel',
+        req.user!.id,
+      ])
+    }
+
+    if (patch.note !== undefined) {
+      await exec('UPDATE orders SET note = ? WHERE id = ?', [patch.note, id])
+    }
+
+    const updated = await loadOrder(id)
+    ok(res, mapOrder(updated!))
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders/:id/pay { stage: 'deposit' | 'balance' }
+// ------------------------------------------------------------
+ordersRouter.post(
+  '/:id/pay',
+  requireAuth,
+  h(async (req, res) => {
+    const { stage } = z.object({ stage: z.enum(['deposit', 'balance']) }).parse(req.body)
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能支付自己的订单', 'NOT_ORDER_OWNER')
+
+    if (stage === 'deposit' && order.status !== 'pending_deposit') {
+      throw ApiError.conflict('当前状态不需要支付定金', 'STAGE_CLOSED')
+    }
+    if (stage === 'balance' && order.status !== 'pending_balance') {
+      throw ApiError.conflict('当前状态不需要支付尾款', 'STAGE_CLOSED')
+    }
+
+    const amount = stage === 'deposit' ? order.deposit_amount : order.balance_amount
+    if (amount <= 0) throw ApiError.conflict('应付款为 0，无需支付', 'NOTHING_TO_PAY')
+
+    const user = await one<{ openid: string | null }>('SELECT openid FROM users WHERE id = ? LIMIT 1', [order.user_id])
+    if (!user?.openid) {
+      throw ApiError.badRequest('当前账号不是微信登录，无法在线支付；请用微信登录或让商家线下收款', 'PAY_NEED_WECHAT_LOGIN')
+    }
+    if (!isWxpayConfigured()) {
+      throw new ApiError(
+        503,
+        '微信支付未配置。内网测试请让商家端用「确认线下收款」把订单推进到下一状态。',
+        'PAY_NOT_CONFIGURED',
+      )
+    }
+
+    const existed = await one<{ status: string }>('SELECT status FROM payments WHERE order_id = ? AND stage = ? LIMIT 1', [
+      id,
+      stage,
+    ])
+    if (existed?.status === 'paid') throw ApiError.conflict('这一笔已经支付过了', 'ALREADY_PAID')
+
+    const prepay = await createJsapiPrepay({
+      openid: user.openid,
+      outTradeNo: `${order.order_no}${stage === 'deposit' ? 'D' : 'B'}`.slice(0, 32),
+      description: `${order.package_name}${stage === 'deposit' ? '定金' : '尾款'}`,
+      amountCents: amount,
+    })
+
+    const paymentId = newId()
+    await exec(
+      `INSERT INTO payments (id, order_id, stage, amount, provider, status, prepay_id)
+       VALUES (?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE prepay_id = VALUES(prepay_id), amount = VALUES(amount), status = 'created'`,
+      [paymentId, id, stage, amount, 'wechat', 'created', prepay.prepayId],
+    )
+
+    ok(res, buildPayParams(prepay.prepayId))
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders/:id/feedback —— 客户提修改意见（返修通道）
+// 与"聊天"分开：这是正式的一次返修诉求，会累加 revision_count，
+// 摄影按次数收费（默认前三次免费）。完单时这些内容一并清理。
+// ------------------------------------------------------------
+ordersRouter.post(
+  '/:id/feedback',
+  requireAuth,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const body = z
+      .object({
+        body: z.string().trim().min(1).max(1000),
+        stage: z.enum(['brief', 'prepare', 'shoot', 'retouch', 'deliver', 'after']).default('retouch'),
+      })
+      .parse(req.body)
+
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能对自己的订单提意见', 'NOT_ORDER_OWNER')
+    if (order.status === 'delivered' || order.status === 'cancelled') {
+      throw ApiError.conflict('订单已结束，不能再提修改意见', 'ORDER_CLOSED')
+    }
+
+    await tx(async (conn) => {
+      await conn.query(
+        'INSERT INTO order_messages (id, order_id, stage, sender, body, created_by) VALUES (?,?,?,?,?,?)',
+        [newId(), id, body.stage, 'customer', body.body, req.user!.id],
+      )
+      await conn.query('UPDATE orders SET revision_count = revision_count + 1 WHERE id = ?', [id])
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
+        newId(),
+        id,
+        'revision_request',
+        req.user!.id,
+      ])
+    })
+
+    const updated = await loadOrder(id)
+    ok(res, mapOrder(updated!))
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders/:id/retouch-confirm —— 客户确认试修图
+// ------------------------------------------------------------
+ordersRouter.post(
+  '/:id/retouch-confirm',
+  requireAuth,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能确认自己的订单', 'NOT_ORDER_OWNER')
+
+    assertTransition(order.status as OrderStatus, 'pending_balance', 'customer')
+    await tx(async (conn) => {
+      await conn.query('UPDATE orders SET status = ?, paid_amount = paid_amount WHERE id = ?', ['pending_balance', id])
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
+        newId(),
+        id,
+        'retouch_confirm',
+        req.user!.id,
+      ])
+    })
+    const updated = await loadOrder(id)
+    ok(res, mapOrder(updated!))
+  }),
+)

@@ -1,0 +1,650 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import {
+  api,
+  type AdminAction,
+  type OrderFile,
+  type OrderFull,
+  type OrderStage,
+} from '../api'
+import { Badge, Button, Empty, STATUS_META, yuan } from '../ui'
+
+/**
+ * 订单详情：一屏一组「小组件」，全站同一套卡片语言。
+ *
+ * 为什么拆组件而不是分 tab：
+ * 交付这件事本来就是几件并列的事（流程 / 文件 / 沟通 / 客户 / 金额 / 拷贝目录），
+ * 塞进 tab 就等于强迫人来回切。每个组件自己解决一件事，出错时也一眼看得出是哪一块。
+ */
+
+const STAGE_LABEL: Record<OrderStage, string> = {
+  brief: '需求',
+  prepare: '准备',
+  shoot: '拍摄',
+  retouch: '修图',
+  deliver: '交付',
+  after: '售后',
+}
+
+/** 八步流程：与后端 FLOW_STEPS 一致 */
+const FLOW: { key: string; label: string }[] = [
+  { key: 'pending_deposit', label: '定金' },
+  { key: 'waiting_shoot', label: '已定档' },
+  { key: 'copying', label: '待拷贝' },
+  { key: 'copied', label: '拷贝完成' },
+  { key: 'selecting', label: '选图' },
+  { key: 'retouch_review', label: '试修' },
+  { key: 'pending_balance', label: '尾款' },
+  { key: 'delivered', label: '已交付' },
+]
+
+/**
+ * 服务器上只放三类东西（原图不上云，留在摄影电脑）：
+ *   待选 preview —— 客户选图时看的那批，带水印
+ *   选图结果     —— 不是文件，落在 order_selections 里
+ *   试修 final   —— 修好的成片，也是最终交付物
+ */
+const FILE_SECTIONS: { kind: 'preview' | 'final'; label: string; hint: string }[] = [
+  {
+    kind: 'preview',
+    label: '待选',
+    hint: '开放选图前传到这儿，客户在手机上看到的就是这一批（满屏水印、不能保存）',
+  },
+  {
+    kind: 'final',
+    label: '试修 / 成品',
+    hint: '修好的成片，客户确认后就是交付物；完单时连交付说明一起打包导出',
+  },
+]
+
+function Widget({
+  title,
+  hint,
+  right,
+  children,
+  className = '',
+}: {
+  title: string
+  hint?: string
+  right?: React.ReactNode
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <section className={`widget ${className}`}>
+      <header className="widget-h">
+        <div>
+          <h3>{title}</h3>
+          {hint ? <p>{hint}</p> : null}
+        </div>
+        {right ? <div className="widget-h-r">{right}</div> : null}
+      </header>
+      <div className="widget-b">{children}</div>
+    </section>
+  )
+}
+
+export default function OrderDetail() {
+  const { id = '' } = useParams()
+  const [data, setData] = useState<OrderFull | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [talk, setTalk] = useState('')
+  const [stage, setStage] = useState<OrderStage>('retouch')
+  const [folder, setFolder] = useState('')
+  const [planNote, setPlanNote] = useState('')
+
+  const finalRef = useRef<HTMLInputElement>(null)
+  const previewRef = useRef<HTMLInputElement>(null)
+  const planRef = useRef<HTMLInputElement>(null)
+
+  async function load() {
+    try {
+      const d = await api.orderFull(id)
+      setData(d)
+      setFolder(d.order.copyFolder ?? '')
+      setPlanNote(d.plans.find((p) => p.kind === 'studio_plan')?.note ?? '')
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '加载失败')
+    }
+  }
+
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  const o = data?.order
+  const status = o?.status ?? 'pending_deposit'
+  const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
+  const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
+
+  async function run(action: AdminAction, payload: Record<string, unknown> = {}) {
+    setBusy(true)
+    try {
+      await api.orderAction(id, action, payload)
+      await load()
+      setMsg('')
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '操作失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function upload(kind: 'plan', file: File) {
+    setBusy(true)
+    try {
+      const url = await api.uploadFile(file, 'delivery')
+      await api.addOrderFile(id, { kind, name: file.name, url, size: file.size })
+      await load()
+      setMsg(`已上传 ${file.name}`)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '上传失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 多选上传：一张一张来。NAS 是小机器，几十张并发容易把它顶住 */
+  async function uploadMany(kind: 'preview' | 'final', files: File[]) {
+    setBusy(true)
+    try {
+      for (const file of files) {
+        try {
+          const url = await api.uploadFile(file, 'delivery')
+          await api.addOrderFile(id, { kind, name: file.name, url, size: file.size })
+        } catch (e) {
+          setMsg(`${file.name} 上传失败：${e instanceof Error ? e.message : '未知错误'}`)
+          break
+        }
+      }
+      await load()
+      setMsg(`已上传 ${files.length} 张`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeFile(file: OrderFile) {
+    setBusy(true)
+    try {
+      await api.removeOrderFile(id, file.id)
+      await load()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '删除失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendTalk() {
+    if (!talk.trim()) return
+    setBusy(true)
+    try {
+      await api.addOrderMessage(id, { stage, sender: 'studio', body: talk.trim() })
+      setTalk('')
+      await load()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '发送失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 试修图传完还要把状态推进到「试修待确认」，否则客户看不到进度 */
+  async function notifyRetouch() {
+    const urls = finalFiles.map((f) => f.url).filter(Boolean)
+    if (!urls.length) {
+      setMsg('先在「试修 / 终稿」里上传图，再通知客户')
+      return
+    }
+    await run('upload_retouch', { images: urls })
+  }
+
+  async function doExport() {
+    setBusy(true)
+    try {
+      const blob = await api.exportOrder(id)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${o?.orderNo ?? id}-交付包.zip`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '导出失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function doFinalize() {
+    if (!window.confirm('完单后：状态锁定为已交付，服务器上这段过程的沟通记录会被清空（交付地址与文件保留）。确定？')) return
+    setBusy(true)
+    try {
+      await api.finalizeOrder(id)
+      await load()
+      setMsg('已完单')
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '完单失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!o) {
+    return (
+      <div className="page">
+        <Link to="/orders" className="muted-sm">
+          ← 回订单列表
+        </Link>
+        <div style={{ marginTop: 12 }}>{msg || '加载中…'}</div>
+      </div>
+    )
+  }
+
+  const meta = STATUS_META[status]
+  const paid = o.paidAmount
+  const due = o.totalAmount - o.paidAmount
+
+  return (
+    <div className="detail-page">
+      <div className="detail-head">
+        <div>
+          <Link to="/orders" className="muted-sm">
+            ← 订单管理
+          </Link>
+          <h1>
+            {o.orderNo}
+            <Badge tone={meta.tone}>{meta.label}</Badge>
+          </h1>
+          <p className="muted-sm">
+            {o.contactName} · {o.packageName} · {o.scheduledDate} {o.slotStart}–{o.slotEnd} ·{' '}
+            {o.photographer === 'qinglin' ? '青麟' : '夏七'}
+          </p>
+        </div>
+        <div className="detail-head-actions">
+          <Button onClick={() => void doExport()} disabled={busy}>
+            导出打包
+          </Button>
+          <Button variant="primary" onClick={() => void doFinalize()} disabled={busy || status === 'delivered'}>
+            完单
+          </Button>
+        </div>
+      </div>
+
+      {msg ? <div className="alert">{msg}</div> : null}
+
+      <div className="widgets">
+        <div className="widgets-main">
+          {/* 1. 流程 */}
+          <Widget
+            title="交付流程"
+            hint="每一步只做一件事，做完点一次，状态就往前走一格"
+            right={<span className="muted-sm">{paid >= o.totalAmount ? '款已清' : `待收 ${yuan(due)}`}</span>}
+          >
+            <ol className="flow">
+              {FLOW.map((f, i) => (
+                <li
+                  key={f.key}
+                  className={
+                    status === 'cancelled'
+                      ? 'flow-step'
+                      : i < stepIndex
+                        ? 'flow-step done'
+                        : i === stepIndex
+                          ? 'flow-step now'
+                          : 'flow-step'
+                  }
+                >
+                  <i>{i + 1}</i>
+                  <span>{f.label}</span>
+                </li>
+              ))}
+            </ol>
+
+            <div className="flow-actions">
+              {status === 'pending_deposit' ? (
+                <Button variant="primary" disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'deposit' })}>
+                  收到定金 → 定档
+                </Button>
+              ) : null}
+
+              {status === 'waiting_shoot' ? (
+                <Button variant="primary" disabled={busy} onClick={() => void run('mark_shot')}>
+                  拍摄完成，进入拷贝
+                </Button>
+              ) : null}
+
+              {status === 'copying' ? (
+                <>
+                  <input
+                    className="input"
+                    placeholder="摄影电脑上的拷贝目录，例如 D:\\2026\\1201-林同学"
+                    value={folder}
+                    onChange={(e) => setFolder(e.target.value)}
+                  />
+                  <Button variant="primary" disabled={busy || !folder.trim()} onClick={() => void run('copy_done', { folder })}>
+                    绑定文件夹，标记拷贝完成
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'copied' ? (
+                <>
+                  <Button variant="primary" disabled={busy} onClick={() => void run('open_select')}>
+                    开放客户选图
+                  </Button>
+                  <Button disabled={busy} onClick={() => finalRef.current?.click()}>
+                    跳过选图，直接传试修
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'selecting' ? (
+                <>
+                  <span className="muted-sm">
+                    选图中（{o.copiedAt ? '已开放' : '刚开放'}）· 客户看到的预览是满屏水印、禁止保存
+                  </span>
+                  <Button disabled={busy} onClick={() => void run('close_select')}>
+                    关闭选图
+                  </Button>
+                  <Button variant="primary" disabled={busy} onClick={() => void notifyRetouch()}>
+                    选完了，上传试修并通知
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'retouch_review' ? (
+                <>
+                  <Button variant="primary" disabled={busy} onClick={() => void notifyRetouch()}>
+                    通知客户确认试修
+                  </Button>
+                  <Button disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'balance' })}>
+                    线下收到尾款
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'pending_balance' ? (
+                <Button variant="primary" disabled={busy} onClick={() => void doFinalize()}>
+                  尾款已到，完单
+                </Button>
+              ) : null}
+
+              {status === 'delivered' ? (
+                <span className="muted-sm">已交付。沟通记录已按约定清理，只留交付地址与文件。</span>
+              ) : null}
+
+              {status === 'cancelled' ? <span className="muted-sm">订单已取消。</span> : null}
+            </div>
+          </Widget>
+
+          {/* 2. 文件 */}
+          <Widget
+            title="文件"
+            hint="原图不上云：这里只有「待选」「选图结果」「试修」三样，原片留在你电脑上"
+          >
+            <div className="file-grid">
+              {FILE_SECTIONS.map((sec) => {
+                const list = (data?.files ?? []).filter((f) => f.kind === sec.kind)
+                return (
+                  <div key={sec.kind} className="file-box">
+                    <div className="file-box-h">
+                      <b>{sec.label}</b>
+                      <span className="muted-sm">{list.length}</span>
+                    </div>
+                    <p className="muted-sm">{sec.hint}</p>
+                    {list.length ? (
+                      <ul className="file-list">
+                        {list.map((f) => (
+                          <li key={f.id}>
+                            <a href={f.url} target="_blank" rel="noreferrer">
+                              {f.name}
+                            </a>
+                            <button className="link-danger" disabled={busy} onClick={() => void removeFile(f)}>
+                              删
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <Empty title="还没有" />
+                    )}
+                    <Button
+                      disabled={busy}
+                      onClick={() => (sec.kind === 'preview' ? previewRef.current?.click() : finalRef.current?.click())}
+                    >
+                      上传
+                    </Button>
+                  </div>
+                )
+              })}
+
+              {/* 选图结果不是文件：客户在小程序里点选，只回传文件名 */}
+              <div className="file-box">
+                <div className="file-box-h">
+                  <b>选图结果</b>
+                  <span className="muted-sm">
+                    {(data?.selections ?? []).filter((x) => x.picked).length} / {(data?.selections ?? []).length}
+                  </span>
+                </div>
+                <p className="muted-sm">客户选中的编号会回到这里，照着修就行</p>
+                {(data?.selections ?? []).length ? (
+                  <ul className="file-list">
+                    {(data?.selections ?? []).map((x) => (
+                      <li key={x.id}>
+                        <span style={{ opacity: x.picked ? 1 : 0.45 }}>{x.file_name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <Empty title="客户还没选" />
+                )}
+                {status === 'copied' ? (
+                  <Button variant="primary" disabled={busy} onClick={() => void run('open_select')}>
+                    开放选图
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <input
+              ref={previewRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                const fs = Array.from(e.target.files ?? [])
+                if (fs.length) void uploadMany('preview', fs)
+                e.target.value = ''
+              }}
+            />
+            <input
+              ref={finalRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                const fs = Array.from(e.target.files ?? [])
+                if (fs.length) void uploadMany('final', fs)
+                e.target.value = ''
+              }}
+            />
+          </Widget>
+
+          {/* 3. 沟通（独立小组件） */}
+          <Widget
+            title="客户沟通"
+            hint={status === 'delivered' ? '完单后按约定清理，这里不再显示历史' : '每个阶段留一条就够，别当微信聊天用'}
+            right={
+              <select className="input sm" value={stage} onChange={(e) => setStage(e.target.value as OrderStage)}>
+                {(Object.keys(STAGE_LABEL) as OrderStage[]).map((s) => (
+                  <option key={s} value={s}>
+                    {STAGE_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+            }
+          >
+            <ul className="talk-list">
+              {(data?.messages ?? []).length ? (
+                data!.messages.map((m) => (
+                  <li key={m.id} className={m.sender === 'studio' ? 'me' : ''}>
+                    <div className="talk-meta">
+                      {m.sender === 'studio' ? '我' : '客户'} · {STAGE_LABEL[m.stage]}
+                    </div>
+                    <div className="talk-body">{m.body}</div>
+                  </li>
+                ))
+              ) : (
+                <Empty title={status === 'delivered' ? '已清理' : '还没有沟通记录'} />
+              )}
+            </ul>
+            {status !== 'delivered' ? (
+              <div className="talk-input">
+                <input
+                  className="input"
+                  placeholder="发一条给客户的话（会显示在客户小程序里）"
+                  value={talk}
+                  onChange={(e) => setTalk(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void sendTalk()
+                  }}
+                />
+                <Button disabled={busy || !talk.trim()} onClick={() => void sendTalk()}>
+                  发送
+                </Button>
+              </div>
+            ) : null}
+          </Widget>
+        </div>
+
+        <aside className="widgets-side">
+          <Widget title="客户">
+            <div className="kv">
+              <div>
+                <span>称呼</span>
+                <b>{o.contactName}</b>
+              </div>
+              <div>
+                <span>手机</span>
+                <b>{o.contactPhone}</b>
+              </div>
+              <div>
+                <span>微信</span>
+                <b>{o.contactWechat || '—'}</b>
+              </div>
+              <div>
+                <span>备注</span>
+                <b>{o.note || '—'}</b>
+              </div>
+            </div>
+          </Widget>
+
+          <Widget title="拍摄与金额">
+            <div className="kv">
+              <div>
+                <span>套系</span>
+                <b>{o.packageName}</b>
+              </div>
+              <div>
+                <span>时间</span>
+                <b>
+                  {o.scheduledDate} {o.slotStart}–{o.slotEnd}
+                </b>
+              </div>
+              <div>
+                <span>地点</span>
+                <b>{o.locationDetail || o.locationType}</b>
+              </div>
+              <div>
+                <span>应收 / 已收</span>
+                <b>
+                  {yuan(o.totalAmount)} / {yuan(o.paidAmount)}
+                </b>
+              </div>
+              <div>
+                <span>待收</span>
+                <b className={due > 0 ? 'warn-text' : ''}>{yuan(due)}</b>
+              </div>
+            </div>
+          </Widget>
+
+          <Widget
+            title="拷贝与文件夹"
+            hint="原片不出你这台电脑，这里只记它在哪"
+            right={<Badge tone={o.copyFolder ? 'ok' : 'muted'}>{o.copyFolder ? '已绑定' : '未绑定'}</Badge>}
+          >
+            <div className="copy-path">{o.copyFolder || '还没有绑定目录'}</div>
+            {o.copiedAt ? <p className="muted-sm">拷贝完成于 {o.copiedAt.slice(0, 16).replace('T', ' ')}</p> : null}
+            {status === 'copying' || status === 'copied' ? (
+              <div className="row-8">
+                <input className="input" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\\2026\\..." />
+                <Button disabled={busy || !folder.trim()} onClick={() => void run('copy_done', { folder })}>
+                  保存
+                </Button>
+              </div>
+            ) : null}
+          </Widget>
+
+          <Widget
+            title="拍摄计划"
+            hint="客户的需求 & 你要做的事，出一次就够了"
+            right={
+              <Button disabled={busy} onClick={() => planRef.current?.click()}>
+                传 PDF
+              </Button>
+            }
+          >
+            <textarea
+              className="input"
+              rows={3}
+              placeholder="今天拍什么、几点到、谁在场"
+              value={planNote}
+              onChange={(e) => setPlanNote(e.target.value)}
+              onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
+            />
+            <ul className="file-list">
+              {(data?.files ?? [])
+                .filter((f) => f.kind === 'plan')
+                .map((f) => (
+                  <li key={f.id}>
+                    <a href={f.url} target="_blank" rel="noreferrer">
+                      {f.name}
+                    </a>
+                  </li>
+                ))}
+            </ul>
+            <input
+              ref={planRef}
+              type="file"
+              accept="application/pdf"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) void upload('plan', f)
+                e.target.value = ''
+              }}
+            />
+            <p className="muted-sm">设备清单在手机端「今日出行」里勾：已装包 / 现场可用 / 缺件。</p>
+          </Widget>
+
+          <Widget title="操作记录">
+            <ul className="log-list">
+              {(data?.logs ?? []).slice(0, 12).map((l) => (
+                <li key={l.id}>
+                  <b>{l.action}</b>
+                  <span className="muted-sm">{l.created_at.slice(5, 16).replace('T', ' ')}</span>
+                </li>
+              ))}
+            </ul>
+          </Widget>
+        </aside>
+      </div>
+    </div>
+  )
+}

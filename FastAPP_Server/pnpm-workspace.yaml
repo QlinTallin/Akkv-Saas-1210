@@ -1,0 +1,11 @@
+# pnpm 会从 corepack 取「最新」版本（本机包里没写 packageManager，
+# 于是容器里装的是 pnpm 12.x），而 12.x 默认 strictDepBuilds=true：
+# 只要有一个依赖带 build 脚本、又不在白名单里，install 直接非零退出
+# （就是 ERR_PNPM_IGNORED_BUILDS / "Run pnpm approve-builds"）。
+#
+# 这里做两件事：
+#   1. 显式允许 esbuild 跑安装脚本（tsx 依赖它；镜像里要跑 db:migrate / db:seed）
+#   2. 其余依赖即使带脚本也不让 install 失败
+strictDepBuilds: false
+onlyBuiltDependencies:
+  - esbuild

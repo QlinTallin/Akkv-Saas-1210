@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="./src/styles.css" />
+    <style>
+      body { margin: 0; padding: 20px 24px; background: var(--bg); }
+    </style>
+  </head>
+  <body>
+    <div class="detail-page">
+      <div class="detail-head">
+        <div>
+          <div class="muted-sm">← 订单管理</div>
+          <h1>
+            ORD20261203210001
+            <span class="badge badge-ok">拷贝完成</span>
+          </h1>
+          <p class="muted-sm">林同学 · 单人正片 · 2026-12-04 10:00–12:00 · 青麟</p>
+        </div>
+        <div class="detail-head-actions">
+          <button class="btn btn-default">导出打包</button>
+          <button class="btn btn-primary">完单</button>
+        </div>
+      </div>
+
+      <div class="widgets">
+        <div class="widgets-main">
+          <section class="widget">
+            <header class="widget-h">
+              <div>
+                <h3>交付流程</h3>
+                <p>每一步只做一件事，做完点一次，状态就往前走一格</p>
+              </div>
+              <div class="widget-h-r"><span class="muted-sm">待收 ¥167</span></div>
+            </header>
+            <div class="widget-b">
+              <ol class="flow">
+                <li class="flow-step done"><i>1</i><span>定金</span></li>
+                <li class="flow-step done"><i>2</i><span>已定档</span></li>
+                <li class="flow-step done"><i>3</i><span>待拷贝</span></li>
+                <li class="flow-step now"><i>4</i><span>拷贝完成</span></li>
+                <li class="flow-step"><i>5</i><span>选图</span></li>
+                <li class="flow-step"><i>6</i><span>试修</span></li>
+                <li class="flow-step"><i>7</i><span>尾款</span></li>
+                <li class="flow-step"><i>8</i><span>已交付</span></li>
+              </ol>
+              <div class="flow-actions">
+                <button class="btn btn-primary">开放客户选图</button>
+                <button class="btn btn-default">跳过选图，直接传试修</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="widget">
+            <header class="widget-h">
+              <div>
+                <h3>文件</h3>
+                <p>只放需要走服务器的东西；原片建议留在摄影电脑</p>
+              </div>
+            </header>
+            <div class="widget-b">
+              <div class="file-grid">
+                <div class="file-box">
+                  <div class="file-box-h"><b>原图</b><span class="muted-sm">0</span></div>
+                  <p class="muted-sm">相机卡里的原片，拷完不用上传</p>
+                  <div class="empty"><div class="empty-title">还没有</div></div>
+                  <button class="btn btn-default">上传</button>
+                </div>
+                <div class="file-box">
+                  <div class="file-box-h"><b>试修 / 终稿</b><span class="muted-sm">2</span></div>
+                  <p class="muted-sm">给客户看的成片，完单时打包导出</p>
+                  <ul class="file-list">
+                    <li><a href="#">IMG_0231.jpg</a><button class="link-danger">删</button></li>
+                    <li><a href="#">IMG_0232.jpg</a><button class="link-danger">删</button></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="widgets-side">
+          <section class="widget">
+            <header class="widget-h"><div><h3>客户</h3></div></header>
+            <div class="widget-b">
+              <div class="kv">
+                <div><span>称呼</span><b>林同学</b></div>
+                <div><span>手机</span><b>17333537970</b></div>
+              </div>
+            </div>
+          </section>
+          <section class="widget">
+            <header class="widget-h">
+              <div><h3>拷贝与文件夹</h3><p>原片不出你这台电脑，这里只记它在哪</p></div>
+              <div class="widget-h-r"><span class="badge badge-ok">已绑定</span></div>
+            </header>
+            <div class="widget-b">
+              <div class="copy-path">D:\2026\1204-林同学-CP30</div>
+              <p class="muted-sm">拷贝完成于 2026-12-02 18:20</p>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>

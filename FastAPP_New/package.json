@@ -1,0 +1,77 @@
+{
+  "name": "fastapp-miniprogram",
+  "version": "1.0.0",
+  "private": true,
+  "description": "两小只摄影 · 微信小程序（完全重构版）",
+  "templateInfo": {
+    "name": "default",
+    "typescript": true,
+    "css": "sass"
+  },
+  "scripts": {
+    "dev": "taro build --type weapp --watch",
+    "build": "taro build --type weapp",
+    "dev:h5": "taro build --type h5 --watch",
+    "build:h5": "taro build --type h5",
+    "typecheck": "tsc --noEmit"
+  },
+  "browserslist": [
+    "last 3 versions",
+    "Android >= 4.1",
+    "ios >= 8"
+  ],
+  "dependencies": {
+    "@babel/runtime": "^7.28.6",
+    "@tarojs/components": "4.1.10",
+    "@tarojs/helper": "4.1.10",
+    "@tarojs/plugin-framework-react": "4.1.10",
+    "@tarojs/plugin-platform-h5": "4.1.10",
+    "@tarojs/plugin-platform-weapp": "4.1.10",
+    "@tarojs/react": "4.1.10",
+    "@tarojs/router": "4.1.10",
+    "@tarojs/runtime": "4.1.10",
+    "@tarojs/shared": "4.1.10",
+    "@tarojs/taro": "4.1.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.28.6",
+    "@babel/plugin-proposal-decorators": "7.24.7",
+    "@babel/plugin-transform-class-properties": "7.24.7",
+    "@babel/plugin-transform-runtime": "7.24.7",
+    "@babel/preset-env": "7.24.4",
+    "@babel/preset-react": "^7.28.5",
+    "@babel/preset-typescript": "7.24.1",
+    "@egoist/tailwindcss-icons": "^1.9.0",
+    "@iconify-json/lucide": "^1.2.86",
+    "@iconify-json/mdi": "^1.2.3",
+    "@tarojs/cli": "4.1.10",
+    "@tarojs/taro-loader": "4.1.10",
+    "@tarojs/vite-runner": "4.1.10",
+    "@types/node": "^24.3.0",
+    "@types/react": "^18.3.24",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.4.21",
+    "babel-preset-taro": "4.1.10",
+    "postcss": "^8.5.6",
+    "react-refresh": "^0.18.0",
+    "sass": "^1.98.0",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.3",
+    "vite": "^4.5.14",
+    "weapp-tailwindcss": "^4.9.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@parcel/watcher",
+      "@swc/core",
+      "@tarojs/binding",
+      "@tarojs/cli",
+      "core-js",
+      "core-js-pure",
+      "esbuild",
+      "weapp-tailwindcss"
+    ]
+  }
+}

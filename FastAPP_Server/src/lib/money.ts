@@ -1,0 +1,87 @@
+/**
+ * 金额与优惠计算 —— 服务端唯一一份。
+ *
+ * 铁律：金额单位一律「分」的整数，本文件里不出现小数与 toFixed。
+ * 前端 `FastAPP_New/src/shared/pricing.ts` 是同一套规则的镜像；
+ * 但**下单时一律以本文件的结论为准**，前端算的只用于展示。
+ */
+
+export interface DepositRule {
+  /** 定金比例，0.3 = 30% */
+  rate: number
+  /** 定金下限（分） */
+  minDepositCents: number
+}
+
+export const DEFAULT_DEPOSIT_RULE: DepositRule = {
+  rate: 0.3,
+  minDepositCents: 5000,
+}
+
+/** 取某摄影师对某套餐的单价（分）。有差异价时用差异价。 */
+export function unitPrice(
+  pkg: { price: number; priceXiaqi?: number | null },
+  photographer: string,
+): number {
+  if (photographer === 'xiaqi' && pkg.priceXiaqi !== null && pkg.priceXiaqi !== undefined) {
+    return pkg.priceXiaqi
+  }
+  return pkg.price
+}
+
+/** 小计：团片按人数乘，其它按单价 */
+export function subtotalOf(
+  pkg: { price: number; priceXiaqi?: number | null; perPerson?: boolean },
+  photographer: string,
+  guestCount: number,
+): number {
+  const unit = unitPrice(pkg, photographer)
+  const count = Math.max(1, Math.floor(guestCount) || 1)
+  return pkg.perPerson ? unit * count : unit
+}
+
+/**
+ * 券能抵多少（分）。
+ * - amount：直接立减，但不超过小计
+ * - percent：value=88 表示 88 折，即抵掉 12%
+ * - 未达门槛返回 0（调用方据此报"未满足门槛"，而不是静默给 0）
+ */
+export function couponDiscount(
+  coupon: { id?: string; type: 'amount' | 'percent'; value: number; minAmount: number },
+  subtotal: number,
+): number {
+  if (subtotal <= 0) return 0
+  if (coupon.minAmount > 0 && subtotal < coupon.minAmount) return 0
+
+  if (coupon.type === 'amount') {
+    return Math.min(Math.max(0, Math.round(coupon.value)), subtotal)
+  }
+
+  const percent = Math.min(100, Math.max(0, coupon.value))
+  return Math.max(0, Math.round((subtotal * (100 - percent)) / 100))
+}
+
+export interface OrderAmounts {
+  /** 应收合计（已扣优惠） */
+  total: number
+  discount: number
+  deposit: number
+  balance: number
+}
+
+/**
+ * 定金的取整规则和老系统一致：先按比例算出金额，再四舍五入到「元」，
+ * 避免出现 ¥71.43 这种让客户和商家都算不清的定金。
+ */
+export function calcAmounts(subtotal: number, discount = 0, rule: DepositRule = DEFAULT_DEPOSIT_RULE): OrderAmounts {
+  const safeSubtotal = Math.max(0, Math.round(subtotal))
+  const safeDiscount = Math.min(Math.max(0, Math.round(discount)), safeSubtotal)
+  const total = safeSubtotal - safeDiscount
+
+  const rate = Math.min(1, Math.max(0, rule.rate))
+  const rawDeposit = Math.round((total * rate) / 100) * 100
+  const deposit = Math.min(total, Math.max(rule.minDepositCents, rawDeposit))
+  const balance = total - deposit
+
+  return { total, discount: safeDiscount, deposit, balance }
+}

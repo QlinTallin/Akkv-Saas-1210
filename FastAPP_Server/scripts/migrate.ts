@@ -1,0 +1,145 @@
+/**
+ * 迁移：按文件名顺序执行 sql/*.sql，执行过的记到 schema_migrations，不会重复执行。
+ * 用法：npm run db:migrate
+ *
+ * 规矩（从第一天就这么做，后面才不会乱）：
+ *   1. 已执行过的文件不要改内容，要改就加一个新文件
+ *   2. 文件名前缀是顺序，三位数起步，留够插队空间
+ *   3. 一个文件只做一件事（建表 / 加字段 / 加索引）
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import mysql from 'mysql2/promise'
+import { config } from '../src/config'
+
+const SQL_DIR = path.join(process.cwd(), 'sql')
+
+interface Stmt {
+  text: string
+  /** 1-based 行号，报错时指回去 */
+  line: number
+}
+
+/** 按分号切语句，但保留每句的起始行号；跳过纯注释与空语句 */
+function splitStatements(sql: string): Stmt[] {
+  const out: Stmt[] = []
+  const lines = sql.split(/\r?\n/)
+  let buf: string[] = []
+  let start = 1
+  let hasContent = false
+  lines.forEach((raw, i) => {
+    const lineNo = i + 1
+    const noComment = raw.replace(/--.*$/, '')
+    // 行号要指向"语句本身"，不是它上面的注释：第一条有内容的行才算起点
+    if (!hasContent && noComment.trim()) {
+      start = lineNo
+      hasContent = true
+    }
+    buf.push(noComment)
+    if (noComment.trimEnd().endsWith(';')) {
+      const text = buf.join('\n').trim()
+      const bare = text.replace(/^\s*(--.*\n|\/\*[\s\S]*?\*\/\s*)*/g, '').trim()
+      if (bare && bare !== ';') out.push({ text, line: start })
+      buf = []
+      hasContent = false
+    }
+  })
+  const tail = buf.join('\n').trim()
+  if (tail.replace(/--.*$/gm, '').trim()) out.push({ text: tail, line: start })
+  return out
+}
+
+
+/**
+ * 补字段：MySQL 8 没有 ADD COLUMN IF NOT EXISTS，而 PREPARE 不支持 DO，
+ * 所以"加字段"放在这里用 information_schema 判断后逐条执行，比写进 SQL 文件可靠。
+ * 只加不删，不改类型 —— 要改就写新迁移。
+ */
+async function ensureColumns(conn: mysql.Connection, table: string, columns: Array<[string, string]>): Promise<void> {
+  for (const [name, def] of columns) {
+    const [rows] = await conn.query(
+      'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+      [table, name],
+    )
+    const n = Number((rows as Array<{ n: number }>)[0]?.n ?? 0)
+    if (n === 0) {
+      await conn.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${name}\` ${def}`)
+      console.log(`[schema] 补字段 ${table}.${name}`)
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const files = readdirSync(SQL_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+
+  const conn = await mysql.createConnection({
+    host: config.db.host,
+    port: config.db.port,
+    user: config.db.user,
+    password: config.db.password,
+    database: config.db.database,
+    multipleStatements: true,
+    charset: 'utf8mb4',
+  })
+
+  await conn.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(128) NOT NULL PRIMARY KEY,
+    applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+
+  // 先补字段，再跑 SQL：SQL 文件里只放建表/索引（ADD COLUMN IF NOT EXISTS 在 MySQL 8 不存在）
+  await ensureColumns(conn, 'users', [
+    ['permissions', 'JSON NULL'],
+    ['disabled', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['title', 'VARCHAR(32) NULL'],
+    ['last_login_at', 'DATETIME(3) NULL'],
+  ])
+
+  const [doneRows] = await conn.query<mysql.RowDataPacket[]>('SELECT version FROM schema_migrations')
+  const done = new Set(doneRows.map((r) => String(r.version)))
+
+  for (const file of files) {
+    if (done.has(file)) {
+      console.log(`[migrate] 跳过 ${file}（已执行）`)
+      continue
+    }
+    const sql = readFileSync(path.join(SQL_DIR, file), 'utf8')
+    process.stdout.write(`[migrate] 执行 ${file} … `)
+    try {
+      await conn.query(sql)
+      await conn.query('INSERT INTO schema_migrations (version) VALUES (?)', [file])
+      console.log('完成')
+    } catch (e) {
+      console.log('失败')
+      console.error(`\n[migrate] ${file} 执行出错：${(e as Error).message}`)
+      // 整文件执行时 MySQL 只说"某条错了"，不说哪条。这里逐条重放一遍定位，
+      // 报出"第几行、以什么开头"——否则像 016 那种 error 168 只能瞎猜。
+      if (!/PROCEDURE|TRIGGER/i.test(sql)) {
+        const stmts = splitStatements(sql)
+        for (const st of stmts) {
+          try {
+            await conn.query(st.text)
+          } catch (inner) {
+            console.error(
+              `[migrate] 定位到第 ${st.line} 行附近：\n  ${st.text.replace(/\s+/g, ' ').slice(0, 160)}`,
+            )
+            break
+          }
+        }
+      }
+      await conn.end()
+      process.exit(1)
+    }
+  }
+
+  const [tables] = await conn.query<mysql.RowDataPacket[]>('SHOW TABLES')
+  console.log(`\n[migrate] 当前共 ${tables.length} 张表`)
+  await conn.end()
+}
+
+main().catch((e: Error) => {
+  console.error('[migrate] 失败：', e.message)
+  process.exit(1)
+})
