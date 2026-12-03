@@ -237,7 +237,7 @@ export default function Orders() {
             ) : view === 'timeline' ? (
               <OrderTimeline list={list} onOpen={(id) => { setView('table'); setOpenId(id) }} />
             ) : (
-              <table className="table">
+              <table className="table orders-table">
                 <thead>
                   <tr>
                     <th>订单 / 客户</th>
@@ -266,7 +266,7 @@ export default function Orders() {
                               <div>
                                 <b>{o.contactName}</b>
                                 <small>
-                                  {o.orderNo} · {PHOTOGRAPHER[o.photographer] ?? o.photographer}
+                                  <span className="tbl-no">{o.orderNo}</span> · {PHOTOGRAPHER[o.photographer] ?? o.photographer}
                                 </small>
                               </div>
                             </div>

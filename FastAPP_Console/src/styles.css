@@ -2295,7 +2295,39 @@ label:has(> input[type='checkbox']) {
 /* 表格列宽定死，避免"表头一列、按钮另一列" */
 .price-table th:nth-child(6), .price-table td:nth-child(6) { width: 88px; }
 .price-table th:last-child, .price-table td:last-child { width: 136px; }
-/* 优惠券表：操作列交给通用规则（width:1% 按内容定宽），不再写死 232px 往右推 */
+
+/* 优惠券表：固定列宽（宽度在 Coupons.tsx 的 <colgroup> 里给），表头与内容同一套。
+   以前靠 auto 布局：表头 nowrap 的"领取 / 核销"、右对齐的数字列、4 个操作按钮
+   互相抢列宽，于是券码 / 状态 / 操作三列看起来对不上。 */
+.coupon-table { table-layout: fixed; }
+.coupon-table th, .coupon-table td { overflow: hidden; text-overflow: ellipsis; }
+.coupon-table th { white-space: nowrap; }
+.coupon-table th.center { text-align: center; }
+.coupon-table td:first-child { white-space: normal; }
+.coupon-table th:nth-child(2), .coupon-table td:nth-child(2),
+.coupon-table th:nth-child(3), .coupon-table td:nth-child(3),
+.coupon-table th:nth-child(4), .coupon-table td:nth-child(4),
+.coupon-table th:nth-child(5), .coupon-table td:nth-child(5) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.coupon-table th:nth-child(6), .coupon-table td:nth-child(6) { text-align: center; }
+/* 操作列：贴内容、不换行；固定布局下 width:auto 让它吃掉剩余宽度，按钮靠右 */
+.coupon-table th:last-child, .coupon-table td:last-child {
+  width: auto; text-align: right; white-space: nowrap; overflow: visible;
+}
+
+/* 订单表：首列给"客户名 + 单号"留出 30%（至少 240px），别被 auto 布局压成一条缝；
+   其余列按内容分配，最后一个"进度"列仍按内容定宽。 */
+.orders-table th:first-child, .orders-table td:first-child { width: 30%; min-width: 240px; }
+.orders-table .tbl-user { gap: 10px; }
+.orders-table .tbl-user > div { min-width: 0; }
+.orders-table .tbl-no {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: -.2px;
+}
+.orders-table th:last-child, .orders-table td:last-child { width: 1%; white-space: nowrap; }
 
 /* 一行里混排"按钮 + 有标签的输入框"时，按钮贴底，跟输入框下沿对齐 */
 .row > .btn, .row > button.btn { align-self: flex-end; }
@@ -2435,12 +2467,17 @@ label:has(> input[type='checkbox']) {
 /* 计划 / 拷贝 / 试修阶段：主列占满，右栏收到下面 */
 
 /* ---------------- 尺寸下限与小屏溢出（2026-12-03） ----------------
-   一条原则：卡片先给足最小高度，宁可整页滚，也不要在卡片里再套一层滚动条。
-   自由布局里的时间线/表格卡最容易被压扁，所以单独兜一个下限。 */
-.free-inner > .card, .free-inner > .rail-card { min-height: clamp(200px, 38vh, 460px); }
-.free-inner > .card.stat, .free-inner > .card:has(.stat-value) { min-height: 120px; }
-/* 窗口变矮/变窄时卡片跟着缩，而不是固定 420 再把内容挤进内层滚动条 */
-@media (max-height: 820px) { .free-inner > .card, .free-inner > .rail-card { min-height: clamp(180px, 34vh, 380px); } }
+   一条原则：普通页面卡片先给足最小高度，宁可整页滚，也不要在卡片里再套一层滚动条。
+   ★ 自由布局是例外：.free 里卡片的高度来自拖拽写进 inline style 的 height，
+     min-height 会把它盖掉 —— 表现就是"显示的卡比拖出来的格子大，右下角缩放框和
+     实际边界对不上"。所以自由布局内必须让位（min-height: 0），只给普通页面兜底。 */
+.page > .card, .page > .widget { min-height: clamp(200px, 38vh, 460px); }
+.free .free-inner > .card,
+.free .free-inner > .rail-card,
+.free .free-inner > .card.stat,
+.free .free-inner > .card:has(.stat-value) { min-height: 0; }
+/* 窗口变矮/变窄时普通卡片跟着缩，而不是固定 420 再把内容挤进内层滚动条 */
+@media (max-height: 820px) { .page > .card, .page > .widget { min-height: clamp(180px, 34vh, 380px); } }
 
 /* 卡片里塞了表格时，允许卡片自己横向滚（否则宽表会溢出卡片边界）
    :has() 只在真的含 table 的卡上生效，不影响其它卡 */

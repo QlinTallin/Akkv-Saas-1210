@@ -288,15 +288,25 @@ export default function Coupons() {
           <Empty title="还没有券" hint="先在上面建一张，再生成券码或让客户自己领" />
         ) : (
           <table className="table coupon-table">
+            {/* 固定列宽：表头与内容同一套（styles.css 里 .coupon-table 用 table-layout: fixed） */}
+            <colgroup>
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '7%' }} />
+              <col style={{ width: '25%' }} />
+            </colgroup>
             <thead>
               <tr>
                 <th>名称 / 类型</th>
-                <th>面额</th>
-                <th>有效期</th>
-                <th>领取 / 核销</th>
-                <th>券码</th>
-                <th>状态</th>
-                <th />
+                <th className="num">面额</th>
+                <th className="num">有效期</th>
+                <th className="num">领取 / 核销</th>
+                <th className="num">券码</th>
+                <th className="center">状态</th>
+                <th className="center">操作</th>
               </tr>
             </thead>
             <tbody>
