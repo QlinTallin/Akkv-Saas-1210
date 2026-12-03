@@ -123,6 +123,66 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the copy_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-copy-card",
+          "markdownDescription": "Enables the copy_card command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_cards command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-cards",
+          "markdownDescription": "Enables the list_cards command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scan_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-media",
+          "markdownDescription": "Enables the scan_media command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scan_wallpapers command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-wallpapers",
+          "markdownDescription": "Enables the scan_wallpapers command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scene_server_port command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scene-server-port",
+          "markdownDescription": "Enables the scene_server_port command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_card command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-copy-card",
+          "markdownDescription": "Denies the copy_card command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_cards command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-cards",
+          "markdownDescription": "Denies the list_cards command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-media",
+          "markdownDescription": "Denies the scan_media command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_wallpapers command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-wallpapers",
+          "markdownDescription": "Denies the scan_wallpapers command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scene_server_port command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scene-server-port",
+          "markdownDescription": "Denies the scene_server_port command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

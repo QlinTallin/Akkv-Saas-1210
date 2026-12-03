@@ -18,13 +18,16 @@ import {
   saveBackdrop,
   useBackdrop,
   useBackdropFile,
+  type BackdropKind,
 } from './Backdrop'
+import { SteamLibrary } from './SteamLibrary'
 
-const KINDS: { value: 'none' | 'image' | 'video' | 'color'; label: string }[] = [
+const KINDS: { value: BackdropKind; label: string }[] = [
   { value: 'none', label: '无' },
   { value: 'image', label: '图片' },
   { value: 'video', label: '视频' },
   { value: 'color', label: '纯色' },
+  { value: 'steam', label: 'Wallpaper Engine' },
 ]
 
 type BlockId = 'source' | 'tune' | 'glass'
@@ -63,7 +66,7 @@ export function BackdropSettings() {
   const toggleBlock = (id: BlockId) => setBlocks((prev) => ({ ...prev, [id]: !prev[id] }))
 
   /** 来源切换：选文件类（图片/视频）清掉上一次的 object URL，避免 URL 泄漏 */
-  function pickKind(kind: 'none' | 'image' | 'video' | 'color') {
+  function pickKind(kind: BackdropKind) {
     if (kind === 'image' || kind === 'video') {
       // 已经是这一类且文件还在：别把用户刚选好的文件清掉
       if (cfg.kind === kind && url) return
@@ -94,7 +97,9 @@ export function BackdropSettings() {
       ? '未开启（默认外观）'
       : cfg.kind === 'color'
         ? '纯色背景'
-        : `${cfg.kind === 'video' ? '视频' : '图片'} · ${cfg.name || '未选择文件'}`
+        : cfg.kind === 'steam'
+          ? `Wallpaper Engine · ${cfg.steam?.title || '未选择'}`
+          : `${cfg.kind === 'video' ? '视频' : '图片'} · ${cfg.name || '未选择文件'}`
 
   return (
     <Card className="wp-card">
@@ -113,11 +118,12 @@ export function BackdropSettings() {
             <section className="wp-block">
               <BlockHead
                 title="背景来源"
-                hint="无 / 图片 / 视频 / 纯色"
+                hint="无 / 图片 / 视频 / 纯色 / Wallpaper Engine 库"
                 open={blocks.source}
                 onToggle={() => toggleBlock('source')}
               />
               {blocks.source ? (
+                <>
                 <div className="wp-cols">
                   <div className="field">
                     <span className="field-label">用哪种背景</span>
@@ -138,12 +144,15 @@ export function BackdropSettings() {
                         <input type="color" value={cfg.color} onChange={(e) => saveBackdrop({ color: e.target.value })} />
                         <span>背景色 {cfg.color}</span>
                       </label>
+                    ) : cfg.kind === 'steam' ? (
+                      <span className="field-hint">从本机 Wallpaper Engine 库里选一张，下面按类型列出扫描结果。</span>
                     ) : (
                       <span className="field-hint">纯色背景不需要选文件。</span>
                     )}
                   </div>
 
-                  <div className="field">
+                  {cfg.kind !== 'steam' ? (
+                    <div className="field">
                     <span className="field-label">图片 / 视频文件</span>
                     <input
                       ref={fileRef}
@@ -175,8 +184,11 @@ export function BackdropSettings() {
                     ) : (
                       <span className="field-hint">文件只在这次打开期间有效，重开软件需要重选；换电脑不会带过去。</span>
                     )}
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
+                {cfg.kind === 'steam' ? <SteamLibrary /> : null}
+                </>
               ) : null}
             </section>
 

@@ -1,6 +1,6 @@
 [package]
 name = "qtna-workbench"
-version = "0.1.0"
+version = "0.3.0"
 description = "QTNA 工作台"
 edition = "2021"
 
@@ -8,7 +8,9 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# protocol-asset：前端 convertFileSrc() 把本机壁纸文件转成 asset.localhost URL，
+# 否则 <video>/<iframe> 的 file:/// 会被 WebView 拦掉。
+tauri = { version = "2", features = ["protocol-asset"] }
 
 [profile.release]
 codegen-units = 1

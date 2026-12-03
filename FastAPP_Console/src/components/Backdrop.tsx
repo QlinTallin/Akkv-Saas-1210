@@ -8,16 +8,22 @@
  *   3. 开关：壁纸关闭时这几条玻璃规则**一条都不匹配**（根节点没有 data-backdrop），
  *      默认观感完全不被动过。
  *
- * 没做的：Scene/Web 实时渲染（依赖 WebWallGL 原生引擎）、WE 库扫描、视频转码、
- * 暂停策略 —— 见 `文档/壁纸插件拆解.md`。
+ * 0.3.0 接入了本机 Wallpaper Engine 库：
+ *   - video：直接用 Tauri asset URL 喂 `<video>`；
+ *   - web：`<iframe>` 铺满（只加载扫描出来的本机 index.html，不加载网络地址）；
+ *   - scene：用 vendor/webwallgl 的渲染器 iframe 真渲染 scene.pkg。渲染失败（或
+ *     scene.json 这种需要完整引擎的项目）会**明说**「场景类暂不支持（需要完整引擎）」，
+ *     不会偷偷拿默认壁纸假装成功。
  *
  * 文件选择只活在**当前会话**：`URL.createObjectURL` 出来的地址关掉窗口就没了，
- * 所以设置里只存文件名用于提示，不假装持久化。
+ * 所以设置里只存文件名用于提示，不假装持久化。Steam 壁纸相反：存的是绝对路径，
+ * 可以跨会话，但换电脑就失效。
  */
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getPref, setPref, usePrefs } from '../lib/prefs'
+import { convertFileSrc, fileServerBase, fileUrl, useFileServer, type WallpaperPick } from '../lib/wallpaper'
 
-export type BackdropKind = 'none' | 'image' | 'video' | 'color'
+export type BackdropKind = 'none' | 'image' | 'video' | 'color' | 'steam'
 
 export interface BackdropConfig {
   kind: BackdropKind
@@ -31,6 +37,8 @@ export interface BackdropConfig {
   glass: number
   /** 选中的文件名，仅用于在设置里显示"上次选的是哪个文件" */
   name: string
+  /** Wallpaper Engine 选中的壁纸（kind = 'steam' 时用；存绝对路径，跨会话有效） */
+  steam: WallpaperPick | null
 }
 
 export const BACKDROP_DEFAULT: BackdropConfig = {
@@ -40,6 +48,7 @@ export const BACKDROP_DEFAULT: BackdropConfig = {
   dim: 0.25,
   glass: 0.62,
   name: '',
+  steam: null,
 }
 
 const KEY = 'backdrop'
@@ -50,13 +59,36 @@ function num(v: unknown, min: number, max: number, fallback: number): number {
   return Math.min(max, Math.max(min, n))
 }
 
+const PICK_TYPES = ['video', 'web', 'scene', 'image', 'application'] as const
+
+/** 校验 prefs 里存下来的壁纸选择：坏字段 / 老版本数据一律当成没选 */
+function readPick(raw: unknown): WallpaperPick | null {
+  const o = (raw && typeof raw === 'object' ? raw : null) as Record<string, unknown> | null
+  if (!o) return null
+  const type = typeof o.type === 'string' && (PICK_TYPES as readonly string[]).includes(o.type) ? o.type : ''
+  if (!type) return null
+  const dir = typeof o.dir === 'string' ? o.dir : ''
+  const file = typeof o.file === 'string' ? o.file : ''
+  if (!dir || !file) return null
+  return {
+    dir,
+    file,
+    type: type as WallpaperPick['type'],
+    title: typeof o.title === 'string' ? o.title.slice(0, 200) : '',
+    preview: typeof o.preview === 'string' ? o.preview : '',
+    workshopid: typeof o.workshopid === 'string' ? o.workshopid : '',
+    size: Number.isFinite(Number(o.size)) ? Number(o.size) : 0,
+  }
+}
+
 /**
  * 把 prefs 里那个自由 JSON 读成配置。
  * 手改过 / 老版本写坏的字段一律回默认值，不让一个坏字段把整页背景搞崩。
  */
 export function readBackdrop(raw: unknown): BackdropConfig {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const kind = o.kind === 'image' || o.kind === 'video' || o.kind === 'color' ? o.kind : 'none'
+  const kind =
+    o.kind === 'image' || o.kind === 'video' || o.kind === 'color' || o.kind === 'steam' ? o.kind : 'none'
   return {
     kind,
     color: typeof o.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.color) ? o.color : BACKDROP_DEFAULT.color,
@@ -64,6 +96,7 @@ export function readBackdrop(raw: unknown): BackdropConfig {
     dim: num(o.dim, 0, 0.8, BACKDROP_DEFAULT.dim),
     glass: num(o.glass, 0.4, 1, BACKDROP_DEFAULT.glass),
     name: typeof o.name === 'string' ? o.name.slice(0, 120) : '',
+    steam: readPick(o.steam),
   }
 }
 
@@ -114,6 +147,102 @@ export function clearBackdropFile(): void {
   emitFile()
 }
 
+// ── 场景渲染支持状态 ──────────────────────────────────────────────────
+// 第一次真的装一张 scene.pkg 才知道行不行；这个状态给设置页列表标「暂不支持」。
+export type SceneSupport = 'unknown' | 'ok' | 'failed'
+
+let sceneSupport: SceneSupport = 'unknown'
+const sceneSubs = new Set<() => void>()
+
+export function setSceneSupport(v: SceneSupport): void {
+  if (sceneSupport === v) return
+  sceneSupport = v
+  for (const fn of sceneSubs) fn()
+}
+
+export function useSceneSupport(): SceneSupport {
+  return useSyncExternalStore(
+    (fn) => {
+      sceneSubs.add(fn)
+      return () => sceneSubs.delete(fn)
+    },
+    () => sceneSupport,
+  )
+}
+
+/** 用 vendored 渲染器加载一张 scene.pkg；30 秒内没出帧就判失败并如实上报 */
+function SceneWallpaper({ pick }: { pick: WallpaperPick }) {
+  const ref = useRef<HTMLIFrameElement>(null)
+  const [failed, setFailed] = useState(false)
+  // 渲染器把 `mediaBase/src` 当成项目目录：先 fetch project.json，再按里面的 file 读
+  // scene.pkg。所以 src 传壁纸项目绝对目录，由本地只读文件服务读盘。
+  const base = fileServerBase()
+
+  const src = base
+    ? `/vendor/webwallgl/index.html?type=scene&muted=true&sceneFps=30&mediaBase=${encodeURIComponent(base)}&src=${encodeURIComponent(pick.dir)}`
+    : ''
+
+  useEffect(() => {
+    if (!src) {
+      setFailed(true)
+      setSceneSupport('failed')
+      return
+    }
+    let stopped = false
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      if (stopped) return
+      const w = ref.current?.contentWindow as (Window & {
+        __wpStats?: { frame?: () => { running?: boolean; fps?: number } }
+      }) | null
+      if (!w) return
+      let fallback = false
+      try {
+        fallback = !!w.document.querySelector('iframe.we-fallback')
+      } catch {
+        // 跨域读不到：说明 iframe 不是同源（正常不会发生），继续等超时
+      }
+      if (fallback) {
+        stopped = true
+        window.clearInterval(timer)
+        setFailed(true)
+        setSceneSupport('failed')
+        return
+      }
+      try {
+        const stats = w.__wpStats?.frame?.()
+        if (stats && stats.running) {
+          stopped = true
+          window.clearInterval(timer)
+          setSceneSupport('ok')
+        }
+      } catch {
+        /* 还没初始化好 */
+      }
+      if (Date.now() - started > 32000 && !stopped) {
+        stopped = true
+        window.clearInterval(timer)
+        setFailed(true)
+        setSceneSupport('failed')
+      }
+    }, 700)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [src])
+
+  if (failed) {
+    return (
+      <div className="backdrop-scene-fail">
+        <b>场景类暂不支持（需要完整引擎）</b>
+        <span>这张壁纸是 scene.pkg / scene.json，WebView 里的 WebWallGL 没能装起来。</span>
+      </div>
+    )
+  }
+  return <iframe ref={ref} className="backdrop-media backdrop-iframe" src={src} title="Wallpaper Engine 场景" />
+}
+
 /**
  * 最底层背景层。没开壁纸时返回 null（连 DOM 都不留），
  * 保证默认观感与未接入前完全一致。
@@ -124,7 +253,21 @@ export function Backdrop() {
 
   // 图片/视频要等本会话真有文件才认为"开启了壁纸"；重开窗口后 kind 还在但文件没了，
   // 这时宁可回到默认外观，也不要留一层黑底把界面压暗。
-  const hasMedia = cfg.kind === 'color' || ((cfg.kind === 'image' || cfg.kind === 'video') && !!url)
+  const fileServer = useFileServer()
+  const steam = cfg.kind === 'steam' ? cfg.steam : null
+  const steamAsset = steam ? convertFileSrc(steam.file) : ''
+  // 视频/图片走 asset 协议；场景/网页必须等本地文件服务起来（CORS / 相对路径）
+  const steamHas =
+    !!steam &&
+    (steam.type === 'scene'
+      ? !!steam.dir && fileServer != null
+      : steam.type === 'web'
+        ? !!fileUrl(steam.file)
+        : !!steamAsset)
+  const hasMedia =
+    cfg.kind === 'color' ||
+    ((cfg.kind === 'image' || cfg.kind === 'video') && !!url) ||
+    (cfg.kind === 'steam' && steamHas)
   const on = cfg.kind !== 'none' && hasMedia
 
   useEffect(() => {
@@ -160,6 +303,22 @@ export function Backdrop() {
         <video className="backdrop-media" src={url} muted loop autoPlay playsInline />
       ) : null}
       {cfg.kind === 'image' && url ? <img className="backdrop-media" src={url} alt="" /> : null}
+      {cfg.kind === 'steam' && steam ? (
+        steam.type === 'video' ? (
+          <video className="backdrop-media" src={convertFileSrc(steam.file)} muted loop autoPlay playsInline />
+        ) : steam.type === 'image' ? (
+          <img className="backdrop-media" src={convertFileSrc(steam.file)} alt="" />
+        ) : steam.type === 'web' ? (
+          <iframe
+            className="backdrop-media backdrop-iframe"
+            src={fileUrl(steam.file)}
+            title="Wallpaper Engine 网页壁纸"
+            sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+          />
+        ) : steam.type === 'scene' ? (
+          <SceneWallpaper pick={steam} />
+        ) : null
+      ) : null}
       {/* 纯色背景不再压遮罩：用户选的颜色就应该原样显示，暗化只作用于照片/视频 */}
       {cfg.kind !== 'color' ? <div className="backdrop-scrim" /> : null}
     </div>

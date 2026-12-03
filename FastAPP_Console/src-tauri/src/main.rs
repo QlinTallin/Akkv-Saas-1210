@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tauri::Emitter;
 
+mod we_fileserve;
+mod we_scan;
+
 // ---------------------------------------------------------------- MD5
 
 /// 最小 MD5 实现（不引第三方 crate，避免离线加依赖失败）。
@@ -362,9 +365,30 @@ fn serde_progress(done: u64, total: u64, bytes: u64, total_bytes: u64) -> String
     )
 }
 
+/// 本地壁纸文件服务的端口（只监听 127.0.0.1）：场景/网页壁纸的渲染器从这里读
+/// project.json / scene.pkg / index.html 等资源，避免 asset 协议的 CORS 与相对路径问题。
+#[tauri::command]
+fn scene_server_port() -> u16 {
+    we_fileserve::file_server_port()
+}
+
+/// 扫描本机 Wallpaper Engine 库（Steam projects + 创意工坊），只读。
+/// 返回 JSON 字符串，前端 JSON.parse；失败（比如没装 WE）也返回 ok:true + weFound:false，
+/// 让界面能画空状态而不是弹错误。
+#[tauri::command]
+fn scan_wallpapers() -> String {
+    we_scan::scan()
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_cards, scan_media, copy_card])
+        .invoke_handler(tauri::generate_handler![
+            list_cards,
+            scan_media,
+            copy_card,
+            scan_wallpapers,
+            scene_server_port
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -269,3 +269,226 @@
 .wp-warn {
   color: var(--danger);
 }
+
+/* ── 0.3.0：Wallpaper Engine 库 ─────────────────────────────────────── */
+
+/* iframe（网页壁纸 / 场景渲染器）铺满，去掉浏览器默认的边框与白底 */
+.backdrop-iframe {
+  border: 0;
+  background: #000;
+}
+
+/* 场景渲染失败时的说明层：压在 scrim 之上，不遮掉整个界面（界面在更高层） */
+.backdrop-scene-fail {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: #f2f2f5;
+  background: #0d0d10;
+}
+
+.backdrop-scene-fail b {
+  font-size: 15px;
+}
+
+.backdrop-scene-fail span {
+  max-width: 460px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #b9b9c2;
+}
+
+.wp-steam {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.wp-steam-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wp-steam-summary {
+  flex: 1 1 auto;
+  min-width: 200px;
+  font-size: 12.5px;
+  color: var(--muted, #8a8a93);
+}
+
+.wp-steam-warn {
+  padding: 8px 10px;
+  border: 1px solid rgba(196, 106, 74, 0.45);
+  border-radius: 8px;
+  background: rgba(196, 106, 74, 0.12);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.wp-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted, #8a8a93);
+}
+
+.wp-empty b {
+  font-size: 13.5px;
+  color: inherit;
+}
+
+.wp-empty code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(127, 127, 141, 0.16);
+}
+
+.wp-selftest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wp-selftest iframe {
+  width: 100%;
+  max-width: 560px;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #000;
+}
+
+.wp-steam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.wp-steam-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wp-steam-item:hover:not(.disabled) {
+  border-color: var(--primary);
+}
+
+.wp-steam-item.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+
+.wp-steam-item.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wp-steam-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: #101014;
+}
+
+.wp-steam-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--muted, #8a8a93);
+}
+
+.wp-steam-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px 9px;
+}
+
+.wp-steam-title {
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.wp-steam-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted, #8a8a93);
+}
+
+.wp-steam-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+.wp-steam-note.muted {
+  color: var(--muted, #8a8a93);
+}
+
+.wp-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(127, 127, 141, 0.12);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.wp-badge-video {
+  border-color: rgba(96, 150, 220, 0.5);
+  background: rgba(96, 150, 220, 0.14);
+}
+
+.wp-badge-scene {
+  border-color: rgba(150, 120, 220, 0.5);
+  background: rgba(150, 120, 220, 0.14);
+}
+
+.wp-badge-web {
+  border-color: rgba(90, 180, 150, 0.5);
+  background: rgba(90, 180, 150, 0.14);
+}
+
+.wp-badge-application {
+  border-color: rgba(196, 106, 74, 0.5);
+  background: rgba(196, 106, 74, 0.12);
+}
