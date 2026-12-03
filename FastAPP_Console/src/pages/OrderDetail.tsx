@@ -464,7 +464,7 @@ export default function OrderDetail() {
             className={status === 'delivered' ? 'is-hidden' : undefined}
           >
             <div className="file-grid">
-              {FILE_SECTIONS.map((sec) => {
+              {FILE_SECTIONS.filter((sec) => sec.kind === 'preview').map((sec) => {
                 const list = (data?.files ?? []).filter((f) => f.kind === sec.kind)
                 return (
                   <div key={sec.kind} className="file-box">
