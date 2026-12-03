@@ -2507,3 +2507,6 @@ label.check, label.perm-item, .perm-item {
 
 /* 长串（订单号、路径、手机号）不许把卡片撑破 */
 .table td, .table th { overflow-wrap: anywhere; }
+
+/* 半宽卡里的表不再强撑 860px，否则后几列被推到可视区外 */
+.card .table { min-width: 0; }
