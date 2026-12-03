@@ -126,7 +126,8 @@ export default function OrderDetail() {
   // 计划/拷贝是这两个阶段的"正事"，占满主窗口；其余阶段用右栏放辅助信息
   const wideStage = ['waiting_shoot', 'copying', 'copied', 'retouch_review'].includes(status)
   const vis = {
-    settle: ['retouch_review', 'pending_balance', 'delivered'].includes(status),
+    // 交付结算只在收尾款与已交付时占主列；试修阶段看的是图，不是钱
+    settle: ['pending_balance', 'delivered'].includes(status),
     files: status === 'selecting',
     retouch: status === 'retouch_review',
     copy: ['copying', 'copied'].includes(status),
