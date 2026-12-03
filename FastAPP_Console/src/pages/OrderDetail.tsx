@@ -7,7 +7,7 @@ import {
   type OrderFull,
   type OrderStage,
 } from '../api'
-import { Badge, Button, Empty, STATUS_META, yuan } from '../ui'
+import { Badge, Button, Empty, Field, STATUS_META, yuan } from '../ui'
 
 /**
  * 订单详情：一屏一组「小组件」，全站同一套卡片语言。
@@ -97,6 +97,8 @@ export default function OrderDetail() {
   const finalRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLInputElement>(null)
   const planRef = useRef<HTMLInputElement>(null)
+  const retouchRef = useRef<HTMLInputElement>(null)
+  const [folderDraft, setFolderDraft] = useState('')
 
   async function load() {
     try {
@@ -123,7 +125,8 @@ export default function OrderDetail() {
   // 每个阶段看的东西不一样：不要用一套卡片从头摆到尾。
   const vis = {
     settle: ['retouch_review', 'pending_balance', 'delivered'].includes(status),
-    files: ['selecting', 'retouch_review'].includes(status),
+    files: status === 'selecting',
+    retouch: status === 'retouch_review',
     copy: ['copying', 'copied'].includes(status),
     plan: ['pending_deposit', 'waiting_shoot'].includes(status),
   }
@@ -547,6 +550,61 @@ export default function OrderDetail() {
             />
           </Widget> : null}
 
+          {/* 2.5 试修：只放"我发的图 / 客户认没认 / 客户说了什么" */}
+          {vis.retouch ? (
+            <Widget
+              title="试修图"
+              hint="传 3~5 张让客户看；客户点「确认收图」才进下一阶段"
+              right={
+                <Button variant="primary" disabled={busy} onClick={() => retouchRef.current?.click()}>
+                  上传试修图
+                </Button>
+              }
+            >
+              <input
+                ref={retouchRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const fs = Array.from(e.target.files ?? [])
+                  if (fs.length) void uploadMany('final', fs)
+                  e.target.value = ''
+                }}
+              />
+              <div className="shot-grid">
+                {(data?.files ?? [])
+                  .filter((f) => f.kind === 'final')
+                  .slice(0, 12)
+                  .map((f) => (
+                    <figure key={f.id} className="shot-cell">
+                      <img src={f.url} alt={f.name} />
+                      <figcaption>{f.name}</figcaption>
+                    </figure>
+                  ))}
+              </div>
+              {!(data?.files ?? []).some((f) => f.kind === 'final') ? (
+                <Empty title="还没传试修图" hint="传完点右上「通知客户确认」" />
+              ) : null}
+              <div className="settle-row">
+                <span className="muted-sm">客户确认</span>
+                <Badge tone="muted">还没确认</Badge>
+                <span className="muted-sm">客户点了「确认收图」会自动进「待付尾款」</span>
+              </div>
+              {(data?.messages ?? []).length ? (
+                <ul className="talk-list">
+                  {(data?.messages ?? []).slice(-4).map((m) => (
+                    <li key={m.id} className={m.sender === 'customer' ? 'from-customer' : 'from-studio'}>
+                      <b>{m.sender === 'customer' ? '客户' : '你'}</b>
+                      <span>{m.body}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </Widget>
+          ) : null}
+
           {/* 3. 沟通（独立小组件） */}
           <Widget
             title="客户沟通"
@@ -646,17 +704,42 @@ export default function OrderDetail() {
           </Widget>
 
           {vis.copy ? <Widget
-            title="拷贝与文件夹"
-            hint="原片不出你这台电脑，这里只记它在哪"
-            right={<Badge tone={o.copyFolder ? 'ok' : 'muted'}>{o.copyFolder ? '已绑定' : '未绑定'}</Badge>}
+            title="拷贝作业"
+            hint="原片不出这台电脑；这里只记它在哪、有没有校验过"
+            right={<Badge tone={o?.copyFolder ? 'ok' : 'muted'}>{o?.copyFolder ? '已绑定' : '未绑定'}</Badge>}
           >
-            <div className="copy-path">{o.copyFolder || '还没有绑定目录'}</div>
-            {o.copiedAt ? <p className="muted-sm">拷贝完成于 {o.copiedAt.slice(0, 16).replace('T', ' ')}</p> : null}
-            {status === 'copying' || status === 'copied' ? (
-              <div className="row-8">
-                <input className="input" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\\2026\\..." />
-                <Button disabled={busy || !folder.trim()} onClick={() => void run('copy_done', { folder })}>
-                  保存
+            <div className="settle-grid">
+              <div className="settle-cell">
+                <span className="muted-sm">源（存储卡）</span>
+                <b>未检测</b>
+                <span className="muted-sm">需要桌面程序读盘符</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">目标位置</span>
+                <b className="ellipsis">{o?.copyFolder ?? '—'}</b>
+                <span className="muted-sm">按 QTNA-单号-阶段-序号 命名</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">MD5 校验</span>
+                <b>{o?.copyFolder ? '待校验' : '—'}</b>
+                <span className="muted-sm">逐张比对，不一致不合并</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">状态</span>
+                <b>{o?.copiedAt ? '已拷贝' : '待拷贝'}</b>
+                <span className="muted-sm">{o?.copiedAt ? new Date(o.copiedAt).toLocaleString('zh-CN', { hour12: false }) : ''}</span>
+              </div>
+            </div>
+            {!o?.copyFolder ? (
+              <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
+                <Field
+                  label="目标文件夹（今天先手动填，接上桌面端后自动）"
+                  value={folderDraft}
+                  onChange={setFolderDraft}
+                  placeholder="D:\\2026\\1203-CP30\\RAW"
+                />
+                <Button variant="primary" disabled={busy || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
+                  确认已拷贝
                 </Button>
               </div>
             ) : null}
