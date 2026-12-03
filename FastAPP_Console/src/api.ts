@@ -101,7 +101,20 @@ async function request<T>(
   }
 
   const text = await res.text()
-  const payload = text ? (JSON.parse(text) as { data?: T; message?: string; code?: string }) : {}
+  // 网关/Caddy 返回 502/504 的 HTML 页面时，JSON.parse 会抛 SyntaxError，
+  // 用户只看到"Unexpected token <"——这里兜住，给一句人话。
+  let payload: { data?: T; message?: string; code?: string } = {}
+  if (text) {
+    try {
+      payload = JSON.parse(text) as { data?: T; message?: string; code?: string }
+    } catch {
+      throw new ApiError(
+        res.status,
+        res.status >= 500 ? '服务器在重启或网关超时，稍等十几秒再试' : `后端返回的不是 JSON（HTTP ${res.status}）`,
+        'BAD_RESPONSE',
+      )
+    }
+  }
   if (!res.ok) {
     // 商家后台的接口是分批上的：老部署会遇到 404。直接说清"要更新后端"，
     // 比让人以为是权限或数据问题省一小时。

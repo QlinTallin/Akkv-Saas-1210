@@ -218,12 +218,15 @@ ordersRouter.post(
       )
 
       if (usedCouponId) {
-        await conn.query('UPDATE user_coupons SET status = ?, used_at = NOW(), order_id = ? WHERE user_id = ? AND coupon_id = ?', [
-          'used',
-          req.user!.id,
-          orderId,
-          usedCouponId,
-        ])
+        // 参数顺序＝SQL 里 ? 的顺序：order_id 在前，user_id 在后。
+        // 写反过一次，条件永不命中 → 券永远不被标记 used → 同一张券可以无限次下单。
+        const [couponRes] = await conn.query(
+          'UPDATE user_coupons SET status = ?, used_at = NOW(), order_id = ? WHERE user_id = ? AND coupon_id = ? AND status = ?',
+          ['used', orderId, req.user!.id, usedCouponId, 'unused'],
+        )
+        if (!(couponRes as { affectedRows?: number }).affectedRows) {
+          throw ApiError.conflict('这张券已经用过了', 'COUPON_USED')
+        }
       }
 
       await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [

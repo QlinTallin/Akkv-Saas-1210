@@ -49,11 +49,14 @@ function readToken(req: Request): string {
 export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const payload = verifyToken(readToken(req))
-    const row = await one<{ id: string; role: AuthUser['role']; photographer: string | null }>(
-      'SELECT id, role, photographer FROM users WHERE id = ? LIMIT 1',
+    const row = await one<{ id: string; role: AuthUser['role']; photographer: string | null; disabled: number }>(
+      'SELECT id, role, photographer, disabled FROM users WHERE id = ? LIMIT 1',
       [payload.sub],
     )
     if (!row) throw ApiError.unauthorized('用户不存在', 'USER_NOT_FOUND')
+    // 停用的账号即使令牌还没过期（JWT_TTL 30 天）也必须立刻失效，
+    // 否则离职的摄影师还能继续看客户手机号、改订单状态。
+    if (row.disabled) throw ApiError.forbidden('这个账号已停用', 'ACCOUNT_DISABLED')
     req.user = { id: row.id, role: row.role, photographer: row.photographer }
     next()
   } catch (e) {

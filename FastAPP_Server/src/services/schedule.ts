@@ -287,6 +287,23 @@ export async function bookSlot(
     [input.date, input.photographer],
   )) as unknown as [BookingRow[]]
 
+  // 时间倒挂会算出 0 分钟，等于绕过冲突检测；休息日则不该被下单。
+  const mins = (v: string) => {
+    const [h, m] = v.split(':').map((x) => Number(x) || 0)
+    return h * 60 + m
+  }
+  if (mins(input.slotEnd) <= mins(input.slotStart)) {
+    throw ApiError.badRequest('结束时间要晚于开始时间', 'BAD_SLOT_RANGE')
+  }
+
+  const [restRows] = (await conn.query(
+    'SELECT status FROM schedule_days WHERE date = ? AND photographer = ? LIMIT 1 FOR UPDATE',
+    [input.date, input.photographer],
+  )) as unknown as [[{ status: string }] | []]
+  if (restRows?.[0]?.status === 'rest') {
+    throw ApiError.conflict('这天不接单（休息日），换一天吧', 'DAY_REST')
+  }
+
   const request: TimeRange = { start: input.slotStart, end: input.slotEnd }
   for (const row of locked ?? []) {
     const exists: TimeRange = { start: row.slot_start, end: row.slot_end }
