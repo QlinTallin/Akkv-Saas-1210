@@ -113,6 +113,7 @@ export default function OrderDetail() {
   const [card, setCard] = useState<CardInfo | null>(null)
   const [scanned, setScanned] = useState(false)
   const inDesktop = typeof window !== 'undefined' && !!(window as unknown as { __TAURI__?: unknown }).__TAURI__
+  const [progress, setProgress] = useState('')
 
   /** 扫描插着的存储卡：只有桌面版能读盘，浏览器里给明确提示 */
   const scanCards = async () => {
@@ -138,7 +139,22 @@ export default function OrderDetail() {
       const m = `${now.getMonth() + 1}`.padStart(2, '0')
       const d = `${now.getDate()}`.padStart(2, '0')
       const who = data?.customer?.nickname ?? '未命名'
-      setFolderDraft(`D:\\${y}\\${m}${d}-${who}\\RAW`)
+      const where = (data?.order.locationDetail ?? '未填地点').replace(/[\\/:*?"<>|]/g, '')
+      setFolderDraft(`D:\\${y}\\${y}${m}${d}_${where}_${who}`)
+    }
+  }
+
+  /** 预检或真复制：目标一律是 <根目录>\\原图 */
+  const tryCopy = async (dryRun: boolean) => {
+    if (!card) return
+    const target = `${folderDraft.trim()}\\原图`
+    setProgress(dryRun ? '预检中…' : '复制中，别关窗口…')
+    try {
+      const msg = await tauriInvoke<string>('copy_card', { src: card.dcim, dest: target, dryRun })
+      setProgress(msg)
+      if (!dryRun && msg.startsWith('完成')) setMsg('复制完成，确认无误后再点「确认已拷贝」')
+    } catch (err) {
+      setProgress(String(err instanceof Error ? err.message : err))
     }
   }
 
@@ -755,6 +771,15 @@ export default function OrderDetail() {
                 <Button variant="primary" disabled={busy || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
                   确认已拷贝
                 </Button>
+              </div>
+              <div className="row" style={{ gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button disabled={!inDesktop || !card || !folderDraft.trim() || busy} onClick={() => void tryCopy(true)}>
+                  预检（不复制）
+                </Button>
+                <Button variant="primary" disabled={!inDesktop || !card || !folderDraft.trim() || busy} onClick={() => void tryCopy(false)}>
+                  复制到「原图」
+                </Button>
+                <span className="muted-sm">{progress || (inDesktop ? '先扫描卡再点这里' : '读卡与复制只在桌面版可用')}</span>
               </div>
               </>
             ) : null}
