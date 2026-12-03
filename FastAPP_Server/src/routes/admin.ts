@@ -680,7 +680,8 @@ adminRouter.post(
           orderNo,
           req.user!.id,
           input.photographer,
-          'pending_deposit',
+          // 补录历史单允许直接落在目标阶段（schema 里一直有这个字段，之前被写死忽略了）
+          input.status,
           serviceType,
           pkg?.id ?? null,
           pkg?.name ?? (serviceType === 'changzhao' ? '场照' : '正片'),
