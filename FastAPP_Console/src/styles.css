@@ -7,6 +7,9 @@
    - 暗色不是"反色"，主色要提亮，否则 #a94e66 在深底上发闷
    ============================================================ */
 
+/* ============================================================
+   一、变量与基线
+   ============================================================ */
 :root {
   --primary: #a94e66;
   --primary-dark: #8d3f55;
@@ -113,13 +116,10 @@ a {
   text-decoration: none;
 }
 
+/* ============================================================
+   二、骨架（初版布局：shell / 侧栏 / 顶栏 / 主区域）
+   ============================================================ */
 /* ---------- 布局 ---------- */
-
-.shell {
-  display: grid;
-  grid-template-columns: var(--sidebar-w) 1fr;
-  min-height: 100vh;
-}
 
 .sidebar {
   display: flex;
@@ -134,23 +134,6 @@ a {
   overflow-y: auto;
 }
 
-.brand {
-  display: flex;
-  flex-direction: column;
-  padding: 4px 8px 14px;
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0.2px;
-}
-
-.brand small {
-  font-weight: 400;
-  font-size: 11px;
-  color: var(--muted);
-  margin-top: 2px;
-  letter-spacing: 0.6px;
-}
-
 .nav {
   display: flex;
   flex-direction: column;
@@ -163,47 +146,6 @@ a {
   font-size: 11px;
   color: var(--muted);
   letter-spacing: 0.8px;
-}
-
-.nav a,
-.nav .nav-soon {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  margin-bottom: 2px;
-  border-radius: var(--radius-sm);
-  font-size: 13.5px;
-  color: var(--ink2);
-  border-left: 2px solid transparent;
-  transition: background 0.12s, color 0.12s;
-}
-
-.nav a:hover {
-  background: var(--surface-2);
-  color: var(--ink);
-}
-
-.nav a.active {
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 600;
-  border-left-color: var(--primary);
-}
-
-.nav .nav-soon {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-
-.nav .nav-soon em {
-  font-style: normal;
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
 }
 
 .sidebar-foot {
@@ -251,29 +193,9 @@ a {
   min-width: 0;
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 56px;
-  padding: 0 24px;
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-}
-
 .topbar-title {
   font-size: 14px;
   font-weight: 600;
-}
-
-.topbar-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .topbar .menu-btn {
@@ -322,6 +244,9 @@ a {
   flex-wrap: wrap;
 }
 
+/* ============================================================
+   三、通用组件（卡片 / 表格 / 按钮 / 表单 / 勾选 / 标签）
+   ============================================================ */
 /* ---------- 卡片 ---------- */
 
 /* .card 与 .widget 是同一张脸：背景/边框/圆角/阴影/padding 只写这一处 */
@@ -529,16 +454,6 @@ a {
   background: var(--sage);
 }
 
-/* 勾选框尺寸统一在「全局尺寸基线」一节定义，这里只管行内布局 */
-.check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--ink2);
-  cursor: pointer;
-}
-
 /* 文案预览：模拟小程序首页头图那块 */
 .mini-hero {
   border-radius: 16px;
@@ -722,38 +637,14 @@ textarea.input {
   resize: vertical;
 }
 
-.input:focus,
-select.card label > span {
+/* 历史遗留：input 聚焦时沿用早期排版声明（原先误挂在坏选择器 "select.card label > span" 上，
+   这里改回只作用于 .input:focus，避免删掉旧规则时改变聚焦态视觉；真正的 focus 描边见下方 .input:focus） */
+.input:focus {
   display: block;
   font-size: 12px;
   color: var(--ink2);
   font-weight: 500;
   margin-bottom: 6px;
-}
-
-.card label > input:not([class]),
-.card label > textarea:not([class]),
-.card label > select:not([class]),
-.card input:not([class]),
-.card textarea:not([class]),
-.card select:not([class]) {
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 13px;
-  font-family: inherit;
-}
-
-.card textarea:not([class]) {
-  height: auto;
-  min-height: 78px;
-  padding: 8px 10px;
-  line-height: 1.6;
-  resize: vertical;
 }
 
 .input:focus,
@@ -981,12 +872,6 @@ textarea.input:focus {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 .list-row {
@@ -1427,10 +1312,6 @@ textarea.input:focus {
     display: inline-flex;
   }
 
-  .main {
-    padding: 16px;
-  }
-
   .grid-3,
   .grid-2 {
     grid-template-columns: 1fr;
@@ -1466,7 +1347,7 @@ textarea.input:focus {
   line-height: 1.6;
 }
 
-/* ===== 侧栏（深色）+ 顶栏 + 两栏页面 ===== */
+/* ===== 二、骨架（续：定稿覆盖层 —— 深色侧栏 + 顶栏 + 两栏页面） ===== */
 .shell { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
 
 /* 最小宽度：后台是按 1280 起排的，窄于此不重排、直接横向滚动。
@@ -1481,17 +1362,39 @@ body { overflow-x: auto; }
   position: sticky; top: 0; height: 100vh;
   padding: 14px 10px 12px;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 14px; }
+/* 字号/字重/字距沿用旧 .brand：.brand-text 的行高基准、以及 <b> 的 bolder 结果都依赖它 */
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 14px; font-size: 15px; font-weight: 700; letter-spacing: 0.2px; }
 .brand-mark { width: 30px; height: 30px; flex: 0 0 auto; border-radius: 9px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
 .brand-text b { display: block; font-size: 13.5px; letter-spacing: .02em; }
-.brand-text small { font-size: 10.5px; color: var(--nav-muted); letter-spacing: .1em; }
+.brand-text small { font-size: 10.5px; font-weight: 400; color: var(--nav-muted); letter-spacing: .1em; }
 .store-line { margin: 0 8px 14px; padding: 7px 10px; border-radius: 8px; font-size: 11.5px; color: var(--nav-muted); background: var(--surface-2); border: 1px solid var(--border); }
 .nav { flex: 1; overflow-y: auto; }
 .nav-group { margin-bottom: 14px; }
 .nav-title { font-size: 10.5px; letter-spacing: .1em; color: var(--nav-muted); padding: 0 10px 6px; }
-.nav-item { display: block; padding: 7px 10px; margin-bottom: 2px; border-radius: 8px; font-size: 13px; color: var(--nav-ink); text-decoration: none; }
-.nav-item:hover { background: var(--surface-2); }
-.nav-item.active { background: var(--nav-active); font-weight: 600; box-shadow: inset 3px 0 0 var(--primary); }
+/* 导航项：老的 .nav a 与 .nav .nav-item 两套规则已并入这里；
+   <a class="nav-item"> 与归档预览里的 div 共用同一套视觉。 */
+.nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  color: var(--ink2);
+  border-left: 2px solid transparent;
+  transition: background 0.12s, color 0.12s;
+  text-decoration: none;
+}
+.nav-item:hover { background: var(--surface-2); color: var(--ink); }
+.nav-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+  border-left-color: var(--primary);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
 .sidebar-foot { border-top: 1px solid var(--border); padding: 10px 6px 0; }
 .who { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .who b { display: block; font-size: 12.5px; }
@@ -1511,7 +1414,6 @@ body { overflow-x: auto; }
 .icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink2); cursor: pointer; font-size: 13px; }
 .icon-btn:hover { background: var(--surface-2); }
 .todo-pill { font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); text-decoration: none; }
-.nav-toggle { display: none; }
 .nav-mask { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 30; }
 
 /* 主内容 + 右栏（参考图那种"左表格 + 右信息条"） */
@@ -1671,6 +1573,9 @@ body { overflow-x: auto; }
 .preview-missing b { font-size:13px; color:var(--ink) }
 .preview-missing code { background:var(--card); border:1px solid var(--border); border-radius:5px; padding:1px 4px; font-size:11.5px }
 
+/* ============================================================
+   四、页面专属（登录 / 排期 / 订单 / 设置 / 模板等）
+   ============================================================ */
 /* ---------- 排期周视图：格子里堆预约块（对齐参考图的"时间块"观感） ---------- */
 .week-cell { min-height: 112px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; cursor: pointer }
 .cell-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px }
@@ -1735,8 +1640,6 @@ body { overflow-x: auto; }
 /* 排期页下半区：左边"这天"（月历 + 排班 + 当天订单），右边待确认 */
 .sched-cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 @media (max-width: 1180px) { .sched-cols { grid-template-columns: minmax(0, 1fr); } }
-.sched-cols .rail { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-@media (max-width: 1400px) { .sched-cols .rail { grid-template-columns: minmax(0, 1fr); } }
 
 /* 排班（空单时段）：每段一张小卡，两行布局，窄栏也不挤 */
 .win-list { display: flex; flex-direction: column; gap: 8px; }
@@ -1903,6 +1806,7 @@ body { overflow-x: auto; }
   background: var(--card);
   cursor: pointer;
   font-size: 13px;
+  color: var(--ink2);
   line-height: 1.5;
 }
 .check:hover { border-color: var(--primary); }
@@ -2032,7 +1936,6 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; max-height: 240px; overflow: auto; }
 
 /* ---------- 侧栏图标（bikini 60s）：跟着文字色走 ---------- */
-.nav-item { display: flex; align-items: center; gap: 9px; }
 .nav-item svg { flex: 0 0 auto; opacity: .62; transition: opacity .12s ease; }
 .nav-item:hover svg, .nav-item.active svg { opacity: 1; }
 .nav-item.active svg { color: var(--primary); }
@@ -2046,14 +1949,6 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .list-link { text-decoration: none; color: inherit; border-radius: 10px; }
 .list-link:hover { background: var(--surface-2); }
 .rail-row .rail-n { font-style: normal; margin-left: auto; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-
-/* 老的 .nav a 规则带着 justify-content:space-between（它是给"右边挂角标"设计的），
-   图标版导航没有角标，于是把文字顶到最右。这里按 .nav .nav-item 提权重压回去。 */
-.nav .nav-item { display: flex; align-items: center; justify-content: flex-start; gap: 9px; }
-.nav .nav-item svg { flex: 0 0 auto; }
-
-/* 老的 .brand 是"上标题下副标题"的竖排，新结构是"方块 + 两行字"横排 */
-.sidebar .brand { flex-direction: row; align-items: center; gap: 10px; }
 
 /* ---------- 设备卡片：一张卡说清一台机器 ---------- */
 .dev-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 10px; }
@@ -2113,7 +2008,6 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .widget-h h3 { font-size: 13.5px; font-weight: 600; margin: 0; }
 .widget-h p { margin: 3px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .widget-h-r { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
-.widget-b { }
 
 /* 流程条：八格，只用来看"走到哪"，不做百分比 */
 .flow { list-style: none; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; margin: 0 0 14px; padding: 0; }
@@ -2257,7 +2151,6 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .price-table th:nth-child(3), .price-table td:nth-child(3) { width: 96px; text-align: right; }
 .price-table th:nth-child(4), .price-table td:nth-child(4) { width: 150px; }
 .price-table th:nth-child(5), .price-table td:nth-child(5) { width: 110px; }
-.price-table th:nth-child(6), .price-table td:nth-child(6) { width: 80px; }
 .price-table th:nth-child(7), .price-table td:nth-child(7) { width: 96px; }
 
 /* 一行里的输入框要长开，不然满屏空白只有一小格 */
@@ -2352,6 +2245,9 @@ label:has(> input[type='checkbox']) {
 /* 表格里的徽标/标签按行内块排，别撑成整格 */
 .table td .badge, .table td .tag { display: inline-block; }
 
+/* ============================================================
+   五、响应式与主题（品牌色板 v2 / 窄屏 / 高矮屏）
+   ============================================================ */
 /* ============================================================
    品牌色板 v2（2026-12-03）—— 替换旧的"沉闷暗红 + 发黄米白"
    亮色：画布 #F4F6FB / 卡 #FFF / 次级底 #EEF1F7 / 樱绯粉 #C84B70 / 暮夜靛 #4E5D94
