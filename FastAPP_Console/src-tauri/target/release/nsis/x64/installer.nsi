@@ -68,7 +68,7 @@ ${StrLoc}
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND ""
-!define ESTIMATEDSIZE "6278"
+!define ESTIMATEDSIZE "6277"
 !define STARTMENUFOLDER ""
 
 # additional plugins
