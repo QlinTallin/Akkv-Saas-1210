@@ -169,6 +169,7 @@ export interface Order {
   note?: string
   copyFolder?: string
   copiedAt?: string
+  deliveredAt?: string
   selecting?: boolean
   revisionCount?: number
   createdAt: string

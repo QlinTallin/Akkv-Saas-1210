@@ -119,6 +119,7 @@ export default function OrderDetail() {
   // 计划是"拍之前"的东西：一旦点过"已拍完"（copying 及之后），计划就该冻结，
   // 否则会出现"照片都拷完了还在改今天要带什么灯"这种无意义且会误导操作记录的动作。
   const planLocked = !['pending_deposit', 'waiting_shoot'].includes(status)
+  const paidEnough = (o?.paidAmount ?? 0) >= (o?.totalAmount ?? 0)
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
 
@@ -384,10 +385,70 @@ export default function OrderDetail() {
             </div>
           </Widget>
 
-          {/* 2. 文件 */}
+          {/* 2. 交付结算：钱 → 时间 → 链接 → 本地备份 → 清单 */}
+          <Widget
+            title="交付结算"
+            hint="这一格回答四件事：钱收齐没有、什么时候给的、客户从哪拿、你本地那份在哪"
+            right={
+              status === 'delivered' ? (
+                <span className="badge ok">已交付 {o?.deliveredAt ? new Date(o.deliveredAt).toLocaleString('zh-CN', { hour12: false }) : '—'}</span>
+              ) : (
+                <span className="badge warn">还差 ¥{yuan((o?.totalAmount ?? 0) - (o?.paidAmount ?? 0))}</span>
+              )
+            }
+          >
+            <div className="settle-grid">
+              <div className="settle-cell">
+                <span className="muted-sm">合同金额</span>
+                <b>{yuan(o?.totalAmount ?? 0)}</b>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">已收</span>
+                <b className={paidEnough ? 'good' : ''}>{yuan(o?.paidAmount ?? 0)}</b>
+                <span className="muted-sm">定金 {yuan(o?.depositAmount ?? 0)}</span>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">待收尾款</span>
+                <b>{yuan(Math.max(0, (o?.totalAmount ?? 0) - (o?.paidAmount ?? 0)))}</b>
+              </div>
+              <div className="settle-cell">
+                <span className="muted-sm">交付内容</span>
+                <b>{(data?.files ?? []).filter((f) => f.kind === 'final').length} 张</b>
+                <span className="muted-sm">终稿文件数</span>
+              </div>
+            </div>
+
+            <div className="settle-row">
+              <span className="muted-sm">客户取件链接</span>
+              {o?.downloadUrl ? (
+                <span className="settle-link">
+                  <a href={o.downloadUrl} target="_blank" rel="noreferrer">{o.downloadUrl}</a>
+                  <Button onClick={() => void navigator.clipboard?.writeText(o.downloadUrl ?? '')}>复制</Button>
+                </span>
+              ) : (
+                <span className="muted-sm">还没有，点右上「完单」时会填网盘链接</span>
+              )}
+            </div>
+
+            <div className="settle-row">
+              <span className="muted-sm">本地备份位置</span>
+              {o?.copyFolder ? (
+                <code className="settle-path">{o.copyFolder}</code>
+              ) : (
+                <span className="muted-sm">没绑定（在「拷贝完成」那一步填过才有）</span>
+              )}
+            </div>
+
+            {!paidEnough && status !== 'cancelled' ? (
+              <p className="hint-line">尾款没齐也能先给链接，但「完单」会拦你——这是故意的。</p>
+            ) : null}
+          </Widget>
+
+          {/* 3. 文件：交付之后不再展示，避免把"交付"当成"传文件" */}
           <Widget
             title="文件"
             hint="原图不上云：这里只有「待选」「选图结果」「试修」三样，原片留在你电脑上"
+            className={status === 'delivered' ? 'is-hidden' : undefined}
           >
             <div className="file-grid">
               {FILE_SECTIONS.map((sec) => {
