@@ -162,109 +162,111 @@ export default function AppSettings() {
 
       <div className="group-title">工作室设置{isOwner ? '' : '（只有店长能改，这里只读）'}</div>
 
-      <Card>
-        <div className="card-title">排期规则</div>
-        <p className="field-hint" style={{ marginTop: 0 }}>
-          时长决定客户能选哪些时段：一档 120 分钟，一天 9 小时就只放得下 3 档。
-        </p>
-        <div className="row">
-          <Field label="营业时间" value={hours} onChange={setHours} placeholder="09:00-19:00" />
-          <Field label="定金比例（%）" type="number" value={String(deposit)} onChange={(v) => setDeposit(Number(v))} />
-        </div>
-        <div className="row">
-          <Field label="默认拍摄时长（分钟）" type="number" value={String(duration)} onChange={(v) => setDuration(Number(v))} />
-          <Field label="最短可售时长（分钟）" type="number" value={String(minSellable)} onChange={(v) => setMinSellable(Number(v))} />
-        </div>
-        <div className="field">
-          <span className="field-label">固定闭店日</span>
-          <div className="perm-grid">
-            {['日', '一', '二', '三', '四', '五', '六'].map((d, i) => (
-              <label key={d} className="perm-item">
-                <input
-                  type="checkbox"
-                  checked={closedDays.includes(i)}
-                  onChange={(e) =>
-                    setClosedDays((prev) => (e.target.checked ? [...prev, i] : prev.filter((x) => x !== i)))
-                  }
-                />
-                周{d}
-              </label>
-            ))}
+      <div className="settings-2col">
+        <Card>
+          <div className="card-title">排期规则</div>
+          <p className="field-hint" style={{ marginTop: 0 }}>
+            时长决定客户能选哪些时段：一档 120 分钟，一天 9 小时就只放得下 3 档。
+          </p>
+          <div className="row">
+            <Field label="营业时间" value={hours} onChange={setHours} placeholder="09:00-19:00" />
+            <Field label="定金比例（%）" type="number" value={String(deposit)} onChange={(v) => setDeposit(Number(v))} />
           </div>
-        </div>
-      </Card>
+          <div className="row">
+            <Field label="默认拍摄时长（分钟）" type="number" value={String(duration)} onChange={(v) => setDuration(Number(v))} />
+            <Field label="最短可售时长（分钟）" type="number" value={String(minSellable)} onChange={(v) => setMinSellable(Number(v))} />
+          </div>
+          <div className="field">
+            <span className="field-label">固定闭店日</span>
+            <div className="perm-grid">
+              {['日', '一', '二', '三', '四', '五', '六'].map((d, i) => (
+                <label key={d} className="perm-item">
+                  <input
+                    type="checkbox"
+                    checked={closedDays.includes(i)}
+                    onChange={(e) =>
+                      setClosedDays((prev) => (e.target.checked ? [...prev, i] : prev.filter((x) => x !== i)))
+                    }
+                  />
+                  周{d}
+                </label>
+              ))}
+            </div>
+          </div>
+        </Card>
 
-      <Card>
-        <div className="card-title">常用时间模板</div>
-        <p className="field-hint" style={{ marginTop: 0 }}>
-          排期页里"套用模板"就是从这里取的。模板只规定时段的起点终点，不影响哪天接单。
-        </p>
-        {tpls.length === 0 ? (
-          <p className="field-hint">还没有模板。按下面的规则存一个，之后排期时一键套用。</p>
-        ) : (
-          <div className="tpl-list">
-            {tpls.map((t) => (
-              <div className="tpl-row" key={t.id}>
-                <div>
-                  <b>{t.name}</b>
-                  <small>{t.windows.map((w) => `${w.start}-${w.end}`).join(' / ')}</small>
-                </div>
-                <button className="link-btn" onClick={() => void removeTemplate(t.id)}>
-                  删除
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="field">
-          <span className="field-label">新模板的时段（数量填 0 = 排了不接单）</span>
-          <div className="win-list">
-            {tplRows.map((r, i) => (
-              <div className="win-row" key={i}>
-                <input className="input sm" type="time" value={r.start} onChange={(e) => patchTplRow(i, { start: e.target.value })} />
-                <span className="win-dash">–</span>
-                <input className="input sm" type="time" value={r.end} onChange={(e) => patchTplRow(i, { end: e.target.value })} />
-                <div className="win-meta">
-                  <label className="win-cap">
-                    可接
-                    <input
-                      className="input sm num"
-                      type="number"
-                      min={0}
-                      max={20}
-                      value={r.capacity}
-                      onChange={(e) => patchTplRow(i, { capacity: Number(e.target.value) || 0 })}
-                    />
-                    单
-                  </label>
-                  <button className="win-del" onClick={() => setTplRows((rows) => rows.filter((_, j) => j !== i))} aria-label="删除这段">
-                    ✕
+        <Card>
+          <div className="card-title">常用时间模板</div>
+          <p className="field-hint" style={{ marginTop: 0 }}>
+            排期页里"套用模板"就是从这里取的。模板只规定时段的起点终点，不影响哪天接单。
+          </p>
+          {tpls.length === 0 ? (
+            <p className="field-hint">还没有模板。按下面的规则存一个，之后排期时一键套用。</p>
+          ) : (
+            <div className="tpl-list">
+              {tpls.map((t) => (
+                <div className="tpl-row" key={t.id}>
+                  <div>
+                    <b>{t.name}</b>
+                    <small>{t.windows.map((w) => `${w.start}-${w.end}`).join(' / ')}</small>
+                  </div>
+                  <button className="link-btn" onClick={() => void removeTemplate(t.id)}>
+                    删除
                   </button>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+          )}
+          <div className="field">
+            <span className="field-label">新模板的时段（数量填 0 = 排了不接单）</span>
+            <div className="win-list">
+              {tplRows.map((r, i) => (
+                <div className="win-row" key={i}>
+                  <input className="input sm" type="time" value={r.start} onChange={(e) => patchTplRow(i, { start: e.target.value })} />
+                  <span className="win-dash">–</span>
+                  <input className="input sm" type="time" value={r.end} onChange={(e) => patchTplRow(i, { end: e.target.value })} />
+                  <div className="win-meta">
+                    <label className="win-cap">
+                      可接
+                      <input
+                        className="input sm num"
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={r.capacity}
+                        onChange={(e) => patchTplRow(i, { capacity: Number(e.target.value) || 0 })}
+                      />
+                      单
+                    </label>
+                    <button className="win-del" onClick={() => setTplRows((rows) => rows.filter((_, j) => j !== i))} aria-label="删除这段">
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="row wrap" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
+              <Button
+                onClick={() =>
+                  setTplRows((rows) => {
+                    const last = rows[rows.length - 1]
+                    const start = last ? last.end : '10:00'
+                    const [h, m] = start.split(':').map(Number)
+                    const endH = String((h + 2) % 24).padStart(2, '0')
+                    return [...rows, { start, end: `${endH}:${String(m).padStart(2, '0')}`, capacity: 1 }]
+                  })
+                }
+              >
+                + 时段
+              </Button>
+              <Field label="模板名称" value={tplName} onChange={setTplName} placeholder="如：漫展默认三段" />
+              <Button variant="primary" onClick={() => void addTemplate()} disabled={!tplName.trim() || tplBusy}>
+                保存为模板
+              </Button>
+            </div>
           </div>
-          <div className="row wrap" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
-            <Button
-              onClick={() =>
-                setTplRows((rows) => {
-                  const last = rows[rows.length - 1]
-                  const start = last ? last.end : '10:00'
-                  const [h, m] = start.split(':').map(Number)
-                  const endH = String((h + 2) % 24).padStart(2, '0')
-                  return [...rows, { start, end: `${endH}:${String(m).padStart(2, '0')}`, capacity: 1 }]
-                })
-              }
-            >
-              + 时段
-            </Button>
-            <Field label="模板名称" value={tplName} onChange={setTplName} placeholder="如：漫展默认三段" />
-            <Button variant="primary" onClick={() => void addTemplate()} disabled={!tplName.trim() || tplBusy}>
-              保存为模板
-            </Button>
-          </div>
-        </div>
-      </Card>
+        </Card>
+      </div>
 
       <Card>
         <div className="card-title">通知</div>

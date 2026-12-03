@@ -31,6 +31,37 @@ const STEP: Record<OrderStatus, number> = {
   cancelled: 0,
 }
 
+/**
+ * 状态二级筛选（2026-12-03）：第一层只有 4 个粗筛，七八个进行中细状态收进下拉。
+ * 九个 chip 挤一排既看不清也点不准；粗筛回答"这一批还剩多少"，
+ * 再点下拉定位到"待拍摄 / 待拷贝"这种具体环节。
+ */
+type Coarse = 'all' | 'live' | 'done' | 'cancelled'
+
+const COARSE: { key: Coarse; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'live', label: '进行中' },
+  { key: 'done', label: '已完成' },
+  { key: 'cancelled', label: '已取消' },
+]
+
+/** 下拉里只放"进行中"的细状态：已交付/已取消已经有自己的粗筛，重复放会让人以为漏了 */
+const FINE_STATUS: OrderStatus[] = STATUS_ORDER.filter((s) => s !== 'delivered' && s !== 'cancelled')
+
+/** 任一状态属于哪个粗筛：已交付算"已完成"，已取消算"已取消"，其余都算"进行中" */
+function coarseOf(s: Coarse | OrderStatus): Coarse {
+  if (s === 'all' || s === 'live' || s === 'done' || s === 'cancelled') return s
+  if (s === 'delivered') return 'done'
+  return 'live'
+}
+
+function inGroup(o: Order, k: Coarse | OrderStatus): boolean {
+  if (k === 'all') return true
+  if (k === 'live') return o.status !== 'delivered' && o.status !== 'cancelled'
+  if (k === 'done') return o.status === 'delivered'
+  return o.status === k
+}
+
 const PHOTOGRAPHER: Record<string, string> = { qinglin: '青麟', xiaqi: '夏七' }
 
 function todayStr() {
@@ -41,7 +72,7 @@ function todayStr() {
 
 export default function Orders() {
   const [orders, setOrders] = useState<Order[]>([])
-  const [status, setStatus] = useState<OrderStatus | 'all'>('all')
+  const [status, setStatus] = useState<Coarse | OrderStatus>('all')
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
   const [error, setError] = useState('')
@@ -88,7 +119,9 @@ export default function Orders() {
   }, [load])
 
   const today = todayStr()
-  const list = useMemo(() => (status === 'all' ? orders : orders.filter((o) => o.status === status)), [orders, status])
+  const list = useMemo(() => orders.filter((o) => inGroup(o, status)), [orders, status])
+  const countFor = (k: Coarse | OrderStatus): number => orders.filter((o) => inGroup(o, k)).length
+  const fine = FINE_STATUS.includes(status as OrderStatus)
   const live = useMemo(() => orders.filter((o) => o.status !== 'cancelled'), [orders])
   const todays = useMemo(() => live.filter((o) => o.scheduledDate === today).sort((a, b) => a.slotStart.localeCompare(b.slotStart)), [live, today])
   const waiting = useMemo(
@@ -168,19 +201,33 @@ export default function Orders() {
                 </button>
               </div>
             </div>
-            <div className="filters">
-              <button className={`chip ${status === 'all' ? 'active' : ''}`} onClick={() => setStatus('all')}>
-                全部 {orders.length}
-              </button>
-              {STATUS_ORDER.map((s) => {
-                const count = orders.filter((o) => o.status === s).length
-                if (count === 0) return null
-                return (
-                  <button key={s} className={`chip ${status === s ? 'active' : ''}`} onClick={() => setStatus(s)}>
-                    {STATUS_META[s].label} {count}
+            <div className="filters filters-status">
+              <div className="chips">
+                {COARSE.map((c) => (
+                  <button
+                    key={c.key}
+                    className={`chip ${coarseOf(status) === c.key ? 'active' : ''}`}
+                    onClick={() => setStatus(c.key)}
+                  >
+                    {c.label} {countFor(c.key)}
                   </button>
-                )
-              })}
+                ))}
+              </div>
+              <label className={`filter-select${fine ? ' on' : ''}`}>
+                <select
+                  className="input sm"
+                  aria-label="按具体状态筛选"
+                  value={fine ? status : ''}
+                  onChange={(e) => setStatus(e.target.value ? (e.target.value as OrderStatus) : 'all')}
+                >
+                  <option value="">全部状态</option>
+                  {FINE_STATUS.map((s) => (
+                    <option key={s} value={s}>
+                      {STATUS_META[s].label}（{countFor(s)}）
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             {list.length === 0 ? (

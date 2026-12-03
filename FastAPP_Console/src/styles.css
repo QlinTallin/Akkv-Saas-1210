@@ -726,7 +726,7 @@ textarea.input:focus {
   background: var(--surface-2);
 }
 
-/* 文本左、数字右、最后一列（操作列）右对齐且不换行；居中只给显式 .center */
+/* 文本左、数字右、最后一列（操作列）按内容定宽且不换行；居中只给显式 .center */
 .table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -734,8 +734,11 @@ textarea.input:focus {
 }
 .table th.center,
 .table td.center { text-align: center; }
+/* 操作列不撑满：width 1% 只是"取最小内容宽"的写法，让按钮自然贴住内容；
+   原来 width:100% 会把整列推到最右、中间留一大片空白。也不能整体右对齐，
+   否则用户读表格时视线会被拽到最右边。 */
 .table th:last-child,
-.table td:last-child { text-align: right; white-space: nowrap; }
+.table td:last-child { width: 1%; white-space: nowrap; }
 
 /* ---------- 标签 / 徽章 ---------- */
 
@@ -758,10 +761,49 @@ textarea.input:focus {
 }
 
 .chip-active,
-.chip.chip-active {
+.chip.chip-active,
+.chip.active {
   background: var(--primary);
   border-color: var(--primary);
   color: #fff;
+}
+
+/* ---------- 状态筛选：一行粗筛 + 一个下拉细筛（2026-12-03） ----------
+   九个状态 chip 挤一排认不出来，改成二级：粗筛看"哪一批"，下拉再定位到具体环节。 */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 订单页的状态筛选条：和展示方式分开一层，所以自带下边线和内边距 */
+.filters-status {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filters .chips { gap: 6px; }
+
+.filter-select select,
+.filter-select select.input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+.filter-select.on select {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
 }
 
 .badge {
@@ -1729,6 +1771,10 @@ body { overflow-x: auto; }
 }
 .free-grab:active { cursor: grabbing; }
 .free-grab .free-hint { opacity: .7; font-size: 10px; }
+/* 拖动条 / 右下角缩放手柄只在"编辑布局"里出现；非编辑态一律隐藏。
+   JSX 里也按 editing 条件渲染，这里是 CSS 兜底：哪怕结构变了也不会漏出来挡内容。 */
+.free:not(.editing) .free-grab,
+.free:not(.editing) .free-resize { display: none; }
 .free.editing .free-inner { padding-top: 26px; }
 .free-resize {
   position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 6;
@@ -2206,6 +2252,19 @@ label:has(> input[type='checkbox']) {
 /* 卡片里再套一张卡（如"在售套餐"表 + 下方修改框）时，别让它们贴在一起 */
 .card .card { margin-top: 16px; }
 
+/* ---------- 设置页两列并排（2026-12-03） ----------
+   「排期规则」和「常用时间模板」上下堆叠时右半边全是空白，
+   并排后一屏能同时看到规则和模板；窄屏（<1200px）自动回退单列。 */
+.settings-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1200px) {
+  .settings-2col { grid-template-columns: 1fr; }
+}
+
 /* ---------- 表格右侧操作列（2026-12-03） ----------
    .row-actions 的不换行/右对齐已在通用组件一处定义，这里只压按钮高度。 */
 .table .row-actions .btn, .table .row-actions button.btn {
@@ -2236,8 +2295,7 @@ label:has(> input[type='checkbox']) {
 /* 表格列宽定死，避免"表头一列、按钮另一列" */
 .price-table th:nth-child(6), .price-table td:nth-child(6) { width: 88px; }
 .price-table th:last-child, .price-table td:last-child { width: 136px; }
-/* 优惠券表：操作列固定宽度，四个按钮一行排开，不许往左顶 */
-.coupon-table th:last-child, .coupon-table td:last-child { width: 232px; }
+/* 优惠券表：操作列交给通用规则（width:1% 按内容定宽），不再写死 232px 往右推 */
 
 /* 一行里混排"按钮 + 有标签的输入框"时，按钮贴底，跟输入框下沿对齐 */
 .row > .btn, .row > button.btn { align-self: flex-end; }
