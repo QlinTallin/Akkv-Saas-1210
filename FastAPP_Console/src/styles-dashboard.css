@@ -560,3 +560,110 @@
     transition: none;
   }
 }
+
+/* =========================================================================
+   0.5.3 用户反馈修正（三条）
+   -------------------------------------------------------------------------
+   技术债说明：`styles.css`（.main 的 max-width:1400px）与 `styles-backdrop.css`
+   （极简模式的 --minimal-sheet 纸面 / margin / 圆角）归 0.5.1 的 agent-14 所有，
+   本次不直接改那两个文件，全部用 !important 在本文件里覆盖。后续如果这几个
+   文件大改，请优先把这里的覆盖合回原处再删除本段。
+
+   1) 去掉极简模式下的白色底纹：`.main` 与工作台的容器一律透明，文字直接落在
+      壁纸上；可读性靠"压暗壁纸"（.backdrop-scrim 加深）而不是"白纱"来保。
+   2) 铺满全屏：去掉 max-width，hero 高度用 clamp 随视口长，卡片区用
+      min-height + 1fr 行高拉伸吃掉剩余高度，不再"下面一大片空白"。
+   3) 极简 + 壁纸时卡片保留玻璃（它是"面板"不是"底纹"），覆盖 0.5.1 的
+      "极简一律透明"规则，避免六张卡变成"六个空白框"。
+   ========================================================================= */
+
+/* ---- 1. 页面容器透明：去掉 .main 的纸面 / margin / 圆角 ------------------ */
+.main:has(> .dash-wrap) {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 4px 24px 24px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  /* 顶栏 54px（styles.css .topbar）之外至少铺满一屏；内容更高时自然滚动 */
+  min-height: calc(100vh - 54px);
+}
+
+.dash-wrap {
+  flex: 1 1 auto;
+}
+
+.dash-grid {
+  flex: 1 1 auto;
+}
+
+/* 任何可能被别的规则染白的容器都按透明处理（贴 computed style 自查） */
+.dash-wrap,
+.dash-hero,
+.dash-grid,
+.dash-grid > .card.dash-card {
+  background-clip: padding-box;
+}
+
+:root[data-minimal='on'] .main:has(> .dash-wrap),
+:root[data-minimal='on'] .dash-wrap,
+:root[data-minimal='on'] .dash-hero,
+:root[data-minimal='on'] .dash-grid {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ---- 2. hero 随视口长高，卡片区吃掉剩余高度 ------------------------------ */
+.dash-hero .hero-title,
+.dash-hero .hero-canvas {
+  height: clamp(140px, 18vh, 220px) !important;
+}
+
+.dash-grid {
+  align-items: stretch;
+  align-content: stretch;
+  grid-auto-rows: minmax(0, 1fr);
+  /* 兜底：flex 拉伸在某些 WebView 版本里不生效时，用最小高度保证首屏铺满 */
+  min-height: calc(100vh - clamp(140px, 18vh, 220px) - 176px);
+}
+
+/* 卡片内部纵向排布：内容少时也不留大洞，标题贴顶、补充说明贴底 */
+.dash-grid > .card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 「经营」卡的迷你趋势图吃掉卡片剩余高度：行高被 1fr 拉伸后，柱子跟着长高，
+   不会出现"上面一行数字、下面一大片空"的空洞感。 */
+.dash-biz .dash-trend {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 46px;
+  margin-bottom: 6px;
+}
+
+/* ---- 3. 极简 + 壁纸：卡片保留玻璃面板（不是底纹） ------------------------ */
+/* 极简模式的语义是"文档式列表"，所以这里不用 0.5.1 的 72% 实玻璃（浅色壁纸下
+   会变成六个发白的框，正是用户说的"白色底纹"），而是薄一层的玻璃条：
+   只留顶部文字区的一层 tint + 一条玻璃分隔线 + 模糊，背景完全透出壁纸。 */
+:root[data-minimal='on'][data-backdrop='on'] .dash-grid > .card.dash-card {
+  background: rgba(var(--glass-rgb), 0.26) !important;
+  -webkit-backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
+  backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.5)) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ---- 4. 可读性：调壁纸遮罩（浅色用中性暖色，深色用中性黑） -------------- */
+/* 说明：浅色主题是深色文字，物理上"压暗"只会降低对比度；所以浅色主题用
+   中性暖色的半透明遮罩（≈40%，壁纸纹路仍然透出来，不是 0.9 的白纸），
+   深色主题才是真正的压暗。两者都用 max() 尊重用户在设置里调高的背景暗度。 */
+:root[data-backdrop='on'] .backdrop-scrim {
+  background: rgba(233, 230, 223, max(0.42, var(--bd-dim, 0.35))) !important;
+}
+
+:root[data-backdrop='on'][data-theme='dark'] .backdrop-scrim {
+  background: rgba(9, 10, 14, max(0.5, var(--bd-dim, 0.35))) !important;
+}

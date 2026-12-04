@@ -3,27 +3,38 @@
  * 粒子从随机位置飞入拼成文字，之后用缓慢噪声做轻微扰动（常驻呼吸），
  * 鼠标靠近时被轻轻推开。
  *
- * 没用任何第三方库（tsparticles 之类）：一次 4px 采样后的点数在 1000 上下，
- * 每帧 1200 个 fillRect 对 WebView2 是小开销，比引一个 100KB 的粒子引擎划算。
+ * 0.5.3 变化：
+ *   - 粒子数上限 1200 → 3000（采样步长 4px → 3px，画布面积过大时退回 4px 自适应）；
+ *   - 全彩色：五个调色板颜色（樱绯/靛蓝/松绿/琥珀/补色）+ 每颗粒子 ±6° 色相漂移；
+ *   - 掉帧兜底：实测 fps < 55 时优先把 devicePixelRatio 从 2 降到 1.5（再降到 1），
+ *     而不是砍粒子数 —— 画质换不来流畅度时才牺牲清晰度。
  *
- * 几个必须守住的约束（性能红线见验收）：
- *   - 粒子数 ≤ 1200（采样超出时均匀降采样，不丢字形边缘）；
- *   - devicePixelRatio 上限 2：高分屏 3x 时画 1800×390 会让 fillRect 变贵；
+ * 没用任何第三方库（tsparticles 之类）。渲染按颜色分桶：每帧只改 30 次 fillStyle，
+ * 不是每颗粒子改一次，3000 颗 fillRect 对 WebView2 仍在预算内。
+ *
+ * 几个必须守住的约束：
+ *   - 粒子数 ≤ 3000；devicePixelRatio 上限 2（掉帧时 1.5 / 1）；
  *   - document.hidden 时停掉 rAF（最小化/切后台不烧 CPU）；
  *   - prefers-reduced-motion 时只画一次静态文字，不跑动画；
- *   - 颜色每次从 CSS 变量 --primary 取，切深色主题时 MutationObserver 重取。
+ *   - 深色主题由 CSS 变量 --primary 切换（静态降级文字直接用它）。
  *
  * 实测入口（验收脚本用）：canvas 上挂着
- *   data-mode="particles" | "static"、data-particles="1200"、data-fps="59.8"。
+ *   data-mode="particles" | "static"、data-particles="3000"、data-fps="59.8"、data-dpr="2"。
  */
 import { useEffect, useRef } from 'react'
 
-/** 粒子数上限：验收写死 ≤1200 */
-const MAX_PARTICLES = 1200
-/** 采样步长：每 4px 取一个点（验收写死 4px） */
-const SAMPLE_STEP = 4
-/** canvas 的 CSS 高度（px），像素比按它算；整块 hero 连同副标题控制在 160px 内 */
-const CANVAS_HEIGHT = 130
+/** 粒子数上限：验收写死 ≤3000 */
+const MAX_PARTICLES = 3000
+/** 默认采样步长：每 3px 取一个点（验收要求 4px → 3px） */
+const SAMPLE_STEP = 3
+/** 画布面积超过这个值（超宽屏 + 高 hero）时退回 4px，控制采样成本 */
+const BIG_AREA = 1_200_000
+/** 调色板：樱绯 / 靛蓝 / 松绿 / 琥珀 / 补色（0.5.3 全彩色） */
+const PALETTE = ['#C84B70', '#4E5D94', '#26936A', '#C78124', '#8BA0E6']
+/** 每个调色板颜色生成 7 个 ±6° 色相变体，用于"轻微色相漂移" */
+const HUE_VARIANTS = 7
+/** 掉帧阈值：低于它就先降 DPR */
+const LOW_FPS = 55
 
 type Particle = {
   x: number
@@ -37,6 +48,8 @@ type Particle = {
   seed: number
   size: number
   alpha: number
+  /** 调色板变体下标（0–34），渲染时同色分桶 */
+  bucket: number
 }
 
 function fontOf(size: number): string {
@@ -68,6 +81,64 @@ function drawText(
   ctx.restore()
 }
 
+/** #rrggbb → {h,s,l}（0–360 / 0–100 / 0–100） */
+function hexToHsl(hex: string): { h: number; s: number; l: number } {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return { h: 0, s: 0, l: 50 }
+  const n = parseInt(m[1], 16)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  let h = 0
+  let s = 0
+  if (max !== min) {
+    const d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0)
+    else if (max === g) h = (b - r) / d + 2
+    else h = (r - g) / d + 4
+    h *= 60
+  }
+  return { h, s: s * 100, l: l * 100 }
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const hh = ((h % 360) + 360) % 360
+  const ss = Math.min(100, Math.max(0, s)) / 100
+  const ll = Math.min(100, Math.max(0, l)) / 100
+  const c = (1 - Math.abs(2 * ll - 1)) * ss
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1))
+  const m = ll - c / 2
+  let rgb: [number, number, number]
+  if (hh < 60) rgb = [c, x, 0]
+  else if (hh < 120) rgb = [x, c, 0]
+  else if (hh < 180) rgb = [0, c, x]
+  else if (hh < 240) rgb = [0, x, c]
+  else if (hh < 300) rgb = [x, 0, c]
+  else rgb = [c, 0, x]
+  const to = (v: number): string =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, '0')
+  return `#${to(rgb[0])}${to(rgb[1])}${to(rgb[2])}`
+}
+
+/** 生成 5×7 个颜色：每个基础色 ±6° 均匀漂移 */
+const COLOR_BUCKETS: string[] = (() => {
+  const out: string[] = []
+  for (const hex of PALETTE) {
+    const { h, s, l } = hexToHsl(hex)
+    for (let i = 0; i < HUE_VARIANTS; i++) {
+      const shift = -6 + (12 * i) / (HUE_VARIANTS - 1)
+      out.push(hslToHex(h + shift, s, l))
+    }
+  }
+  return out
+})()
+
 export default function ParticleTitle({ text }: { text: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -82,7 +153,10 @@ export default function ParticleTitle({ text }: { text: string }) {
     let width = 0
     let height = 0
     let fontSize = 96
+    let dpr = Math.min(2, window.devicePixelRatio || 1)
     let particles: Particle[] = []
+    /** 按颜色分桶，渲染时每组只设一次 fillStyle */
+    let buckets: Particle[][] = []
     let raf = 0
     let running = false
     let destroyed = false
@@ -90,6 +164,8 @@ export default function ParticleTitle({ text }: { text: string }) {
     let lastTs = 0
     let fpsAt = 0
     let frames = 0
+    /** 连续低帧计数：2 次采样 < 55fps 才降档，避免偶发卡顿误判 */
+    let lowFpsRuns = 0
 
     const pointer = { x: -9999, y: -9999, active: false }
 
@@ -104,17 +180,25 @@ export default function ParticleTitle({ text }: { text: string }) {
       canvas.dataset.mode = 'static'
     }
 
+    const makeBuckets = (): void => {
+      buckets = COLOR_BUCKETS.map(() => [])
+      for (const p of particles) buckets[p.bucket].push(p)
+    }
+
     /** 重算尺寸 / 采样 / 目标点；粒子位置尽量沿用（窗口缩放时不要重新飞一遍） */
     const build = (): void => {
       const rect = canvas.getBoundingClientRect()
       width = Math.max(320, Math.round(rect.width) || 320)
-      height = Math.max(110, Math.round(rect.height) || CANVAS_HEIGHT)
-      // 5 个字 118px 时总宽约 646px；窄容器按比例缩，保证不裁字
-      fontSize = Math.max(40, Math.min(118, Math.floor((width * 0.92) / Math.max(1, text.length))))
-      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      height = Math.max(120, Math.round(rect.height) || 150)
+      // 字号跟着 hero 高度和可用宽度走：大屏字更大，窄屏不裁字
+      fontSize = Math.max(
+        40,
+        Math.min(150, Math.floor(Math.min(height * 0.78, (width * 0.92) / Math.max(1, text.length)))),
+      )
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      canvas.dataset.dpr = String(dpr)
 
       // 离屏画白字 -> 取 alpha 当"这里有没有笔画"
       const off = document.createElement('canvas')
@@ -124,11 +208,12 @@ export default function ParticleTitle({ text }: { text: string }) {
       if (!octx) return
       drawText(octx, text, width, height, fontSize, '#fff')
       const data = octx.getImageData(0, 0, width, height).data
+      const step = width * height > BIG_AREA ? 4 : SAMPLE_STEP
       const points: { x: number; y: number }[] = []
-      for (let y = 0; y < height; y += SAMPLE_STEP) {
-        for (let x = 0; x < width; x += SAMPLE_STEP) {
+      for (let y = 0; y < height; y += step) {
+        for (let x = 0; x < width; x += step) {
           if (data[(y * width + x) * 4 + 3] > 128) {
-            points.push({ x: x + SAMPLE_STEP / 2, y: y + SAMPLE_STEP / 2 })
+            points.push({ x: x + step / 2, y: y + step / 2 })
           }
         }
       }
@@ -153,11 +238,14 @@ export default function ParticleTitle({ text }: { text: string }) {
           vx: 0,
           vy: 0,
           seed: Math.random() * Math.PI * 2,
-          size: 1.2 + Math.random() * 1.1,
-          alpha: 0.5 + Math.random() * 0.45,
+          size: 1.9 + Math.random() * 1.0,
+          alpha: 0.7 + Math.random() * 0.3,
+          bucket: Math.floor(Math.random() * COLOR_BUCKETS.length),
         }
       })
+      makeBuckets()
       canvas.dataset.particles = String(particles.length)
+      canvas.dataset.colors = String(new Set(particles.map((p) => p.bucket)).size)
     }
 
     const frame = (ts: number): void => {
@@ -175,39 +263,60 @@ export default function ParticleTitle({ text }: { text: string }) {
       frames += 1
       const elapsed = ts - fpsAt
       if (elapsed >= 500) {
-        canvas.dataset.fps = ((frames * 1000) / elapsed).toFixed(1)
+        const fps = (frames * 1000) / elapsed
+        canvas.dataset.fps = fps.toFixed(1)
         fpsAt = ts
         frames = 0
+        // 掉帧兜底：优先降 DPR（2 → 1.5 → 1），不砍粒子数
+        if (fps < LOW_FPS && !reduced) {
+          lowFpsRuns += 1
+          if (lowFpsRuns >= 2) {
+            lowFpsRuns = 0
+            if (dpr > 1.5) {
+              dpr = 1.5
+              build()
+            } else if (dpr > 1) {
+              dpr = 1
+              build()
+            }
+          }
+        } else {
+          lowFpsRuns = 0
+        }
       }
 
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = color
       const t = ts * 0.001
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i]
-        // 呼吸：目标点始终有 ±1.2px 的缓慢漂移，静止时也不是"死"的
-        const bx = p.tx + Math.sin(t * 0.85 + p.seed * 6.283) * 1.2
-        const by = p.ty + Math.cos(t * 0.7 + p.seed * 5.13) * 1.2
-        let ax = (bx - p.x) * 0.075
-        let ay = (by - p.y) * 0.075
-        if (pointer.active) {
-          const dx = p.x - pointer.x
-          const dy = p.y - pointer.y
-          const d2 = dx * dx + dy * dy
-          const R = 58
-          if (d2 < R * R) {
-            const d = Math.sqrt(d2) || 1
-            const f = (1 - d / R) ** 2 * 3.4
-            ax += (dx / d) * f
-            ay += (dy / d) * f
+      for (let b = 0; b < buckets.length; b++) {
+        const group = buckets[b]
+        if (!group.length) continue
+        ctx.fillStyle = COLOR_BUCKETS[b]
+        for (let i = 0; i < group.length; i++) {
+          const p = group[i]
+          // 呼吸：目标点始终有 ±1.2px 的缓慢漂移，静止时也不是"死"的
+          const bx = p.tx + Math.sin(t * 0.85 + p.seed * 6.283) * 1.2
+          const by = p.ty + Math.cos(t * 0.7 + p.seed * 5.13) * 1.2
+          let ax = (bx - p.x) * 0.075
+          let ay = (by - p.y) * 0.075
+          if (pointer.active) {
+            const dx = p.x - pointer.x
+            const dy = p.y - pointer.y
+            const d2 = dx * dx + dy * dy
+            const R = 58
+            if (d2 < R * R) {
+              const d = Math.sqrt(d2) || 1
+              const f = (1 - d / R) ** 2 * 3.4
+              ax += (dx / d) * f
+              ay += (dy / d) * f
+            }
           }
+          p.vx = (p.vx + ax) * 0.88
+          p.vy = (p.vy + ay) * 0.88
+          p.x += p.vx * dt
+          p.y += p.vy * dt
+          ctx.globalAlpha = p.alpha
+          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size)
         }
-        p.vx = (p.vx + ax) * 0.88
-        p.vy = (p.vy + ay) * 0.88
-        p.x += p.vx * dt
-        p.y += p.vy * dt
-        ctx.globalAlpha = p.alpha
-        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size)
       }
       ctx.globalAlpha = 1
     }
@@ -254,7 +363,7 @@ export default function ParticleTitle({ text }: { text: string }) {
     }
     mqReduce.addEventListener('change', onReduceChange)
 
-    // 切深色主题 / 极简模式时 --primary 可能变，重取颜色（静态模式要重画一次）
+    // 切深色主题时 --primary 可能变，静态文字要重画一次（彩色粒子是固定调色板，不受主题影响）
     const mo = new MutationObserver(() => {
       readColor()
       if (reduced) drawStatic()
