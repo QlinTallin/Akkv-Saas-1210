@@ -153,6 +153,11 @@ export interface ScheduleDay {
   photographer: Photographer
   /** 当日接单类型；null 表示未设置 */
   mode: ServiceType | null
+  /**
+   * 日型：正片日只能约正片类套系，场照日只能约场照类；
+   * null / undefined = 未指定（两种都能约，保持旧行为）
+   */
+  kind?: ServiceType | null
   status: DayStatus
   /** 场照模式下的地点 */
   location?: string
@@ -179,6 +184,8 @@ export interface DayDetail {
   photographer: Photographer
   status: DayStatus
   mode: ServiceType | null
+  /** 日型：正片日 / 场照日 / 未指定（null） */
+  kind?: ServiceType | null
   location?: string
   /** 该套系的拍摄时长（分钟） */
   durationMin: number

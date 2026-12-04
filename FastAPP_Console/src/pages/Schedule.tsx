@@ -12,6 +12,13 @@ const PEOPLE = [
   { value: 'xiaqi', label: '夏七' },
 ] as const
 
+/** 日型三态：正片日只能约正片、场照日只能约场照、未指定两种都能约 */
+const DAY_KINDS = [
+  { value: 'zhengpian', label: '正片日' },
+  { value: 'changzhao', label: '场照日' },
+  { value: null, label: '未指定' },
+] as const
+
 /** '10:00' + 90 分钟，用来给"再加一个时段"填一个合理的默认值 */
 function addHour(hhmm: string): string {
   const [h, m] = hhmm.split(':').map((x) => Number(x) || 0)
@@ -300,6 +307,21 @@ export default function Schedule() {
     }
   }
 
+  async function setDayKind(kind: 'zhengpian' | 'changzhao' | null) {
+    if (!pick) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.setDayKind(pick.date, pick.photographer as 'qinglin' | 'xiaqi', kind)
+      // 日型会影响小程序端能约的套系，改完立刻刷新当天数据
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '设置日型失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const pickedDay = pick ? dayOf.get(`${pick.date}|${pick.photographer}`) : undefined
   const pickedOrders = pick ? ordersOn(pick.date, pick.photographer) : []
   const pickedIncome = pickedOrders.reduce((s, o) => s + (o.paidAmount ?? 0), 0)
@@ -472,6 +494,22 @@ export default function Schedule() {
           <div>
             <span>状态</span>
             <b>{pickedDay?.status === 'rest' ? '休息' : '营业'}</b>
+          </div>
+        </div>
+        <div className="field" style={{ marginTop: 12 }}>
+          <span className="field-label">日型</span>
+          <div className="chips">
+            {DAY_KINDS.map((k) => (
+              <button
+                key={k.label}
+                className={`chip ${(pickedDay?.kind ?? null) === k.value ? 'active' : ''}`}
+                disabled={busy || !pick}
+                onClick={() => void setDayKind(k.value)}
+                title={k.value === null ? '未指定：正片和场照都能约' : `这天只能约${k.label.slice(0, 2)}类套系`}
+              >
+                {k.label}
+              </button>
+            ))}
           </div>
         </div>
         <div className="row" style={{ gap: 8 }}>

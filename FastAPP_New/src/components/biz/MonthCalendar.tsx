@@ -8,6 +8,8 @@ const MODE_COLOR: Record<ServiceType, { dot: string; bg: string; text: string; l
   zhengpian: { dot: '#a94e66', bg: 'rgba(169,78,102,0.12)', text: '#8d3f55', label: '正片可约' },
   changzhao: { dot: '#5b6e9c', bg: 'rgba(91,110,156,0.12)', text: '#46587f', label: '场照可约' },
 }
+/** 未指定日型（正片/场照都能约）用中性灰，仍可点选 */
+const ANY_COLOR = { dot: '#9aa1ad', bg: 'rgba(154,161,173,0.12)', text: '#5f6879', label: '可约' }
 const FULL_COLOR = { dot: '#c98a8a', bg: 'transparent', text: '#9aa1ad', label: '已满' }
 const REST_COLOR = { dot: '#cfd4dd', bg: 'transparent', text: '#b3b9c4', label: '休息' }
 
@@ -64,11 +66,13 @@ export function MonthCalendar({ days, selected, onSelect, onMonthChange, showLoa
           }
           const day = byDate.get(cell.date)
           const status = day?.status ?? 'rest'
-          const mode = day?.mode ?? null
+          // 日型优先取新字段 kind；历史数据只有 mode（漫展日），兜底兼容
+          const dayKind: ServiceType | null = day?.kind ?? day?.mode ?? null
           const isPast = cell.date < today
           const isSelected = cell.date === selected
-          const open = status === 'open' && !!mode && !isPast
-          const tone = open && mode ? MODE_COLOR[mode] : status === 'full' ? FULL_COLOR : REST_COLOR
+          // 只要「开放且非过去」就能选：日型只决定圆点颜色，不再限制可约性
+          const open = status === 'open' && !isPast
+          const tone = open && dayKind ? MODE_COLOR[dayKind] : open ? ANY_COLOR : status === 'full' ? FULL_COLOR : REST_COLOR
           const booked = day?.slots.reduce((sum, s) => sum + s.booked, 0) ?? 0
 
           return (
@@ -115,6 +119,10 @@ export function MonthCalendar({ days, selected, onSelect, onMonthChange, showLoa
             <View className="text-[11px] text-muted-foreground">{MODE_COLOR[m].label}</View>
           </View>
         ))}
+        <View className="flex items-center gap-1">
+          <View className="rounded-full" style={{ width: 5, height: 5, background: ANY_COLOR.dot }} />
+          <View className="text-[11px] text-muted-foreground">{ANY_COLOR.label}</View>
+        </View>
         <View className="flex items-center gap-1">
           <View className="rounded-full" style={{ width: 5, height: 5, background: FULL_COLOR.dot }} />
           <View className="text-[11px] text-muted-foreground">已满</View>

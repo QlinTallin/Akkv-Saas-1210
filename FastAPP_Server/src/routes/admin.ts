@@ -498,6 +498,43 @@ adminRouter.put(
   }),
 )
 
+/* ---------------------------------------------------------------------------
+ * 日型切换：正片日 / 场照日 / 未指定
+ *
+ * 一天要么只能约正片类套系（zhengpian），要么只能约场照类（changzhao），
+ * 要么未指定（kind=null，两种都能约，保持旧行为）。
+ * 权限：店长可改所有人的；摄影师只能改自己的（跟订单的 assertOwnOrder 一个口径）。
+ * ------------------------------------------------------------------------- */
+
+const DAY_KIND_BODY = z.object({
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  kind: z.enum(['zhengpian', 'changzhao']).nullable(),
+})
+
+adminRouter.patch(
+  '/schedule-days/:date',
+  h(async (req, res) => {
+    const date = String(req.params.date ?? '').trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw ApiError.badRequest('date 需为 YYYY-MM-DD', 'BAD_DATE')
+    const b = DAY_KIND_BODY.parse(req.body)
+    const actor = req.user!
+    if (actor.role !== 'admin' && actor.photographer !== b.photographer) {
+      throw ApiError.forbidden('只能改自己的排期', 'NOT_YOUR_SCHEDULE')
+    }
+
+    // UPSERT：当天还没有行就建一条（status 默认 open），已有行只改 kind。
+    // kind 传 null 是合法值（未指定），所以不能写 COALESCE。
+    await exec(
+      `INSERT INTO schedule_days (id, date, photographer, status, kind)
+       VALUES (?,?,?,'open',?)
+       ON DUPLICATE KEY UPDATE kind = VALUES(kind)`,
+      [newId(), date, b.photographer, b.kind],
+    )
+
+    ok(res, { ok: true, date, photographer: b.photographer, kind: b.kind })
+  }),
+)
+
 /**
  * GET /api/admin/diag —— 自检
  *

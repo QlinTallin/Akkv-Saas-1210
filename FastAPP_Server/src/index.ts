@@ -80,6 +80,9 @@ app.get('/', (_req, res) => {
 app.use('/api/platform', platformRouter)
 app.use('/api/auth', authRouter)
 app.use('/api/preview', previewRouter)
+// 兼容：站点排期最早文档写的是 /api/site/schedules，实际实现是 /api/schedules。
+// 这里挂同一个路由，两个路径都能用（小程序/后台走 /api/schedules）。
+app.use('/api/site/schedules', schedulesRouter)
 app.use('/api/site', siteRouter)
 app.use('/api/schedules', schedulesRouter)
 app.use('/api/coupons', couponsRouter)

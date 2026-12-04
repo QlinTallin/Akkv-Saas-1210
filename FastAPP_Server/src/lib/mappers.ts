@@ -296,6 +296,8 @@ export interface ScheduleDayRow {
   date: string
   photographer: string
   mode: 'zhengpian' | 'changzhao' | null
+  /** 日型：正片日 / 场照日 / 未指定（null）。决定当天能约哪类套系 */
+  kind: 'zhengpian' | 'changzhao' | null
   status: 'open' | 'full' | 'rest'
   location: string | null
 }
@@ -314,6 +316,8 @@ export interface ApiScheduleDay {
   date: string
   photographer: string
   mode: 'zhengpian' | 'changzhao' | null
+  /** 日型：正片日 / 场照日 / 未指定（null） */
+  kind: 'zhengpian' | 'changzhao' | null
   status: 'open' | 'full' | 'rest'
   location?: string
   slots: { id: string; start: string; end: string; capacity: number; booked: number }[]
@@ -324,6 +328,7 @@ export function mapScheduleDay(day: ScheduleDayRow, allSlots: ScheduleSlotRow[])
     date: day.date,
     photographer: day.photographer,
     mode: day.mode,
+    kind: day.kind,
     status: day.status,
     slots: allSlots
       .filter((s) => s.date === day.date)

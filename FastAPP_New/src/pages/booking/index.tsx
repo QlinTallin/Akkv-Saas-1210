@@ -128,13 +128,28 @@ export default function BookingPage() {
           </FormSection>
         ) : null}
 
-        <FormSection title="套系" subtitle="选完日期再选拍什么，时段按它的时长排">
-          <PackagePicker
-            packages={draft.packages}
-            selectedId={draft.packageId}
-            photographer={draft.photographer}
-            onSelect={(p) => draft.setPackageId(p.id)}
-          />
+        <FormSection
+          title="套系"
+          subtitle={
+            draft.dayKind === 'changzhao'
+              ? '这天是场照日，只显示场照类套系'
+              : draft.dayKind === 'zhengpian'
+                ? '这天是正片日，只显示正片类套系'
+                : '选完日期再选拍什么，时段按它的时长排'
+          }
+        >
+          {draft.packages.length === 0 ? (
+            <View className="py-3 text-[12px] text-muted-foreground">
+              {draft.dayKind ? '这天没有可约的套系' : '暂无可约的套系'}
+            </View>
+          ) : (
+            <PackagePicker
+              packages={draft.packages}
+              selectedId={draft.packageId}
+              photographer={draft.photographer}
+              onSelect={(p) => draft.setPackageId(p.id)}
+            />
+          )}
           {draft.pkg?.perPerson ? (
             <View className="mt-3 flex items-center justify-between">
               <View className="text-[15px] text-muted-foreground">

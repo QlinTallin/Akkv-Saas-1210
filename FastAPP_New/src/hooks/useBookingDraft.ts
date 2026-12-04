@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/api'
 import { useQuery } from './useQuery'
 import { takeBookingPreset } from '@/lib/navigate'
 import { monthOf, todayStr } from '@/shared/format'
 import { DEFAULT_CONFIG } from '@/shared/constants'
 import { calcAmounts, subtotalOf } from '@/shared/pricing'
+import { toast } from '@/lib/feedback'
 import type { LocationType, Photographer, SlotOption } from '@/shared/types'
 
 /**
@@ -39,7 +40,27 @@ export function useBookingDraft() {
   const photographers = config.photographers.filter((p) => p.active !== false)
 
   const pkg = site.data?.packages.find((p) => p.id === packageId)
-  const day = schedules.data?.find((d) => d.date === date)
+  const day = schedules.data?.find((d) => d.date === date && d.photographer === photographer)
+  /**
+   * 当天日型：正片日 / 场照日 / 未指定。
+   * 未指定（null）时保持旧行为 —— 两类套系都能约。
+   */
+  const dayKind = day?.kind ?? null
+  const allPackages = site.data?.packages ?? []
+  const packages = dayKind ? allPackages.filter((p) => p.serviceType === dayKind) : allPackages
+
+  /**
+   * 先选套系、后改日期/摄影师时，新那天的日型可能跟已选套系冲突。
+   * 冲突就自动清空套系（并清时段），否则用户会带着一个"这天根本约不了"的套系下单。
+   * 用 effect 而不是只写在 setDate 里：带 preset 从别的页面跳进来、或者排期后加载完，
+   * 也走同一条兜底逻辑。
+   */
+  useEffect(() => {
+    if (!dayKind || !pkg || pkg.serviceType === dayKind) return
+    setPackageId('')
+    setSlot(undefined)
+    toast.info(`这天只能约${dayKind === 'changzhao' ? '场照' : '正片'}，已帮你清掉套系`)
+  }, [dayKind, pkg])
   const subtotal = pkg ? subtotalOf(pkg, photographer, guestCount) : 0
   const amounts = calcAmounts(subtotal, 0, {
     rate: config.payment.depositRate,
@@ -64,12 +85,15 @@ export function useBookingDraft() {
       setSlot(undefined)
     },
     day,
+    /** 当天日型；null = 未指定 */
+    dayKind,
     dayDetail: dayDetail.data,
     slots: dayDetail.data?.slots ?? [],
     slotsLoading: dayDetail.loading,
     slot,
     setSlot,
-    packages: site.data?.packages ?? [],
+    /** 已按当天日型过滤：未指定时是全部套系 */
+    packages,
     packageId,
     /** 换套系会改变时长 → 已选时段必须清空，否则会带着旧时长下单 */
     setPackageId: (value: string) => {

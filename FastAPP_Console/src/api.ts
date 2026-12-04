@@ -213,6 +213,8 @@ export interface DayDetail {
   photographer: string
   status: string
   mode: string | null
+  /** 日型：正片日 / 场照日 / 未指定（null） */
+  kind: 'zhengpian' | 'changzhao' | null
   location?: string
   durationMin: number
   bufferMin: number
@@ -224,6 +226,8 @@ export interface ScheduleDay {
   date: string
   photographer: 'qinglin' | 'xiaqi'
   mode: 'zhengpian' | 'changzhao' | null
+  /** 日型：决定这天只能约哪类套系；null = 未指定（两种都能约） */
+  kind: 'zhengpian' | 'changzhao' | null
   status: 'open' | 'full' | 'rest'
   location?: string
   capacityMin?: number
@@ -665,6 +669,14 @@ const adminBatch = {
     note?: string
     force?: boolean
   }) => request<{ ok: boolean }>('PUT', '/api/admin/schedule-day', { body }),
+
+  /** 切换某天的日型（正片日 / 场照日 / 未指定），传 null = 未指定 */
+  setDayKind: (date: string, photographer: 'qinglin' | 'xiaqi', kind: 'zhengpian' | 'changzhao' | null) =>
+    request<{ ok: boolean; date: string; photographer: string; kind: 'zhengpian' | 'changzhao' | null }>(
+      'PATCH',
+      `/api/admin/schedule-days/${date}`,
+      { body: { photographer, kind } },
+    ),
 
   /** 某天某摄影师手排的可约时段 */
   adminWindows: (date: string, photographer: string) =>

@@ -139,6 +139,8 @@ interface ApiScheduleDayOut {
   date: string
   photographer: string
   mode: string | null
+  /** 日型：正片日 / 场照日 / 未指定（null） */
+  kind: 'zhengpian' | 'changzhao' | null
   status: string
   location?: string
   slots: Array<{ id: string; start: string; end: string; capacity: number; booked: number }>
@@ -159,7 +161,7 @@ export async function getMonthSchedule(month: string, photographer: string): Pro
   const capacityMin = Math.max(0, minutesOf(hours.closesAt) - minutesOf(hours.opensAt))
 
   const days = await query<ScheduleDayRow>(
-    'SELECT date, photographer, mode, status, location FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ? ORDER BY date',
+    'SELECT date, photographer, mode, kind, status, location FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ? ORDER BY date',
     [photographer, `${month}-01`, `${monthEnd}`],
   )
 
@@ -196,6 +198,8 @@ export interface DayDetail {
   photographer: string
   status: string
   mode: string | null
+  /** 日型：正片日 / 场照日 / 未指定（null） */
+  kind: 'zhengpian' | 'changzhao' | null
   location?: string
   durationMin: number
   bufferMin: number
@@ -211,8 +215,14 @@ export async function getDayDetail(
   packageId?: string,
 ): Promise<DayDetail> {
   const hours = await loadBusinessHours()
-  const day = await one<{ date: string; status: string; mode: string | null; location: string | null }>(
-    'SELECT date, status, mode, location FROM schedule_days WHERE date = ? AND photographer = ? LIMIT 1',
+  const day = await one<{
+    date: string
+    status: string
+    mode: string | null
+    kind: 'zhengpian' | 'changzhao' | null
+    location: string | null
+  }>(
+    'SELECT date, status, mode, kind, location FROM schedule_days WHERE date = ? AND photographer = ? LIMIT 1',
     [date, photographer],
   )
 
@@ -251,6 +261,7 @@ export async function getDayDetail(
     photographer,
     status: day?.status ?? 'rest',
     mode: day?.mode ?? null,
+    kind: day?.kind ?? null,
     ...(day?.location ? { location: day.location } : {}),
     durationMin,
     bufferMin,
