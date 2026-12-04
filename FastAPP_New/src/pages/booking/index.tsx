@@ -132,6 +132,7 @@ export default function BookingPage() {
           <PackagePicker
             packages={draft.packages}
             selectedId={draft.packageId}
+            photographer={draft.photographer}
             onSelect={(p) => draft.setPackageId(p.id)}
           />
           {draft.pkg?.perPerson ? (

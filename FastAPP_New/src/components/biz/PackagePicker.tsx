@@ -1,15 +1,18 @@
 import { View } from '@tarojs/components'
 import { Price } from '@/components/ui/Price'
-import type { PhotoPackage } from '@/shared/types'
+import type { PhotoPackage, Photographer } from '@/shared/types'
+import { unitPrice } from '@/shared/pricing'
 
 export interface PackagePickerProps {
   packages: PhotoPackage[]
   selectedId?: string
+  /** 当前选的摄影师：不同摄影师同套系价格不同，卡片必须跟着变 */
+  photographer: Photographer
   onSelect: (pkg: PhotoPackage) => void
 }
 
 /** 套餐单选列表 —— 预约页第三步 */
-export function PackagePicker({ packages, selectedId, onSelect }: PackagePickerProps) {
+export function PackagePicker({ packages, selectedId, photographer, onSelect }: PackagePickerProps) {
   return (
     <View className="flex flex-col gap-2">
       {packages.map((pkg) => {
@@ -41,7 +44,7 @@ export function PackagePicker({ packages, selectedId, onSelect }: PackagePickerP
                 {pkg.duration} · {pkg.description}
               </View>
             </View>
-            <Price cents={pkg.price} size="sm" suffix={pkg.perPerson ? '/人' : ''} />
+            <Price cents={unitPrice(pkg, photographer)} size="sm" suffix={pkg.perPerson ? '/人' : ''} />
           </View>
         )
       })}
