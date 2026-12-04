@@ -1,9 +1,43 @@
+/**
+ * 工作台首页（0.5.2）：粒子店名 + 六张信息卡。
+ *
+ * 数据全部来自已有接口，没有新增后端：
+ *   - api.adminOrders()                 → 今日计划 / 待处理 / 订单状态分布 / 客户
+ *   - api.adminStats(月首, 今天)         → 经营（本月）的营收、回款率、客单价
+ *   - api.adminStats(13 天前, 今天)      → 14 天迷你柱状趋势的 byDay
+ *   - api.equipmentUsage()              → 设备在用 / 维修中 / 长期闲置（按"从未出场且入库超 90 天"估）
+ *
+ * 拿不到数据一律显示「暂无」，不拿 0 冒充实数（例如待回访：后端没有评价接口，
+ * 就老实写"暂无"，不按"交付超 7 天"硬凑一个数）。
+ *
+ * 布局：12 列 grid，第一行 5+3+4，第二行 4+4+4；窄于 1280 退成 6 列再到单列。
+ * 卡片统一用 .card，0.5.1 的 `data-minimal="on"` 规则会自动去底色留分隔线。
+ */
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Order } from '../api'
-import { usePrefs } from '../lib/prefs'
+import {
+  api,
+  type AdminEquipment,
+  type EquipmentUsagePayload,
+  type Order,
+  type OrderStatus,
+  type Stats,
+} from '../api'
 import { useAuth } from '../auth'
-import { Badge, Card, Empty, STATUS_META, STATUS_ORDER, yuan } from '../ui'
+import { usePrefs } from '../lib/prefs'
+import { Badge, STATUS_META, STATUS_ORDER, yuan } from '../ui'
+import ParticleTitle from '../components/ParticleTitle'
+import '../styles-dashboard.css'
+
+const PHOTOGRAPHER: Record<string, string> = { qinglin: '青麟', xiaqi: '夏七' }
+
+/** 今日计划最多显示几条，超出折成"还有 N 场" */
+const PLAN_LIMIT = 5
+
+/** 在途状态：7 个（已交付/已取消不算在途） */
+const ACTIVE_STATUS: OrderStatus[] = STATUS_ORDER.filter((s) => s !== 'delivered' && s !== 'cancelled')
+
+const WEEK = ['日', '一', '二', '三', '四', '五', '六']
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -13,291 +47,430 @@ function dateStr(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
-/** 本周一 —— 排期按周一开头，和摄影师的说法一致（"下周一那场"） */
-function mondayOf(d: Date): Date {
-  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  const day = copy.getDay() || 7
-  copy.setDate(copy.getDate() - (day - 1))
-  return copy
+/** '15:00:00' / '15:00' → '15:00'；空值给 '--:--' */
+function hhmm(t: string | null | undefined): string {
+  return t ? t.slice(0, 5) : '--:--'
 }
 
-function hourOf(time: string | null | undefined): number {
-  if (!time) return 9
-  return Number(time.slice(0, 2)) || 9
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : '加载失败'
 }
 
-/**
- * 工作台 = 个人视角（今天要拍什么、什么等我处理），不是数据看板。
- * 店长也拍片，所以这里按"我"排；全局营业额去数据看板。
- */
+/** 客户口径：本月新客 = 该手机号首单在本月；复购 = 手机号出现 ≥2 次（都排除已取消） */
+function customerFigures(list: Order[], monthStart: string): { newCount: number; repeat: number } {
+  const byPhone = new Map<string, { count: number; first: string }>()
+  for (const o of list) {
+    if (o.status === 'cancelled') continue
+    const phone = (o.contactPhone ?? '').trim()
+    if (!phone) continue
+    const created = (o.createdAt ?? '').slice(0, 10)
+    const cur = byPhone.get(phone)
+    if (!cur) {
+      byPhone.set(phone, { count: 1, first: created })
+    } else {
+      cur.count += 1
+      if (created && (!cur.first || created < cur.first)) cur.first = created
+    }
+  }
+  let newCount = 0
+  let repeat = 0
+  for (const v of byPhone.values()) {
+    if (v.first && v.first >= monthStart) newCount += 1
+    if (v.count >= 2) repeat += 1
+  }
+  return { newCount, repeat }
+}
+
+function CardHead({ title, to, note }: { title: string; to: string; note?: string }) {
+  return (
+    <header className="dash-card-head">
+      <h2 className="dash-card-title">
+        {title}
+        {note ? <small className="dash-card-note">{note}</small> : null}
+      </h2>
+      <Link className="dash-more" to={to}>
+        查看 →
+      </Link>
+    </header>
+  )
+}
+
+function TodoRow({ to, label, n }: { to: string; label: string; n: number }) {
+  return (
+    <Link className={`dash-todo-row${n ? '' : ' is-zero'}`} to={to}>
+      <span className="dash-todo-n">{n}</span>
+      <span className="dash-todo-l">{label}</span>
+      <span className="dash-todo-arrow" aria-hidden="true">
+        →
+      </span>
+    </Link>
+  )
+}
+
 export default function Dashboard() {
   const { prefs } = usePrefs()
   const { user } = useAuth()
-  const [orders, setOrders] = useState<Order[]>([])
-  const [error, setError] = useState('')
+  const [now] = useState(() => new Date())
+  const [orders, setOrders] = useState<Order[] | null>(null)
+  const [statsMonth, setStatsMonth] = useState<Stats | null>(null)
+  const [stats14, setStats14] = useState<Stats | null>(null)
+  const [equip, setEquip] = useState<EquipmentUsagePayload | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  const now = new Date()
   const today = dateStr(now)
+  const monthStart = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`
+  const day14 = useMemo(() => {
+    const d = new Date(now)
+    d.setDate(d.getDate() - 13)
+    return dateStr(d)
+  }, [now])
+  const dayKeys14 = useMemo(
+    () =>
+      Array.from({ length: 14 }, (_, i) => {
+        const d = new Date(now)
+        d.setDate(d.getDate() - 13 + i)
+        return dateStr(d)
+      }),
+    [now],
+  )
 
   useEffect(() => {
     let alive = true
-    void api
-      .adminOrders()
-      .then((list) => {
-        if (alive) setOrders(list)
-      })
-      .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : '加载失败')
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
- 
-  const firstRun = prefs.onboarded !== true
-
-   return () => {
+    const problems: string[] = []
+    setLoading(true)
+    setError('')
+    const fail = (what: string, e: unknown) => {
+      problems.push(`${what}：${errText(e)}`)
+    }
+    void Promise.all([
+      api
+        .adminOrders()
+        .then((v) => {
+          if (alive) setOrders(v)
+        })
+        .catch((e: unknown) => fail('订单', e)),
+      api
+        .adminStats(monthStart, today)
+        .then((v) => {
+          if (alive) setStatsMonth(v)
+        })
+        .catch((e: unknown) => fail('本月经营', e)),
+      api
+        .adminStats(day14, today)
+        .then((v) => {
+          if (alive) setStats14(v)
+        })
+        .catch((e: unknown) => fail('14 天趋势', e)),
+      api
+        .equipmentUsage()
+        .then((v) => {
+          if (alive) setEquip(v)
+        })
+        .catch((e: unknown) => fail('设备', e)),
+    ]).then(() => {
+      if (!alive) return
+      setLoading(false)
+      setError(problems.length ? `部分数据没取到，对应卡片显示「暂无」：${problems.join('；')}` : '')
+    })
+    return () => {
       alive = false
     }
-  }, [])
+  }, [monthStart, today, day14])
 
-  const mine = useMemo(() => {
-    if (user?.role === 'photographer' && user.photographer) {
-      return orders.filter((o) => o.photographer === user.photographer)
-    }
-    return orders
-  }, [orders, user])
-
-  const weekStart = dateStr(mondayOf(now))
-  const weekEnd = (() => {
-    const d = mondayOf(now)
-    d.setDate(d.getDate() + 6)
-    return dateStr(d)
-  })()
-
-  const todayList = mine
-    .filter((o) => o.scheduledDate === today && o.status !== 'cancelled')
-    .sort((a, b) => hourOf(a.slotStart) - hourOf(b.slotStart))
-
-  const weekList = mine.filter(
-    (o) => o.status !== 'cancelled' && o.scheduledDate >= weekStart && o.scheduledDate <= weekEnd,
+  const todayList = useMemo(
+    () =>
+      (orders ?? [])
+        .filter((o) => o.scheduledDate === today && o.status !== 'cancelled')
+        .sort((a, b) => (a.slotStart ?? '').localeCompare(b.slotStart ?? '')),
+    [orders, today],
   )
 
-  const todo = mine.filter((o) =>
-    ['pending_deposit', 'copying', 'retouch_review', 'pending_balance'].includes(o.status),
-  )
-  const todayIncome = todayList.reduce((sum, o) => sum + o.paidAmount, 0)
+  const nextShoot = useMemo(() => {
+    const later = (orders ?? [])
+      .filter((o) => o.status !== 'cancelled' && o.scheduledDate > today)
+      .sort(
+        (a, b) =>
+          a.scheduledDate.localeCompare(b.scheduledDate) ||
+          (a.slotStart ?? '').localeCompare(b.slotStart ?? ''),
+      )
+    return later[0] ?? null
+  }, [orders, today])
+
+  const pending = useMemo(() => {
+    const count = (s: OrderStatus) => (orders ?? []).filter((o) => o.status === s).length
+    const deposit = count('pending_deposit')
+    const retouch = count('retouch_review')
+    const balance = count('pending_balance')
+    return { deposit, retouch, balance, total: deposit + retouch + balance }
+  }, [orders])
 
   const statusCount = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const o of mine) map.set(o.status, (map.get(o.status) ?? 0) + 1)
+    const map = new Map<OrderStatus, number>()
+    for (const o of orders ?? []) map.set(o.status, (map.get(o.status) ?? 0) + 1)
     return map
-  }, [mine])
+  }, [orders])
+  const activeTotal = ACTIVE_STATUS.reduce((sum, s) => sum + (statusCount.get(s) ?? 0), 0)
+
+  const biz = statsMonth?.totals
+  const trend = useMemo(
+    () =>
+      dayKeys14.map((date) => ({
+        date,
+        n: stats14?.byDay.find((d) => d.date === date)?.orders ?? 0,
+      })),
+    [dayKeys14, stats14],
+  )
+  const maxTrend = Math.max(1, ...trend.map((t) => t.n))
+
+  const equipFigures = useMemo(() => {
+    const list: AdminEquipment[] = equip?.equipment ?? []
+    const used = new Set((equip?.usage ?? []).map((u) => u.equipmentId))
+    const nowMs = now.getTime()
+    let inUse = 0
+    let repairing = 0
+    let idle = 0
+    let sold = 0
+    for (const e of list) {
+      if (e.status === 'sold') {
+        sold += 1
+        continue
+      }
+      if (e.status === 'repairing') {
+        repairing += 1
+        continue
+      }
+      inUse += 1
+      if (used.has(e.id)) continue
+      const bought = e.purchasedAt ? Date.parse(`${e.purchasedAt}T00:00:00`) : NaN
+      if (Number.isFinite(bought) && nowMs - bought > 90 * 86_400_000) idle += 1
+    }
+    return { inUse, repairing, idle, sold, total: list.length }
+  }, [equip, now])
+
+  const customers = useMemo(() => customerFigures(orders ?? [], monthStart), [orders, monthStart])
 
   const hour = now.getHours()
   const greeting = hour < 6 ? '凌晨好' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
   const name = user?.nickname ?? user?.phone ?? '你好'
-
-  const totalOrders = STATUS_ORDER.reduce((sum, st) => sum + (statusCount.get(st) ?? 0), 0)
+  const dateLabel = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK[now.getDay()]}`
   const firstRun = prefs.onboarded !== true
 
   return (
-    <div className="page">
-      <div className="stack">
+    <div className="dash-wrap">
       {firstRun ? (
-        <div className="card" style={{ borderLeft: '3px solid var(--primary)' }}>
-          <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <b>第一次使用，先花一分钟把你的习惯定下来</b>
-              <p className="muted" style={{ fontSize: 12.5, margin: '4px 0 0' }}>
-                订单列表用表格还是卡片、设备收益怎么算、要不要开定价助手——之后随时能在「偏好设置」里改。
-              </p>
-            </div>
-            <Link to="/prefs" className="btn btn-primary">去设置</Link>
+        <div className="card dash-firstrun">
+          <div>
+            <b>第一次使用，先花一分钟把你的习惯定下来</b>
+            <p className="dash-fine">订单列表用表格还是卡片、设备收益怎么算、要不要开定价助手——之后随时能在「偏好设置」里改。</p>
           </div>
+          <Link to="/prefs" className="btn btn-primary">
+            去设置
+          </Link>
         </div>
       ) : null}
-      <section className="greeting">
-        <div>
-          <h1>
+
+      <section className="dash-hero">
+        <ParticleTitle text="两小只摄影" />
+        <p className="dash-hero-sub">
+          <span>{dateLabel}</span>
+          <span className="dash-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>
             {greeting}，{name}
-          </h1>
-          <p>
-            今天 {todayList.length} 场拍摄，{todo.length} 件事等你处理。
-            {user?.role === 'photographer' ? '这里只显示你自己的单，全局数据在数据看板。' : ''}
-          </p>
-        </div>
-        <div className="greeting-actions">
-          <Link className="btn btn-primary" to="/orders">
-            去订单管理
-          </Link>
-          <Link className="btn" to="/schedule">
-            看排期
-          </Link>
-        </div>
+          </span>
+          <span className="dash-sep" aria-hidden="true">
+            ·
+          </span>
+          <span>
+            今天 <b>{todayList.length}</b> 场拍摄 · <b>{pending.total}</b> 件待处理
+          </span>
+        </p>
       </section>
 
       {error ? (
-        <Card>
-          <p className="error-text">{error}</p>
-        </Card>
+        <p className="dash-alert" role="status">
+          {error}
+        </p>
       ) : null}
 
-      <div className="grid grid-4">
-        <Card style={{ borderLeft: '3px solid var(--sage)' }}>
-          <div className="stat-label">今天场次</div>
-          <div className="stat-value">{todayList.length}</div>
-          <div className="stat-hint">已排期且未取消</div>
-        </Card>
-        <Card style={{ borderLeft: '3px solid var(--lavender)' }}>
-          <div className="stat-label">本周场次</div>
-          <div className="stat-value">{weekList.length}</div>
-          <div className="stat-hint">
-            {weekStart.slice(5)} → {weekEnd.slice(5)}
-          </div>
-        </Card>
-        <Card style={{ borderLeft: '3px solid var(--mist)' }}>
-          <div className="stat-label">等我处理</div>
-          <div className="stat-value">{todo.length}</div>
-          <div className="stat-hint">待付定金 / 待确认 / 待付尾款</div>
-        </Card>
-        <Card style={{ borderLeft: '3px solid var(--primary)' }}>
-          <div className="stat-label">今日实收</div>
-          <div className="stat-value">{yuan(todayIncome)}</div>
-          <div className="stat-hint">今天拍摄的订单已收金额</div>
-        </Card>
-      </div>
-
-      <div className="split">
-        <Card>
-          <div className="card-title">
-            今天的时间线
-            <small className="muted" style={{ fontWeight: 400 }}>
-              {today}
-            </small>
-          </div>
-          {loading ? (
-            <p className="muted">加载中…</p>
-          ) : todayList.length === 0 ? (
-            <Empty title="今天没有拍摄" hint="空档不耽误接单，客户在小程序上可以继续预约其它日期" />
-          ) : (
-            <div className="stack">
-              {todayList.map((o) => (
-                <div key={o.id} className="list-item">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>
-                      {o.slotStart ?? '--'}–{o.slotEnd ?? '--'} · {o.packageName}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {o.contactName} · {o.photographer === 'qinglin' ? '青麟' : o.photographer === 'xiaqi' ? '夏七' : o.photographer}
-                      {o.locationDetail ? ` · ${o.locationDetail}` : ''}
-                    </div>
-                  </div>
-                  <div className="row">
-                    <Badge tone={STATUS_META[o.status].tone}>{STATUS_META[o.status].label}</Badge>
-                    <Link className="btn btn-ghost" to={`/orders`}>
-                      看详情
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <div className="card-title">等我处理</div>
-          {todo.length === 0 ? (
-            <Empty title="没有待办" hint="定金、试修确认、尾款都清完了" />
-          ) : (
-            <div className="stack">
-              {todo.slice(0, 8).map((o) => (
-                <Link key={o.id} to={`/orders/${o.id}`} className="list-item list-link">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>
-                      {o.contactName} · {o.packageName}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {o.orderNo} · {o.scheduledDate}
-                    </div>
-                  </div>
-                  <Badge tone={STATUS_META[o.status].tone}>{STATUS_META[o.status].label}</Badge>
-                </Link>
-              ))}
-              {todo.length > 8 ? (
-                <Link className="btn" to="/orders">
-                  还有 {todo.length - 8} 件
-                </Link>
-              ) : null}
-            </div>
-          )}
-        </Card>
-      </div>
-      </div>
-
-      <aside className="rail">
-        <div className="rail-card">
-          <div className="rail-title">
-            订单状态分布 <i>共 {totalOrders} 单</i>
-          </div>
-          {STATUS_ORDER.map((st) => {
-            const n = statusCount.get(st) ?? 0
-            const pct = totalOrders ? Math.round((n / totalOrders) * 100) : 0
-            return (
-              <Link key={st} to={`/orders?status=${st}`} className="bar-line" style={{ textDecoration: 'none' }}>
-                <span className="k">{STATUS_META[st].label}</span>
-                <span className="b">
-                  <i style={{ width: `${pct}%` }} />
+      <div className="dash-grid">
+        {/* 1. 今日计划 —— 12 列里占 5 列 */}
+        <section className="card dash-card dash-plan">
+          <CardHead title="今日计划" to="/schedule" />
+          {todayList.length === 0 ? (
+            <div className="dash-empty">
+              <span className="dash-empty-text">
+                {loading && !orders ? '加载中…' : '今天没有拍摄'}
+              </span>
+              {nextShoot ? (
+                <span className="dash-next">
+                  下一场：{nextShoot.scheduledDate.slice(5)} {hhmm(nextShoot.slotStart)} ·{' '}
+                  {nextShoot.contactName} · {nextShoot.packageName}
                 </span>
-                <span className="v">{n}</span>
-              </Link>
-            )
-          })}
-        </div>
+              ) : (
+                <span className="dash-empty-text">后面的档期也还空着</span>
+              )}
+            </div>
+          ) : (
+            <ul className="dash-timeline">
+              {todayList.slice(0, PLAN_LIMIT).map((o) => (
+                <li key={o.id}>
+                  <Link className="dash-plan-row" to={`/orders/${o.id}`}>
+                    <span className="dash-time">{hhmm(o.slotStart)}</span>
+                    <span className="dash-plan-main">
+                      <b>{o.contactName}</b>
+                      <small>
+                        {o.packageName} · {PHOTOGRAPHER[o.photographer] ?? o.photographer}
+                      </small>
+                    </span>
+                    <Badge tone={STATUS_META[o.status].tone}>{STATUS_META[o.status].label}</Badge>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {todayList.length > PLAN_LIMIT ? (
+            <Link className="dash-foot-link" to="/schedule">
+              还有 {todayList.length - PLAN_LIMIT} 场 →
+            </Link>
+          ) : null}
+        </section>
 
-        <div className="rail-card">
-          <div className="rail-title">修图与交付</div>
-          <div className="rail-row">
-            <Link to="/orders?status=retouch_review" className="n">
-              试修待确认 <i className="rail-n">{statusCount.get('retouch_review') ?? 0}</i>
-            </Link>
+        {/* 2. 待处理 —— 3 列：三项数字点进去就是筛好的订单列表 */}
+        <section className="card dash-card dash-todo">
+          <CardHead title="待处理" to="/orders" />
+          <div className="dash-todo-list">
+            <TodoRow to="/orders?status=pending_deposit" label="待收定金" n={pending.deposit} />
+            <TodoRow to="/orders?status=retouch_review" label="试修待确认" n={pending.retouch} />
+            <TodoRow to="/orders?status=pending_balance" label="待收尾款" n={pending.balance} />
           </div>
-          <div className="rail-row">
-            <Link to="/orders?status=retouch_review" className="n">
-              等客户确认试修 <i className="rail-n">{statusCount.get('retouch_review') ?? 0}</i>
-            </Link>
-          </div>
-          <div className="rail-row">
-            <Link to="/orders?status=pending_balance" className="n">
-              待收尾款 / 待交付 <i className="rail-n">{statusCount.get('pending_balance') ?? 0}</i>
-            </Link>
-          </div>
-        </div>
+          <p className="dash-fine">点一行跳到已筛选的订单列表</p>
+        </section>
 
-        <div className="rail-card">
-          <div className="rail-title">常用入口</div>
-          <div className="rail-row">
-            <Link to="/photos" className="n">
-              上传客片到小程序
-            </Link>
+        {/* 3. 经营（本月） —— 4 列：三个数 + 14 天迷你柱状 */}
+        <section className="card dash-card dash-biz">
+          <CardHead title="经营（本月）" to="/analytics" />
+          {biz ? (
+            <>
+              <div className="dash-kpis">
+                <div className="dash-kpi">
+                  <span>营收</span>
+                  <b>{yuan(biz.bookedAmount)}</b>
+                </div>
+                <div className="dash-kpi">
+                  <span>回款率</span>
+                  <b>{biz.collectionRate.toFixed(0)}%</b>
+                </div>
+                <div className="dash-kpi">
+                  <span>客单价</span>
+                  <b>{yuan(biz.avgTicket)}</b>
+                </div>
+              </div>
+              {stats14 ? (
+                <>
+                  <div className="dash-trend" role="img" aria-label={`近 14 天每日订单数，最高 ${maxTrend} 单`}>
+                    {trend.map((t) => (
+                      <i
+                        key={t.date}
+                        className={t.n === maxTrend && t.n > 0 ? 'is-peak' : ''}
+                        style={{ height: `${Math.round((t.n / maxTrend) * 100)}%` }}
+                        title={`${t.date.slice(5)}：${t.n} 单`}
+                      />
+                    ))}
+                  </div>
+                  <p className="dash-fine">近 14 天每日订单数 · 最高 {maxTrend} 单</p>
+                </>
+              ) : (
+                <p className="dash-fine">14 天趋势暂无</p>
+              )}
+            </>
+          ) : (
+            <p className="dash-empty-text">{loading ? '加载中…' : '暂无'}</p>
+          )}
+        </section>
+
+        {/* 4. 订单状态分布 —— 4 列：七个在途状态 */}
+        <section className="card dash-card dash-status">
+          <CardHead title="订单状态分布" to="/orders" note={`在途 ${activeTotal} 单`} />
+          {orders ? (
+            <div className="dash-status-list">
+              {ACTIVE_STATUS.map((st) => {
+                const n = statusCount.get(st) ?? 0
+                const pct = activeTotal ? (n / activeTotal) * 100 : 0
+                return (
+                  <Link key={st} className="dash-status-row" to={`/orders?status=${st}`}>
+                    <span className="dash-status-k">{STATUS_META[st].label}</span>
+                    <span className="dash-status-track">
+                      <i style={{ width: `${pct}%`, background: `var(--${STATUS_META[st].tone})` }} />
+                    </span>
+                    <span className="dash-status-v">{n}</span>
+                  </Link>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="dash-empty-text">{loading ? '加载中…' : '暂无'}</p>
+          )}
+        </section>
+
+        {/* 5. 设备状态 —— 4 列：三档，点击去设备页 */}
+        <section className="card dash-card dash-equip">
+          <CardHead title="设备状态" to="/devices" />
+          {equip ? (
+            <>
+              <div className="dash-equip-list">
+                <Link className="dash-equip-row" to="/devices">
+                  <i className="dash-equip-dot" style={{ background: 'var(--ok)' }} />
+                  <span className="dash-equip-l">在用</span>
+                  <b className="dash-equip-n">{equipFigures.inUse}</b>
+                </Link>
+                <Link className="dash-equip-row" to="/devices">
+                  <i className="dash-equip-dot" style={{ background: 'var(--warn)' }} />
+                  <span className="dash-equip-l">维修中</span>
+                  <b className="dash-equip-n">{equipFigures.repairing}</b>
+                </Link>
+                <Link className="dash-equip-row" to="/devices">
+                  <i className="dash-equip-dot" style={{ background: 'var(--muted)' }} />
+                  <span className="dash-equip-l">长期闲置（估）</span>
+                  <b className="dash-equip-n">{equipFigures.idle}</b>
+                </Link>
+              </div>
+              <p className="dash-fine">
+                长期闲置 = 从未出场且入库超 90 天（估）
+                {equipFigures.sold ? ` · 另有 ${equipFigures.sold} 件已出售` : ''}
+              </p>
+            </>
+          ) : (
+            <p className="dash-empty-text">{loading ? '加载中…' : '暂无'}</p>
+          )}
+        </section>
+
+        {/* 6. 客户 —— 4 列 */}
+        <section className="card dash-card dash-cust">
+          <CardHead title="客户" to="/orders" />
+          <div className="dash-cust-grid">
+            <div className="dash-cust-cell">
+              <b>{customers.newCount}</b>
+              <span>本月新客</span>
+            </div>
+            <div className="dash-cust-cell">
+              <b>{customers.repeat}</b>
+              <span>复购（下单 ≥2 次）</span>
+            </div>
+            <div className="dash-cust-cell">
+              <b className="is-dim">暂无</b>
+              <span>待回访</span>
+            </div>
           </div>
-          <div className="rail-row">
-            <Link to="/coupons" className="n">
-              发一张优惠券
-            </Link>
-          </div>
-          <div className="rail-row">
-            <Link to="/content" className="n">
-              改首页文案
-            </Link>
-          </div>
-          <div className="rail-row">
-            <Link to="/settings" className="n">
-              调整营业时间与定金
-            </Link>
-          </div>
-        </div>
-      </aside>
+          <p className="dash-fine">复购按手机号去重；待回访要评价数据，后端还没有评价接口</p>
+        </section>
+      </div>
+
+      {user?.role === 'photographer' ? (
+        <p className="dash-fine">摄影师账号：订单/客户只统计你自己的单，全局数据在数据看板。</p>
+      ) : null}
     </div>
   )
 }

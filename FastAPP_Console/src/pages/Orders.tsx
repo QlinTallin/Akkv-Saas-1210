@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, type AdminAction, type Order, type OrderStatus } from '../api'
 import FreeBoard, { useFreeBoard } from '../components/FreeBoard'
 import { Card, Empty, STATUS_META, STATUS_ORDER, yuan } from '../ui'
@@ -62,6 +62,17 @@ function inGroup(o: Order, k: Coarse | OrderStatus): boolean {
   return o.status === k
 }
 
+/**
+ * 工作台卡片用 /orders?status=xxx 带着筛选跳进来（0.5.2）。
+ * 只认已知的粗筛或九态；认不出的参数当没传，避免手改 URL 把列表搞成空白。
+ */
+function normalizeStatus(raw: string | null): Coarse | OrderStatus | null {
+  if (!raw) return null
+  if (COARSE.some((c) => c.key === raw)) return raw as Coarse
+  if ((STATUS_ORDER as string[]).includes(raw)) return raw as OrderStatus
+  return null
+}
+
 const PHOTOGRAPHER: Record<string, string> = { qinglin: '青麟', xiaqi: '夏七' }
 
 function todayStr() {
@@ -72,13 +83,21 @@ function todayStr() {
 
 export default function Orders() {
   const [orders, setOrders] = useState<Order[]>([])
-  const [status, setStatus] = useState<Coarse | OrderStatus>('all')
+  const [params] = useSearchParams()
+  const [status, setStatus] = useState<Coarse | OrderStatus>(() => normalizeStatus(params.get('status')) ?? 'all')
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState('')
   const [view, setView] = useViewMode('orders', 'table')
   const nav = useNavigate()
+
+  // 已经停在订单列表时，再从工作台点另一张卡跳过来（query 变了、组件没重建）也能切筛选。
+  // 直接改下拉/粗筛不写回 URL，所以这里不会和下面的 setStatus 互相打断。
+  useEffect(() => {
+    const next = normalizeStatus(params.get('status'))
+    if (next) setStatus((cur) => (cur === next ? cur : next))
+  }, [params])
 
   /**
    * 一行的两种动作：单击展开详情，双击进订单页（修图/交付）。

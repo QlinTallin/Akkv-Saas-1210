@@ -1,0 +1,562 @@
+/* ===== 工作台首页 0.5.2 =================================================
+   粒子店名 + 六张信息卡。只在 Dashboard 里 import，避免和别的页面抢类名。
+   颜色一律用 styles.css 里已有的主题变量（--primary/--ink/--ink2/--muted/
+   --border/--surface-2/--ok/--warn/--danger），深色主题自动跟着走。
+   卡片本身只加 class，不写 background/border —— 底色与「极简模式」的
+   data-minimal 规则都归 styles.css / styles-backdrop.css 管，这里不许覆盖。
+   ========================================================================= */
+
+.dash-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* ---- 顶部：粒子店名 + 一行副标题 -------------------------------------- */
+/* 高度卡在 160px 以内：canvas 130 + 副标题一行，下面的卡片不会被顶出首屏。 */
+.dash-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+
+.dash-hero .hero-title {
+  display: block;
+  width: 100%;
+  height: 130px;
+  margin: 0;
+  line-height: 0;
+}
+
+.dash-hero .hero-canvas {
+  display: block;
+  width: 100%;
+  height: 130px;
+  background: transparent;
+}
+
+.dash-hero-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  margin: -2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+}
+
+.dash-hero-sub b {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-hero-sub .dash-sep {
+  opacity: 0.55;
+}
+
+/* ---- 12 列网格：第一行 5/3/4，第二行 4/4/4 ---------------------------- */
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 内边距 14px（压过 .card 默认的 16px 18px），一屏能多塞一行。 */
+.dash-grid > .card {
+  min-width: 0;
+  padding: 14px;
+}
+
+.dash-plan {
+  grid-column: span 5;
+}
+
+.dash-todo {
+  grid-column: span 3;
+}
+
+.dash-biz {
+  grid-column: span 4;
+}
+
+.dash-status,
+.dash-equip,
+.dash-cust {
+  grid-column: span 4;
+}
+
+/* 窄于 1280：6 列堆叠（工作台窗口最小 1280，这条是给缩放 / 小屏浏览器兜底） */
+@media (max-width: 1279px) {
+  .dash-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .dash-plan {
+    grid-column: span 6;
+  }
+  .dash-todo,
+  .dash-biz {
+    grid-column: span 3;
+  }
+  .dash-status,
+  .dash-equip,
+  .dash-cust {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 899px) {
+  .dash-plan,
+  .dash-todo,
+  .dash-biz,
+  .dash-status,
+  .dash-equip,
+  .dash-cust {
+    grid-column: span 6;
+  }
+}
+
+/* ---- 卡片头：13px 粗体标题 + 右上「查看 →」 --------------------------- */
+.dash-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.dash-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+  color: var(--ink);
+}
+
+.dash-card-note {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dash-more {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.dash-more:hover {
+  color: var(--primary);
+}
+
+/* ---- 通用小字 / 空态 --------------------------------------------------- */
+.dash-fine {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.dash-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 1px;
+}
+
+.dash-empty-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.dash-next {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.dash-foot-link {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.dash-foot-link:hover {
+  color: var(--primary);
+}
+
+.dash-alert {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink2);
+  background: var(--surface-2, rgba(127, 135, 150, 0.1));
+  border-left: 3px solid var(--danger);
+  border-radius: 8px;
+}
+
+/* ---- 1. 今日计划：时间线 ---------------------------------------------- */
+.dash-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-timeline li {
+  min-width: 0;
+}
+
+.dash-timeline li + li .dash-plan-row {
+  border-top: 1px solid var(--border);
+}
+
+.dash-plan-row {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 3px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.dash-plan-row:hover {
+  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+}
+
+.dash-time {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-plan-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dash-plan-main b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-plan-main small {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 2. 待处理：三项数字 ---------------------------------------------- */
+.dash-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dash-todo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.dash-todo-row + .dash-todo-row {
+  border-top: 1px solid var(--border);
+}
+
+.dash-todo-row:hover {
+  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+}
+
+.dash-todo-n {
+  min-width: 1.5em;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-todo-row.is-zero .dash-todo-n {
+  color: var(--muted);
+  opacity: 0.55;
+}
+
+.dash-todo-l {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.dash-todo-arrow {
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.dash-todo-row:hover .dash-todo-arrow {
+  opacity: 1;
+}
+
+/* ---- 3. 经营（本月）：三个数 + 14 天迷你柱 ---------------------------- */
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dash-kpi span {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.dash-kpi b {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-trend {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 42px;
+  margin-top: 10px;
+}
+
+.dash-trend i {
+  flex: 1;
+  min-width: 2px;
+  min-height: 2px;
+  background: var(--primary);
+  border-radius: 3px 3px 0 0;
+  opacity: 0.32;
+}
+
+.dash-trend i.is-peak {
+  opacity: 0.85;
+}
+
+/* ---- 4. 订单状态分布：七行水平条 -------------------------------------- */
+.dash-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dash-status-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 2px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.dash-status-k {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-status-track {
+  display: block;
+  overflow: hidden;
+  height: 7px;
+  background: var(--surface-2, rgba(127, 135, 150, 0.14));
+  border-radius: 99px;
+}
+
+.dash-status-track i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+
+.dash-status-v {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 5. 设备状态：三档 ------------------------------------------------- */
+.dash-equip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dash-equip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 3px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.dash-equip-row + .dash-equip-row {
+  border-top: 1px solid var(--border);
+}
+
+.dash-equip-row:hover {
+  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+}
+
+.dash-equip-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dash-equip-l {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.dash-equip-n {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6. 客户：三个数 --------------------------------------------------- */
+.dash-cust-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-cust-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dash-cust-cell b {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-cust-cell b.is-dim {
+  padding-top: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dash-cust-cell span {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* ---- 首次使用横幅 ------------------------------------------------------ */
+.dash-firstrun {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--primary);
+}
+
+.dash-firstrun > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.dash-firstrun b {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.dash-firstrun p {
+  margin: 4px 0 0;
+}
+
+/* 动效偏好：所有过渡在 reduced-motion 下直接关掉（canvas 由 JS 降级为静态文字） */
+@media (prefers-reduced-motion: reduce) {
+  .dash-todo-arrow,
+  .dash-trend i {
+    transition: none;
+  }
+}
