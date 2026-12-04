@@ -14,12 +14,15 @@ export default function DayOrders({
   orders,
   packages,
   onChanged,
+  bare = false,
 }: {
   date: string
   photographer: 'qinglin' | 'xiaqi'
   orders: Order[]
   packages: PhotoPackage[]
   onChanged: () => void | Promise<void>
+  /** 嵌进别的卡片时不再套一层 .rail-card（0.5.4「今天」合并卡用） */
+  bare?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -79,9 +82,9 @@ export default function DayOrders({
   }
 
   return (
-    <div className="rail-card">
-      <div className="rail-title">
-        当天订单 <i>{orders.length} 张</i>
+    <div className={bare ? 'sched-orders' : 'rail-card'}>
+      <div className={bare ? 'sched-orders-title' : 'rail-title'}>
+        {bare ? '订单' : '当天订单'} <i>{orders.length} 张</i>
         <button className="link-btn" onClick={() => setOpen((v) => !v)}>
           {open ? '收起' : '+ 建单'}
         </button>

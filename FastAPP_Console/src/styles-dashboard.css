@@ -645,14 +645,16 @@
 /* ---- 3. 极简 + 壁纸：卡片保留玻璃面板（不是底纹） ------------------------ */
 /* 极简模式的语义是"文档式列表"，所以这里不用 0.5.1 的 72% 实玻璃（浅色壁纸下
    会变成六个发白的框，正是用户说的"白色底纹"），而是薄一层的玻璃条：
-   只留顶部文字区的一层 tint + 一条玻璃分隔线 + 模糊，背景完全透出壁纸。 */
+   只留顶部文字区的一层 tint + 一条玻璃分隔线 + 模糊，背景完全透出壁纸。
+   0.5.4 用户反馈"首页卡片圆角一下"：圆角保留 12px（与 styles-pages.css 的
+   极简圆角修正一致），只去掉底色/边框/阴影。 */
 :root[data-minimal='on'][data-backdrop='on'] .dash-grid > .card.dash-card {
   background: rgba(var(--glass-rgb), 0.26) !important;
   -webkit-backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
   backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
   border: 0 !important;
   border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.5)) !important;
-  border-radius: 0 !important;
+  border-radius: 12px !important;
   box-shadow: none !important;
 }
 

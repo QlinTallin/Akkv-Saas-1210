@@ -1,0 +1,206 @@
+/* ==========================================================================
+   0.5.4 页面级覆盖（全局去白底纹 / 订单表横向滚动 / 排期新版布局）
+   --------------------------------------------------------------------------
+   技术债说明：`styles.css` 与 `styles-backdrop.css` 归 0.5.1 的 agent-14 维护，
+   本次不直接改那两个文件，全部用 !important 在本文件里覆盖；后续如果那两个
+   文件大改，请优先把这里的规则合回原处再删除本段。
+
+   1) 壁纸开启时**所有页面**的 .main 一律透明（0.5.1/0.5.3 只处理了工作台，
+      其它页还留着极简模式的 --minimal-sheet 纸面，用户反馈"只有首页处理了"）。
+      无壁纸时保持原样，极简模式仍然是"文档式纸面"。
+   2) 表格页透明后，表头/筛选条/展开行不要留白条。
+   3) 极简模式保留 12px 圆角：0.5.1 把圆角也去掉了，用户要求找回来，
+      只去底色/边框/阴影，圆角与内边距保留。
+   4) 订单表：容器够宽时列自适应；不够时表格内部横向滚动，不压缩列
+      （min-width 只加在 table 上，外层卡片的 overflow:auto 负责滚动）。
+   5) 拍摄排期：日型 / 当天状态 分成两块；月历加日型字标；
+      "今天"卡把当天订单与待确认预约并排放在一张卡里。
+   ========================================================================== */
+
+/* ---- 1. 全局去白底纹：壁纸开启时所有页面 .main 透明 --------------------- */
+:root[data-backdrop='on'] .main {
+  background: transparent !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+
+/* ---- 2. 表格页：透明后不留白条 ---------------------------------------- */
+:root[data-backdrop='on'] .table thead th,
+:root[data-backdrop='on'] .table tr.detail > td,
+:root[data-backdrop='on'] .table tr.detail td[style],
+:root[data-backdrop='on'] .card-head,
+:root[data-backdrop='on'] .filters,
+:root[data-backdrop='on'] .filters-status {
+  background: transparent !important;
+}
+
+/* ---- 3. 极简模式保留圆角（只去底色 / 边框 / 阴影） --------------------- */
+:root[data-minimal='on'] .card,
+:root[data-minimal='on'] .widget,
+:root[data-minimal='on'] .rail-card {
+  border-radius: 12px !important;
+}
+
+/* ---- 4. 订单表：列不压缩，窄窗口用表格内部横向滚动 -------------------- */
+/* 实测：6 列内容不压缩时需要 652px（1440 视口下表卡内容宽 748，能全部放下）；
+   1280 最小窗口下表卡内容宽只剩 641，比 652 还窄，于是原来 `.table{min-width:0}`
+   + `width:100%` 会把列压到比内容还窄，出现"显示不全"。
+   这里给 table 一个 680px 的保底宽度（比自然宽多留 28px 余量），
+   窄窗口由外层 .card 的 overflow:auto 出横向滚动条，列不再被压缩。 */
+.orders-table {
+  min-width: 680px !important;
+}
+
+/* ---- 5. 拍摄排期：日型 / 当天状态 两组分开 ---------------------------- */
+.sched-groups {
+  margin-top: 12px;
+}
+
+.sched-groups .field {
+  margin-bottom: 0;
+}
+
+.sched-groups > .field + .field {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.sched-groups .field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sched-groups .field-label small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ---- 6. 月历：日期下方显示日型字标（正 / 场） ------------------------- */
+.mini-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 34px;
+  padding: 0;
+  line-height: 1;
+}
+
+.mini-cell .mini-day {
+  font-size: 11.5px;
+  line-height: 1;
+}
+
+.mini-kind {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.5px;
+}
+
+.mini-kind.zp {
+  color: var(--primary);
+}
+
+.mini-kind.cz {
+  color: var(--secondary);
+}
+
+.mini-legend {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.mini-legend .lg.zp {
+  background: var(--primary);
+}
+
+.mini-legend .lg.cz {
+  background: var(--secondary);
+}
+
+/* ---- 7. 排期「今天」卡：左边订单，右边待确认预约 --------------------- */
+.sched-today {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 0.72fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.sched-today-pending {
+  min-width: 0;
+}
+
+.sched-today-orders .rail-title {
+  margin-bottom: 8px;
+}
+
+.sched-today-orders .rail-title i {
+  margin-left: 6px;
+}
+
+.sched-pending-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+}
+
+.sched-pending-row:first-of-type {
+  border-top: 0;
+}
+
+.sched-pending-row .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-pending-row .t {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1360px) {
+  .sched-today {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 内嵌在「今天」卡里的订单块（DayOrders bare） */
+.sched-orders {
+  min-width: 0;
+}
+
+.sched-orders-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.sched-orders-title i {
+  margin-left: 2px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.sched-today-pending .rail-sub {
+  margin: 0 0 8px;
+  padding-top: 0;
+  border-top: 0;
+}

@@ -55,12 +55,21 @@ export default function MiniMonth({
           const rest = day?.status === 'rest'
           const full = !rest && (day?.remainMin ?? 1) <= 0
           const busy = !rest && (day?.capacityMin ?? 0) > (day?.remainMin ?? 0)
-          const cls = ['mini-cell', rest ? 'rest' : '', full ? 'full' : '', busy ? 'busy' : '', picked === c.date ? 'on' : '']
+          const kind = day?.kind ?? null
+          const cls = ['mini-cell', kind ? 'has-kind' : '', rest ? 'rest' : '', full ? 'full' : '', busy ? 'busy' : '', picked === c.date ? 'on' : '']
             .filter(Boolean)
             .join(' ')
+          const kindLabel = kind === 'zhengpian' ? '正片日' : kind === 'changzhao' ? '场照日' : ''
           return (
-            <button key={c.date} type="button" className={cls} onClick={() => onPick(c.date)} title={`${c.date}${rest ? ' 休息' : full ? ' 已满' : busy ? ' 有单' : ' 空档'}`}>
-              {c.day}
+            <button
+              key={c.date}
+              type="button"
+              className={cls}
+              onClick={() => onPick(c.date)}
+              title={`${c.date}${kindLabel ? ` ${kindLabel}` : ''}${rest ? ' 休息' : full ? ' 已满' : busy ? ' 有单' : ' 空档'}`}
+            >
+              <span className="mini-day">{c.day}</span>
+              {kind ? <span className={`mini-kind ${kind === 'zhengpian' ? 'zp' : 'cz'}`}>{kind === 'zhengpian' ? '正' : '场'}</span> : null}
             </button>
           )
         })}
@@ -69,6 +78,8 @@ export default function MiniMonth({
         <span><i className="lg busy" />有单</span>
         <span><i className="lg full" />已满</span>
         <span><i className="lg rest" />休息</span>
+        <span><i className="lg zp" />正片日</span>
+        <span><i className="lg cz" />场照日</span>
       </div>
     </div>
   )

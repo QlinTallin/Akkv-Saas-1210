@@ -103,10 +103,14 @@ export default function Schedule() {
     }
   }, [calMonth, days, calPhotographer])
 
-  // 翻周时把月历跟过去 —— 否则"周日跳到下个月"之后，月历还停在上个月，看着像没数据
-  useEffect(() => {
-    setCalMonth(weekStart.slice(0, 7))
-  }, [weekStart])
+  // 翻周时把月历跟过去 —— 否则"周日跳到下个月"之后，月历还停在上个月，看着像没数据。
+  // 0.5.4：不用 useEffect 跟随。默认（今天 12-04，本周一 11-30）会把月历拽到 11 月，
+  // 今天在图里选不中；而且 React StrictMode 开发态 effect 跑两遍，首帧保护会失效。
+  // 所以改成显式动作：所有翻周的地方统一走 jumpWeek()，默认月历停在"今天所在的月"。
+  function jumpWeek(next: string) {
+    setWeekStart(next)
+    setCalMonth(next.slice(0, 7))
+  }
 
 
   const monthCells = useMemo(() => {
@@ -350,18 +354,18 @@ export default function Schedule() {
   const CARD_NAME: Record<string, string> = {
     cal: '月历',
     windows: '当天排期',
-    orders: '当天订单',
     day: '这天摘要',
-    pending: '待确认预约',
+    today: '今天',
   }
 
-  // 12 栅格 × 44px 行：默认排布，可以拖到任意位置
+  // 12 栅格 × 44px 行：默认排布，可以拖到任意位置。
+  // 0.5.4 默认界面调整：第二行左边"这天摘要"（日型 + 休息/满单），右边一整块
+  // "今天"（当天订单 + 待确认预约合并），不再让三张短卡在右侧堆成一列空格子。
   const DEFAULT_BOARD: FreeItem[] = [
     { id: 'cal', x: 0, y: 0, w: 4, h: 10 },
     { id: 'windows', x: 4, y: 0, w: 8, h: 10 },
-    { id: 'day', x: 0, y: 10, w: 4, h: 5 },
-    { id: 'orders', x: 4, y: 10, w: 8, h: 8 },
-    { id: 'pending', x: 0, y: 18, w: 12, h: 4 },
+    { id: 'day', x: 0, y: 10, w: 4, h: 8 },
+    { id: 'today', x: 4, y: 10, w: 8, h: 9 },
   ]
   const board = useFreeBoard('schedule', DEFAULT_BOARD)
 
@@ -395,7 +399,7 @@ export default function Schedule() {
           photographer={calPhotographer}
           picked={pick?.date}
           onPick={(date) => {
-            setWeekStart(ymd(mondayOf(new Date(`${date}T00:00:00`))))
+            jumpWeek(ymd(mondayOf(new Date(`${date}T00:00:00`))))
             setPick({ date, photographer: calPhotographer })
           }}
         />
@@ -464,17 +468,6 @@ export default function Schedule() {
         <DayWindows bare date={pick.date} photographer={pick.photographer as 'qinglin' | 'xiaqi'} onSaved={() => { void load(); setDayDetail(null) }} />
       </div>
     ) : pickHint,
-    orders: pick ? (
-      <DayOrders
-        date={pick.date}
-        photographer={pick.photographer as 'qinglin' | 'xiaqi'}
-        orders={pickedOrders}
-        packages={packages}
-        onChanged={load}
-      />
-    ) : (
-      pickHint
-    ),
     day: (
       <div className="rail-card">
         <div className="rail-title">
@@ -496,55 +489,84 @@ export default function Schedule() {
             <b>{pickedDay?.status === 'rest' ? '休息' : '营业'}</b>
           </div>
         </div>
-        <div className="field" style={{ marginTop: 12 }}>
-          <span className="field-label">日型</span>
-          <div className="chips">
-            {DAY_KINDS.map((k) => (
-              <button
-                key={k.label}
-                className={`chip ${(pickedDay?.kind ?? null) === k.value ? 'active' : ''}`}
-                disabled={busy || !pick}
-                onClick={() => void setDayKind(k.value)}
-                title={k.value === null ? '未指定：正片和场照都能约' : `这天只能约${k.label.slice(0, 2)}类套系`}
-              >
-                {k.label}
-              </button>
-            ))}
+        <div className="sched-groups">
+          <div className="field">
+            <span className="field-label">
+              日型
+              <small>未指定＝正片 / 场照都能约</small>
+            </span>
+            <div className="chips">
+              {DAY_KINDS.map((k) => (
+                <button
+                  key={k.label}
+                  className={`chip ${(pickedDay?.kind ?? null) === k.value ? 'active' : ''}`}
+                  disabled={busy || !pick}
+                  onClick={() => void setDayKind(k.value)}
+                  title={k.value === null ? '未指定：正片和场照都能约' : `这天只能约${k.label.slice(0, 2)}类套系`}
+                >
+                  {k.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          <Button onClick={() => void toggleRest()} disabled={busy || !pick}>
-            {pickedDay?.status === 'rest' ? '恢复营业' : '当天休息'}
-          </Button>
-          <Button onClick={() => void markFull()} disabled={busy || !pick || pickedDay?.status === 'rest'}>
-            当天已满
-          </Button>
+          <div className="field">
+            <span className="field-label">
+              当天状态
+              <small>{pickedDay?.status === 'rest' ? '休息日不接单' : '休息 / 满单都会挡住新预约'}</small>
+            </span>
+            <div className="row" style={{ gap: 8 }}>
+              <Button onClick={() => void toggleRest()} disabled={busy || !pick}>
+                {pickedDay?.status === 'rest' ? '恢复营业' : '当天休息'}
+              </Button>
+              <Button onClick={() => void markFull()} disabled={busy || !pick || pickedDay?.status === 'rest'}>
+                当天已满
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
     ),
-    pending: (
+    today: pick ? (
+      // 0.5.4：把原来分开的「当天订单」和「待确认预约」合成一张卡，
+      // 左边是当天订单（可建单 / 改时间），右边是本周待确认的预约。
       <div className="rail-card">
-        <div className="rail-title">待确认预约</div>
-        {pending.length === 0 ? (
-          <Empty title="都确认过了" hint="本周没有待付定金的单" />
-        ) : (
-          <div className="stack">
-            {pending.map((o) => (
-              <div key={o.id} className="list-item">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>
-                    {o.contactName} · {o.packageName}
-                  </div>
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {o.scheduledDate} {o.slotStart ?? ''} · {o.photographer === 'qinglin' ? '青麟' : '夏七'}
-                  </div>
-                </div>
-                <span className="muted">{yuan(o.depositAmount)}</span>
-              </div>
-            ))}
+        <div className="rail-title">
+          今天 <i>{pick.date} · {PEOPLE.find((p) => p.value === pick.photographer)?.label ?? ''}</i>
+        </div>
+        <div className="sched-today">
+          <div className="sched-today-orders">
+            <DayOrders
+              bare
+              date={pick.date}
+              photographer={pick.photographer as 'qinglin' | 'xiaqi'}
+              orders={pickedOrders}
+              packages={packages}
+              onChanged={load}
+            />
           </div>
-        )}
+          <div className="sched-today-pending">
+            <div className="rail-sub sched-pending-title">待确认预约 {pending.length ? `· ${pending.length} 单` : ''}</div>
+            {pending.length === 0 ? (
+              <Empty title="都确认过了" hint="本周没有待付定金的单" />
+            ) : (
+              <div className="stack" style={{ gap: 0 }}>
+                {pending.map((o) => (
+                  <div key={o.id} className="sched-pending-row" title={`${o.contactName} · ${o.packageName} · ${yuan(o.depositAmount)}`}>
+                    <span className="n">
+                      {o.contactName} · {o.packageName}
+                    </span>
+                    <span className="t">
+                      {o.scheduledDate.slice(5)} {o.slotStart ?? ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
+    ) : (
+      pickHint
     ),
   }
 
@@ -552,12 +574,12 @@ export default function Schedule() {
     <>
       <div className="toolbar">
         <div className="row">
-          <Button onClick={() => setWeekStart(ymd(new Date(+weekStart.slice(0, 4), +weekStart.slice(5, 7) - 1, +weekStart.slice(8, 10) - 7)))}>
+          <Button onClick={() => jumpWeek(ymd(new Date(+weekStart.slice(0, 4), +weekStart.slice(5, 7) - 1, +weekStart.slice(8, 10) - 7)))}>
             ‹ 上一周
           </Button>
-          <Button onClick={() => setWeekStart(ymd(mondayOf(new Date())))}>本周</Button>
+          <Button onClick={() => jumpWeek(ymd(mondayOf(new Date())))}>本周</Button>
           <Button
-            onClick={() => setWeekStart(ymd(new Date(+weekStart.slice(0, 4), +weekStart.slice(5, 7) - 1, +weekStart.slice(8, 10) + 7)))}
+            onClick={() => jumpWeek(ymd(new Date(+weekStart.slice(0, 4), +weekStart.slice(5, 7) - 1, +weekStart.slice(8, 10) + 7)))}
           >
             下一周 ›
           </Button>
