@@ -44,7 +44,7 @@ export function PackageCard({ item, width = 270, onSelect }: PackageCardProps) {
         <View className="flex flex-row items-baseline justify-end gap-1">
           <Price cents={item.price} size="md" />
           {altPrice ? <View className="text-[15px] text-primary/55">/ {formatMoney(altPrice)}</View> : null}
-          {item.perPerson ? <View className="text-[15px] text-primary/70">/人</View> : null}
+          
         </View>
       </View>
     </View>

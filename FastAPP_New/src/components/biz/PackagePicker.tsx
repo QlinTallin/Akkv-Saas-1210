@@ -44,7 +44,7 @@ export function PackagePicker({ packages, selectedId, photographer, onSelect }: 
                 {pkg.duration} · {pkg.description}
               </View>
             </View>
-            <Price cents={unitPrice(pkg, photographer)} size="sm" suffix={pkg.perPerson ? '/人' : ''} />
+            <Price cents={unitPrice(pkg, photographer)} size="sm" suffix="" />
           </View>
         )
       })}
