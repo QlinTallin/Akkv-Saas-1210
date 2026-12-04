@@ -560,6 +560,18 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// 开机自启插件。Windows 下写 HKCU\Software\Microsoft\Windows\CurrentVersion\Run。
+///
+/// 用 Builder 而不是 `init(...)`，是为了把 app_name 固定成 `qtna-workbench`：
+/// 默认会拿 productName「两小只摄影」当注册表值名，中文键名不好排查，
+/// 而验收要求看到的正是 qtna-workbench。macOS 侧仍用 LaunchAgent 登录项。
+fn build_autostart_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    let builder = tauri_plugin_autostart::Builder::new().app_name("qtna-workbench");
+    #[cfg(target_os = "macos")]
+    let builder = builder.macos_launcher(tauri_plugin_autostart::MacosLauncher::LaunchAgent);
+    builder.build()
+}
+
 fn main() {
     // GPU 加速开关必须赶在 WebView2/窗口创建之前生效：
     // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 是 WebView2 启动参数，运行时改不了。
@@ -571,11 +583,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
-        // 开机自启：Windows 写 HKCU\Software\Microsoft\Windows\CurrentVersion\Run。
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(build_autostart_plugin())
         .manage(CloseToTray(Mutex::new(true)))
         .setup(|app| {
             build_tray(app.handle())?;

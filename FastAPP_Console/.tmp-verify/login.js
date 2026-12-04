@@ -1,4 +1,0 @@
-const TOKEN = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJteDF5aXhjdmczd3ZseGQxa3RlNTI4bzZzZyIsInJvbGUiOiJhZG1pbiIsInBob3RvZ3JhcGhlciI6bnVsbCwiaWF0IjoxNzk2MzkwMDU2LCJleHAiOjE3OTg5ODIwNTZ9.stMZKoOMzKSr06sDxXF7XXDMCl2ruamZOI4SW7cTIWY';
-localStorage.setItem('fastapp.console.token', TOKEN);
-location.reload();
-return 'token_set';
