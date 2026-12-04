@@ -44,7 +44,14 @@ export function PackagePicker({ packages, selectedId, photographer, onSelect }: 
                 {pkg.duration} · {pkg.description}
               </View>
             </View>
-            <Price cents={unitPrice(pkg, photographer)} size="sm" suffix={pkg.perPerson ? '/人' : ''} />
+            <View className="shrink-0 text-right">
+              {pkg.priceByPhotographer ? (
+                <View className="text-[10px] leading-none text-muted-foreground">
+                  {photographer === 'xiaqi' ? '夏七价' : '青麟价'}
+                </View>
+              ) : null}
+              <Price cents={unitPrice(pkg, photographer)} size="sm" suffix={pkg.perPerson ? '/人' : ''} />
+            </View>
           </View>
         )
       })}
