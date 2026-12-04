@@ -1,6 +1,6 @@
 [package]
 name = "qtna-workbench"
-version = "0.4.0"
+version = "0.5.0"
 description = "QTNA 工作台"
 edition = "2021"
 
@@ -10,7 +10,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # protocol-asset：前端 convertFileSrc() 把本机壁纸文件转成 asset.localhost URL，
 # 否则 <video>/<iframe> 的 file:/// 会被 WebView 拦掉。
-tauri = { version = "2", features = ["protocol-asset"] }
+# tray-icon：托盘常驻（最小化到托盘），Tauri 2 里这是可选 feature，不开就没有 TrayIconBuilder。
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+# 开机自启：Windows 写 HKCU\...\CurrentVersion\Run，macOS 用 LaunchAgent。
+tauri-plugin-autostart = "2"
+# 单实例：第二次启动把已有窗口顶到前面并让新进程退出，避免 0x8007139F。
+tauri-plugin-single-instance = "2"
 
 [profile.release]
 codegen-units = 1

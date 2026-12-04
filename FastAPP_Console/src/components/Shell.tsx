@@ -3,6 +3,7 @@ import { Icon, type IconName } from '../icons/Icon'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { isStaff, useAuth } from '../auth'
 import { clearLocalCache, exportPrefs, importPrefs, loadPrefs } from '../lib/prefs'
+import { syncCloseToTrayFromPrefs } from '../lib/desktop'
 import { useTheme } from '../theme'
 
 interface NavItem {
@@ -74,7 +75,11 @@ export function Shell({ children }: { children: ReactNode }) {
 
   // 登录后拉一次个人偏好（视图模式/核算口径），失败就用本地缓存
   useEffect(() => {
-    void loadPrefs()
+    void loadPrefs().then(() => {
+      // 服务端可能存着 closeToTray=false（用户选了「直接退出程序」），
+      // 合并完再同步给 Rust，保证关窗行为跟设置页一致。
+      syncCloseToTrayFromPrefs()
+    })
   }, [user?.id])
   const location = useLocation()
   const [navOpen, setNavOpen] = useState(false)

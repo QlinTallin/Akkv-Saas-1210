@@ -3,8 +3,11 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Instant;
-use tauri::Emitter;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 mod we_fileserve;
 mod we_scan;
@@ -482,12 +485,112 @@ fn save_export(name: String, bytes: Vec<u8>, app: tauri::AppHandle) -> Result<St
     Ok(path.to_string_lossy().to_string())
 }
 
+// ---------------------------------------------------------------- 托盘 / 关闭行为 / 单实例
+
+/// 关闭主窗口时是否最小化到托盘。默认 true（最小化到系统托盘），
+/// 设置页切换「关闭主窗口时」会通过 set_close_to_tray 把用户选择同步到这里。
+struct CloseToTray(Mutex<bool>);
+
+/// 前端设置页调用：把「关闭时最小化到托盘」的布尔值同步给 Rust 侧。
+#[tauri::command]
+fn set_close_to_tray(enabled: bool, state: tauri::State<'_, CloseToTray>) -> Result<(), String> {
+    let mut flag = state.0.lock().map_err(|e| format!("读取关闭偏好失败：{}", e))?;
+    *flag = enabled;
+    Ok(())
+}
+
+/// 取当前关闭行为；锁中毒这种异常情况按默认值（最小化到托盘）处理。
+fn close_to_tray_enabled(app: &tauri::AppHandle) -> bool {
+    app.state::<CloseToTray>()
+        .0
+        .lock()
+        .map(|flag| *flag)
+        .unwrap_or(true)
+}
+
+/// 把主窗口显示出来并聚焦：托盘左键单击、托盘菜单「显示主窗口」、
+/// 第二次启动时的单实例插件都用它。
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// 建托盘：图标复用窗口默认图标（tauri.conf.json 里的 bundle icon），
+/// 左键单击显示主窗口，右键出菜单（Windows 上左键默认不弹菜单）。
+fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
+    let hide = MenuItem::with_id(app, "tray-hide", "隐藏到托盘", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("两小只摄影 · 工作台")
+        .menu(&menu)
+        // 左键单击用来显示窗口，别再同时弹菜单；右键才是菜单。
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "tray-show" => show_main_window(app),
+            "tray-hide" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+            // 托盘「退出」必须真退：走 app.exit，不经过窗口关闭拦截。
+            "tray-quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 fn main() {
     // GPU 加速开关必须赶在 WebView2/窗口创建之前生效：
     // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 是 WebView2 启动参数，运行时改不了。
     apply_gpu_env();
 
     tauri::Builder::default()
+        // 单实例插件要第一个注册：第二次启动时新进程直接退出，
+        // 由回调把已有窗口顶到前面，避免两个实例抢端口/数据库（0x8007139F）。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        // 开机自启：Windows 写 HKCU\Software\Microsoft\Windows\CurrentVersion\Run。
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .manage(CloseToTray(Mutex::new(true)))
+        .setup(|app| {
+            build_tray(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // 设置页选「最小化到系统托盘」时拦下关闭、只隐藏窗口；
+                // 选「直接退出程序」时放行，窗口真正销毁、进程退出。
+                if close_to_tray_enabled(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_cards,
             scan_media,
@@ -496,7 +599,8 @@ fn main() {
             scene_server_port,
             get_gpu,
             set_gpu,
-            save_export
+            save_export,
+            set_close_to_tray
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

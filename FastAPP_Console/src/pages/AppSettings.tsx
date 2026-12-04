@@ -4,6 +4,11 @@ import { ApiError, api, getToken, type ScheduleTemplate, type Settings, type Use
 import { Button, Card, Field } from '../ui'
 import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
+import {
+  getAutostartEnabled,
+  setAutostartEnabled,
+  syncCloseToTray,
+} from '../lib/desktop'
 import { BackdropSettings } from '../components/BackdropSettings'
 import { saveBackdrop, useAppearance, type FontChoice } from '../components/Backdrop'
 
@@ -44,6 +49,13 @@ export default function AppSettings() {
   // 下次启动时 main() 在建 WebView2 之前读它并决定要不要 --disable-gpu。
   const [gpu, setGpu] = useState<boolean | null>(null)
   const [gpuMsg, setGpuMsg] = useState('')
+
+  // 桌面行为：开机自启读的是本机注册表/LaunchAgent；关闭行为存本机偏好并同步给 Rust。
+  const [autostart, setAutostart] = useState<boolean | null>(null)
+  const [autostartBusy, setAutostartBusy] = useState(false)
+  const [autostartErr, setAutostartErr] = useState('')
+  const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getPref('closeToTray', true))
+  const [closeToTrayErr, setCloseToTrayErr] = useState('')
 
   // 工作室
   const [studioName, setStudioName] = useState('')
@@ -88,6 +100,42 @@ export default function AppSettings() {
       .then((v) => setGpu(!!v))
       .catch(() => setGpu(null))
   }, [])
+
+  // 读本机开机自启状态（Windows 注册表 / macOS LaunchAgent）；浏览器预览里是 null
+  useEffect(() => {
+    void getAutostartEnabled().then(setAutostart)
+  }, [])
+
+  async function toggleAutostart(enable: boolean) {
+    setAutostartBusy(true)
+    setAutostartErr('')
+    try {
+      await setAutostartEnabled(enable)
+      setAutostart(enable)
+    } catch (e) {
+      // 失败就把复选框拨回去，并在下面显示红字，别让人以为已经生效
+      setAutostart(!enable)
+      setAutostartErr(
+        `开机自启${enable ? '开启' : '关闭'}失败：${e instanceof Error ? e.message : String(e)}`,
+      )
+    } finally {
+      setAutostartBusy(false)
+    }
+  }
+
+  async function chooseCloseBehavior(toTray: boolean) {
+    setCloseToTrayState(toTray)
+    setPref('closeToTray', toTray)
+    setCloseToTrayErr('')
+    try {
+      // 同步给 Rust：true 时 on_window_event 才拦截关闭、只把窗口藏起来
+      await syncCloseToTray(toTray)
+    } catch (e) {
+      setCloseToTrayErr(
+        `关闭行为同步失败：${e instanceof Error ? e.message : String(e)}`,
+      )
+    }
+  }
 
   async function toggleGpu(enable: boolean) {
     const core = tauriCore()
@@ -436,6 +484,48 @@ export default function AppSettings() {
           />
           小程序内容改完自动发布（不勾＝先存草稿，手动点发布）
         </label>
+      </Card>
+
+      <Card>
+        <div className="card-title">桌面行为</div>
+        <label className="perm-item" style={{ gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={autostart ?? false}
+            disabled={autostart === null || autostartBusy}
+            onChange={(e) => void toggleAutostart(e.target.checked)}
+          />
+          开机自动启动（登录电脑后自动打开工作台）
+        </label>
+        <span className="field-hint">
+          {autostart === null
+            ? '只在桌面版里可设置（浏览器预览没有这一项）。'
+            : '写进本机自启动项（Windows 注册表 Run），换设备要重新勾。'}
+        </span>
+        {autostartErr ? <span className="warn-hint">{autostartErr}</span> : null}
+
+        <div className="field-label" style={{ marginTop: 14 }}>
+          关闭主窗口时
+        </div>
+        <label className="perm-item" style={{ gap: 8 }}>
+          <input
+            type="radio"
+            name="close-behavior"
+            checked={closeToTray}
+            onChange={() => void chooseCloseBehavior(true)}
+          />
+          最小化到系统托盘（点托盘图标可以再打开）
+        </label>
+        <label className="perm-item" style={{ gap: 8 }}>
+          <input
+            type="radio"
+            name="close-behavior"
+            checked={!closeToTray}
+            onChange={() => void chooseCloseBehavior(false)}
+          />
+          直接退出程序（关闭窗口就结束进程）
+        </label>
+        {closeToTrayErr ? <span className="warn-hint">{closeToTrayErr}</span> : null}
       </Card>
 
       <Card>

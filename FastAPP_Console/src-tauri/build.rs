@@ -13,6 +13,9 @@ fn main() {
                 "get_gpu",
                 "set_gpu",
                 "save_export",
+                // 关闭主窗口的行为（最小化到托盘 / 直接退出）由前端设置页决定，
+                // 通过这条命令把布尔值同步给 Rust 侧，所以要一起过 ACL。
+                "set_close_to_tray",
             ]),
         ),
     )
