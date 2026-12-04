@@ -359,13 +359,15 @@ export default function Schedule() {
   }
 
   // 12 栅格 × 44px 行：默认排布，可以拖到任意位置。
-  // 0.5.4 默认界面调整：第二行左边"这天摘要"（日型 + 休息/满单），右边一整块
-  // "今天"（当天订单 + 待确认预约合并），不再让三张短卡在右侧堆成一列空格子。
+  // 0.5.4：第二行左边"这天摘要"（日型 + 休息/满单），右边一整块"今天"
+  //        （当天订单 + 待确认预约合并），不再让三张短卡在右侧堆成一列空格子。
+  // 0.5.5：日型 / 休息 / 满单 并成一行，这天摘要改 5 列、今天改 7 列，
+  //        保证 1360 最小窗口下这一行也放得下（3 个 chips + 2 个按钮 ≈ 335px）。
   const DEFAULT_BOARD: FreeItem[] = [
     { id: 'cal', x: 0, y: 0, w: 4, h: 10 },
     { id: 'windows', x: 4, y: 0, w: 8, h: 10 },
-    { id: 'day', x: 0, y: 10, w: 4, h: 8 },
-    { id: 'today', x: 4, y: 10, w: 8, h: 9 },
+    { id: 'day', x: 0, y: 10, w: 5, h: 6 },
+    { id: 'today', x: 5, y: 10, w: 7, h: 9 },
   ]
   const board = useFreeBoard('schedule', DEFAULT_BOARD)
 
@@ -489,39 +491,27 @@ export default function Schedule() {
             <b>{pickedDay?.status === 'rest' ? '休息' : '营业'}</b>
           </div>
         </div>
-        <div className="sched-groups">
-          <div className="field">
-            <span className="field-label">
-              日型
-              <small>未指定＝正片 / 场照都能约</small>
-            </span>
-            <div className="chips">
-              {DAY_KINDS.map((k) => (
-                <button
-                  key={k.label}
-                  className={`chip ${(pickedDay?.kind ?? null) === k.value ? 'active' : ''}`}
-                  disabled={busy || !pick}
-                  onClick={() => void setDayKind(k.value)}
-                  title={k.value === null ? '未指定：正片和场照都能约' : `这天只能约${k.label.slice(0, 2)}类套系`}
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
+        <div className="sched-inline" title="日型决定客户能约哪类套系；休息 / 满单会挡住新预约">
+          <div className="chips">
+            {DAY_KINDS.map((k) => (
+              <button
+                key={k.label}
+                className={`chip ${(pickedDay?.kind ?? null) === k.value ? 'active' : ''}`}
+                disabled={busy || !pick}
+                onClick={() => void setDayKind(k.value)}
+                title={k.value === null ? '未指定：正片和场照都能约' : `这天只能约${k.label.slice(0, 2)}类套系`}
+              >
+                {k.label}
+              </button>
+            ))}
           </div>
-          <div className="field">
-            <span className="field-label">
-              当天状态
-              <small>{pickedDay?.status === 'rest' ? '休息日不接单' : '休息 / 满单都会挡住新预约'}</small>
-            </span>
-            <div className="row" style={{ gap: 8 }}>
-              <Button onClick={() => void toggleRest()} disabled={busy || !pick}>
-                {pickedDay?.status === 'rest' ? '恢复营业' : '当天休息'}
-              </Button>
-              <Button onClick={() => void markFull()} disabled={busy || !pick || pickedDay?.status === 'rest'}>
-                当天已满
-              </Button>
-            </div>
+          <div className="row">
+            <Button onClick={() => void toggleRest()} disabled={busy || !pick}>
+              {pickedDay?.status === 'rest' ? '恢复营业' : '当天休息'}
+            </Button>
+            <Button onClick={() => void markFull()} disabled={busy || !pick || pickedDay?.status === 'rest'}>
+              当天已满
+            </Button>
           </div>
         </div>
       </div>

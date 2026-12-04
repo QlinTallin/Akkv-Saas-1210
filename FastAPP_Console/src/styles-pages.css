@@ -42,41 +42,78 @@
 }
 
 /* ---- 4. 订单表：列不压缩，窄窗口用表格内部横向滚动 -------------------- */
-/* 实测：6 列内容不压缩时需要 652px（1440 视口下表卡内容宽 748，能全部放下）；
-   1280 最小窗口下表卡内容宽只剩 641，比 652 还窄，于是原来 `.table{min-width:0}`
-   + `width:100%` 会把列压到比内容还窄，出现"显示不全"。
-   这里给 table 一个 680px 的保底宽度（比自然宽多留 28px 余量），
-   窄窗口由外层 .card 的 overflow:auto 出横向滚动条，列不再被压缩。 */
-.orders-table {
-  min-width: 680px !important;
+/* 实测（0.5.4）：6 列自然宽 680px；订单表卡片内容宽 1440=738 / 1360=685，
+   极简模式下 1360 只有 663（比 680 少 17px），会出现内部横向滚动。
+   0.5.5 起窗口最小宽 1360，要求最小宽度下 6 列完整可见，所以这里：
+   ① 把订单表单元格左右内边距 10px → 8px（6 列共省 24px，自然宽降到约 656）；
+   ② 保底 min-width 660px：1360/极简内容宽 663 ≥ 660 放得下，
+      更窄（如 1280，仅调试用）时仍由外层 .card 的 overflow:auto 横向滚动，列不压缩。 */
+.orders-table th,
+.orders-table td {
+  padding-left: 8px !important;
+  padding-right: 8px !important;
 }
 
-/* ---- 5. 拍摄排期：日型 / 当天状态 两组分开 ---------------------------- */
-.sched-groups {
+.orders-table {
+  min-width: 660px !important;
+}
+
+/* ---- 4.1 最小窗口：与 src-tauri/tauri.conf.json 的 minWidth 保持一致 --- */
+/* tauri.conf.json 已把窗口最小宽高定为 1360×800；这里同步前端的下限，
+   避免 CSS（styles.css 里写死 1280）与窗口不一致。styles.css 归 agent-14，
+   用 !important 覆盖，属技术债。 */
+html,
+body,
+#root {
+  min-width: 1360px !important;
+}
+
+.shell {
+  min-width: 1360px;
+}
+
+/* ---- 5. 拍摄排期：日型 + 当天休息 + 当天已满 并成一行 ----------------- */
+/* 0.5.5：用户反馈拆成上下两组太占竖向空间，三个控件直接排成一行；
+   窄到放不下时才允许换行。 */
+.sched-inline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: nowrap;
   margin-top: 12px;
 }
 
-.sched-groups .field {
-  margin-bottom: 0;
-}
-
-.sched-groups > .field + .field {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.sched-groups .field-label {
+.sched-inline .chips {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
-.sched-groups .field-label small {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--muted);
+.sched-inline .row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.sched-inline .chip {
+  padding: 4px 9px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sched-inline .btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1339px) {
+  .sched-inline {
+    flex-wrap: wrap;
+  }
 }
 
 /* ---- 6. 月历：日期下方显示日型字标（正 / 场） ------------------------- */
