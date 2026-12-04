@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Icon, type IconName } from '../icons/Icon'
 import {
   api,
@@ -602,9 +602,33 @@ function Comics({
   run: (fn: () => Promise<unknown>, done: string) => Promise<void>
 }) {
   const [form, setForm] = useState({ name: '', startDate: '', endDate: '', location: '', coverUrl: '' })
+  // 一个隐藏 input 服务所有卡片：点哪张卡就把 conId 记下来，再触发选图
+  const fileRef = useRef<HTMLInputElement>(null)
+  const uploadTarget = useRef('')
+
+  function pickFiles(conId: string) {
+    uploadTarget.current = conId
+    fileRef.current?.click()
+  }
+
+  function onFilesPicked(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? [])
+    e.target.value = '' // 清空后才能连续两次选同一张图
+    const conId = uploadTarget.current
+    if (!conId || files.length === 0) return
+    // 逐张上传 + 逐张入库：任何一张失败都会停在中途，已成功的不会白传
+    void run(async () => {
+      for (const file of files) {
+        const url = await api.uploadFile(file, 'photos')
+        await api.addComicMedia(conId, { url, kind: 'poster' })
+      }
+    }, `已上传 ${files.length} 张宣传图${files.length === 1 ? '，第一张会自动成为封面' : ''}`)
+  }
 
   return (
     <>
+      <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={onFilesPicked} />
+
       <Card>
         <h2 className="card-title">新增漫展</h2>
         <div className="split">
@@ -613,10 +637,10 @@ function Comics({
           <Field label="结束日" value={form.endDate} onChange={(v) => setForm({ ...form, endDate: v })} placeholder="2026-12-22" />
           <Field label="地点" value={form.location} onChange={(v) => setForm({ ...form, location: v })} />
           <Field
-            label="封面图 URL"
+            label="封面图 URL（可选）"
             value={form.coverUrl}
             onChange={(v) => setForm({ ...form, coverUrl: v })}
-            hint="先用客片管理里上传拿到链接，粘进来"
+            hint="兼容老数据用；新建的漫展要点「发布草稿」后才会出现在下面，届时再「上传宣传图」，第一张会自动写回封面"
           />
         </div>
         <div className="row-actions" style={{ marginTop: 12 }}>
@@ -642,45 +666,72 @@ function Comics({
         </div>
       </Card>
 
-      <Card>
-        {rows.length === 0 ? (
-          <Empty title="还没有漫展计划" />
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>日期</th>
-                <th>地点</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((c) => (
-                <tr key={c.id}>
-                  <td>{c.name}</td>
-                  <td className="num">
-                    {c.start_date} → {c.end_date}
-                  </td>
-                  <td>{c.location || '—'}</td>
-                  <td>
+      {rows.length === 0 ? (
+        <Card>
+          <Empty title="还没有漫展计划" hint="先建一条漫展，再给它上传宣传图" />
+        </Card>
+      ) : (
+        <div className="comic-list">
+          {rows.map((c) => {
+            const media = c.media ?? []
+            const cover = c.cover_url || media[0]?.url || ''
+            return (
+              <Card key={c.id}>
+                <div className="comic-head">
+                  {cover ? (
+                    <img className="comic-cover" src={cover} alt={c.name} />
+                  ) : (
+                    <div className="comic-cover comic-cover-fallback">暂无封面</div>
+                  )}
+                  <div className="comic-info">
+                    <b className="comic-name">{c.name}</b>
+                    <span className="comic-meta">
+                      {c.start_date} → {c.end_date} · {c.location || '未填地点'}
+                    </span>
+                    <span className="comic-meta">
+                      {media.length > 0 ? `${media.length} 张宣传图` : '还没有宣传图'}
+                      {c.cover_url ? ' · 兼容封面已设置' : ''}
+                    </span>
+                  </div>
+                  <div className="comic-actions">
+                    <Button disabled={busy} onClick={() => pickFiles(c.id)}>
+                      上传宣传图
+                    </Button>
                     <Button
                       variant="ghost"
                       disabled={busy}
                       onClick={() => {
-                        if (!window.confirm(`删除「${c.name}」？已经下过单的日期不受影响。`)) return
+                        if (!window.confirm(`删除「${c.name}」？它的宣传图会一起删掉；已经下过单的日期不受影响。`)) return
                         void run(() => api.deleteComicCon(c.id), '已删除')
                       }}
                     >
-                      删除
+                      删除漫展
                     </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+                  </div>
+                </div>
+
+                {media.length > 0 ? (
+                  <div className="comic-media-grid">
+                    {media.map((m) => (
+                      <figure key={m.id} className="comic-media-item">
+                        <img src={m.url} alt={`${c.name} 宣传图`} />
+                        <span className="comic-kind">{m.kind === 'banner' ? '横幅' : '海报'}</span>
+                        <Button
+                          variant="danger"
+                          disabled={busy}
+                          onClick={() => void run(() => api.deleteComicMedia(c.id, m.id), '已删除宣传图')}
+                        >
+                          删除
+                        </Button>
+                      </figure>
+                    ))}
+                  </div>
+                ) : null}
+              </Card>
+            )
+          })}
+        </div>
+      )}
     </>
   )
 }

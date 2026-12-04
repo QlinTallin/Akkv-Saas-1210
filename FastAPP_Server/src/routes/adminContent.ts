@@ -26,6 +26,23 @@ export const adminContentRouter = Router()
 
 adminContentRouter.use(requireAuth, requireMerchant)
 
+/** 漫展宣传图：一展多图，存在 comic_media（021 迁移）。 */
+interface ComicMediaRow {
+  id: string
+  con_id: string
+  url: string
+  kind: 'poster' | 'banner'
+  sort: number
+  created_at: string
+}
+
+async function loadComicMedia(conId: string): Promise<ComicMediaRow[]> {
+  return query<ComicMediaRow>(
+    'SELECT id, con_id, url, kind, sort, created_at FROM comic_media WHERE con_id = ? ORDER BY sort, id',
+    [conId],
+  )
+}
+
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
 /**
@@ -37,7 +54,17 @@ const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 adminContentRouter.get(
   '/',
   h(async (_req, res) => {
-    const [packages, comicCons, notices, equipment, partners, photos, texts, settings] = await Promise.all([
+    const [
+      packages,
+      comicCons,
+      notices,
+      equipment,
+      partners,
+      photos,
+      texts,
+      settings,
+      comicMedia,
+    ] = await Promise.all([
       query('SELECT * FROM packages ORDER BY sort, id'),
       query('SELECT * FROM comic_cons ORDER BY start_date DESC, sort'),
       query('SELECT * FROM notices ORDER BY pinned DESC, published_at DESC'),
@@ -46,14 +73,25 @@ adminContentRouter.get(
       query('SELECT * FROM photos ORDER BY sort, id'),
       query<{ k: string; v: string }>('SELECT k, v FROM texts ORDER BY k'),
       query<{ k: string; v: unknown }>('SELECT k, v FROM settings ORDER BY k'),
+      query<ComicMediaRow>('SELECT id, con_id, url, kind, sort, created_at FROM comic_media ORDER BY con_id, sort, id'),
     ])
+    // 一展多图：按 con_id 分组后挂到每条漫展上，后台卡片直接渲染缩略图
+    const mediaByCon = new Map<string, ComicMediaRow[]>()
+    for (const m of comicMedia) {
+      const list = mediaByCon.get(m.con_id)
+      if (list) list.push(m)
+      else mediaByCon.set(m.con_id, [m])
+    }
     const textMap: Record<string, string> = {}
     for (const t of texts) textMap[t.k] = t.v
     const studioRow = settings.find((r) => r.k === 'studio')
     const studioExtra = (typeof studioRow?.v === 'string' ? JSON.parse(studioRow.v) : studioRow?.v) ?? {}
     ok(res, {
       packages,
-      comicCons,
+      comicCons: comicCons.map((c) => ({
+        ...c,
+        media: mediaByCon.get(String(c.id)) ?? [],
+      })),
       notices,
       equipment,
       partners,
@@ -201,6 +239,81 @@ adminContentRouter.delete(
     const r = await exec('DELETE FROM comic_cons WHERE id = ?', [req.params.id as string])
     if (r.affectedRows === 0) throw ApiError.notFound('漫展不存在', 'COMIC_NOT_FOUND')
     ok(res, { ok: true })
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 漫展宣传图（comic_media）
+ *
+ * 独立挂在 /api/admin/comic-cons 下，不走草稿：图片是上传后立刻可预览的素材，
+ * 每条记录直接在线上表里增删；cover_url 继续作为老版本小程序/老数据的兼容封面，
+ * 一条漫展还没有封面时，第一张宣传图会自动回填它。
+ * ------------------------------------------------------------------------- */
+
+export const comicMediaRouter = Router()
+
+comicMediaRouter.use(requireAuth, requireMerchant)
+
+const COMIC_MEDIA_BODY = z.object({
+  url: z.string().min(1).max(1024),
+  kind: z.enum(['poster', 'banner']).default('poster'),
+})
+
+comicMediaRouter.post(
+  '/:id/media',
+  requireAdmin,
+  h(async (req, res) => {
+    const conId = req.params.id as string
+    const b = COMIC_MEDIA_BODY.parse(req.body)
+    const con = await one<{ id: string; cover_url: string }>(
+      'SELECT id, cover_url FROM comic_cons WHERE id = ? LIMIT 1',
+      [conId],
+    )
+    if (!con) throw ApiError.notFound('漫展不存在', 'COMIC_NOT_FOUND')
+
+    const last = await one<{ maxSort: number | null }>(
+      'SELECT MAX(sort) AS maxSort FROM comic_media WHERE con_id = ?',
+      [conId],
+    )
+    const id = newId('cm')
+    await exec('INSERT INTO comic_media (id, con_id, url, kind, sort) VALUES (?,?,?,?,?)', [
+      id,
+      conId,
+      b.url,
+      b.kind,
+      Number(last?.maxSort ?? -1) + 1,
+    ])
+    // 兼容：还没有封面时，第一张图回填 cover_url（cover_url 是 VARCHAR(512)，超长就跳过）
+    if (!con.cover_url && b.url.length <= 512) {
+      await exec('UPDATE comic_cons SET cover_url = ? WHERE id = ?', [b.url, conId])
+    }
+    ok(res, { id, media: await loadComicMedia(conId) })
+  }),
+)
+
+comicMediaRouter.delete(
+  '/:id/media/:mediaId',
+  requireAdmin,
+  h(async (req, res) => {
+    const conId = req.params.id as string
+    const mediaId = req.params.mediaId as string
+    const row = await one<{ url: string }>('SELECT url FROM comic_media WHERE id = ? AND con_id = ? LIMIT 1', [
+      mediaId,
+      conId,
+    ])
+    if (!row) throw ApiError.notFound('宣传图不存在', 'COMIC_MEDIA_NOT_FOUND')
+    await exec('DELETE FROM comic_media WHERE id = ? AND con_id = ?', [mediaId, conId])
+
+    // 删掉的正好是兼容封面时，换下一张，别让老版本小程序显示裂图
+    const cover = await one<{ cover_url: string }>('SELECT cover_url FROM comic_cons WHERE id = ? LIMIT 1', [conId])
+    if (cover && cover.cover_url === row.url) {
+      const next = await one<{ url: string }>(
+        'SELECT url FROM comic_media WHERE con_id = ? ORDER BY sort, id LIMIT 1',
+        [conId],
+      )
+      await exec('UPDATE comic_cons SET cover_url = ? WHERE id = ?', [next?.url ?? '', conId])
+    }
+    ok(res, { ok: true, media: await loadComicMedia(conId) })
   }),
 )
 

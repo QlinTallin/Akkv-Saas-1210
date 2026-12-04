@@ -1,5 +1,5 @@
 const pages = [
-  // 客户端（13）
+  // 客户端（15）
   'pages/home/index',
   'pages/gallery/index',
   'pages/booking/index',
@@ -14,6 +14,7 @@ const pages = [
   'pages/notice/index',
   'pages/collected-info/index',
   'pages/shared-info/index',
+  'pages/comic/index',
   // 组件陈列页（开发用，所有组件一屏可见）
   'pages/kitchen-sink/index',
 ]

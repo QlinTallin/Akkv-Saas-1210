@@ -384,6 +384,15 @@ export interface AdminPackage {
   sort: number
 }
 
+export interface AdminComicMedia {
+  id: string
+  con_id: string
+  url: string
+  kind: 'poster' | 'banner'
+  sort: number
+  created_at: string
+}
+
 export interface AdminComicCon {
   id: string
   name: string
@@ -393,6 +402,8 @@ export interface AdminComicCon {
   location: string
   description: string | null
   sort: number
+  /** 宣传图（外键 ON DELETE CASCADE）。cover_url 是兼容老客户端的封面。 */
+  media: AdminComicMedia[]
 }
 
 export interface AdminNotice {
@@ -619,6 +630,15 @@ const adminBatch = {
   patchComicCon: (id: string, body: Record<string, unknown>) =>
     request<{ ok: boolean }>('PATCH', ep(`/api/admin/content/comic-cons/${id}`), { body }),
   deleteComicCon: (id: string) => request<{ ok: boolean }>('DELETE', ep(`/api/admin/content/comic-cons/${id}`)),
+  /** 宣传图直写线上表（不走草稿、不被 ep() 改写成 draft 路径） */
+  addComicMedia: (conId: string, body: { url: string; kind?: 'poster' | 'banner' }) =>
+    pingContent(
+      request<{ id: string; media: AdminComicMedia[] }>('POST', `/api/admin/comic-cons/${conId}/media`, { body }),
+    ),
+  deleteComicMedia: (conId: string, mediaId: string) =>
+    pingContent(
+      request<{ ok: boolean; media: AdminComicMedia[] }>('DELETE', `/api/admin/comic-cons/${conId}/media/${mediaId}`),
+    ),
   createNotice: (body: Record<string, unknown>) => request<{ id: string }>('POST', ep('/api/admin/content/notices'), { body }),
   patchNotice: (id: string, body: Record<string, unknown>) =>
     request<{ ok: boolean }>('PATCH', ep(`/api/admin/content/notices/${id}`), { body }),

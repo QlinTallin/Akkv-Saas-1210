@@ -4,13 +4,12 @@ import { api } from '@/api'
 import { HScroll, Section } from '@/components/common/Blocks'
 import { PageShell } from '@/components/layout/PageShell'
 import { BrandCard } from '@/components/biz/BrandCard'
-import { ComicConCard, comicConStatus } from '@/components/biz/ComicConCard'
+import { ComicConCard } from '@/components/biz/ComicConCard'
 import { EquipmentGrid } from '@/components/biz/EquipmentGrid'
 import { FeaturedSwiper } from '@/components/biz/FeaturedSwiper'
 import { HeroBanner } from '@/components/biz/HeroBanner'
 import { PackageCard } from '@/components/biz/PackageCard'
 import { useQuery } from '@/hooks/useQuery'
-import { toast } from '@/lib/feedback'
 import { go, goBookingPreset, goGalleryPreset, routes } from '@/lib/navigate'
 import type { ComicCon } from '@/shared/types'
 
@@ -27,13 +26,9 @@ export default function HomePage() {
     void goBookingPreset({})
   }
 
+  // 点开漫展详情：宣传图横滑 + 档期；预约按钮在详情页里（已结束的场次仍可回看宣传图）
   const openComicCon = (item: ComicCon) => {
-    if (comicConStatus(item) === 'ended') {
-      toast.info('这场漫展已结束，去看看其他档期吧')
-      void openBooking()
-      return
-    }
-    void goBookingPreset({ date: item.startDate })
+    void go(routes.comicCon(item.id))
   }
 
   return (
@@ -59,7 +54,7 @@ export default function HomePage() {
           </Section>
 
           {site.comicCons.length > 0 ? (
-            <Section title="漫展计划" icon="i-mdi-tent" subtitle="点击直达首日排期">
+            <Section title="漫展计划" icon="i-mdi-tent" subtitle="点开看宣传图与档期">
               <HScroll>
                 {site.comicCons.map((item) => (
                   <ComicConCard key={item.id} item={item} onClick={openComicCon} />

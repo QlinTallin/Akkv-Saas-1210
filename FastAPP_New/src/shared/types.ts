@@ -97,14 +97,25 @@ export interface Photo {
   ratio?: number
 }
 
+/** 漫展宣传图（后台「上传宣传图」入库，后端 comic_media 表） */
+export interface ComicMedia {
+  id: string
+  url: string
+  kind: 'poster' | 'banner'
+  sort: number
+}
+
 export interface ComicCon {
   id: string
   name: string
+  /** 兼容字段：老数据只有这一张封面；新上传的第一张宣传图会自动回填到这里 */
   coverUrl: string
   startDate: string
   endDate: string
   location: string
   description?: string
+  /** 宣传图列表（横滑展示）；老接口/旧缓存可能没有，读的时候要兜底成 [] */
+  media?: ComicMedia[]
 }
 
 export type ComicConStatus = 'upcoming' | 'ongoing' | 'ended'

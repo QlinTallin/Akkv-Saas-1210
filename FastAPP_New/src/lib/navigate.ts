@@ -9,6 +9,7 @@ export const routes = {
   contact: '/pages/contact/index',
   equipment: '/pages/equipment/index',
   orderPay: (id: string) => `/pages/order-pay/index?id=${id}`,
+  comicCon: (id: string) => `/pages/comic/index?id=${encodeURIComponent(id)}`,
   orders: '/pages/orders/index',
   coupons: '/pages/coupons/index',
   login: '/pages/login/index',

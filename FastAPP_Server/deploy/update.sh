@@ -84,6 +84,8 @@ grep -q '"platform:create"' "$APP/package.json" \
   || die "package.json 里没有 platform:create —— 覆盖没生效，检查是不是解包到了别的目录"
 echo "  ✓ package.json 含 platform:create"
 [[ -f "$APP/sql/016_platform.sql" ]] && echo "  ✓ 迁移 016 就位" || die "缺 sql/016_platform.sql"
+# 021 建 comic_media（漫展宣传图）：缺了它 API 启动时 site/adminContent 查表会 500，这里先拦住
+[[ -f "$APP/sql/021_comic_media.sql" ]] && echo "  ✓ 迁移 021 就位" || die "缺 sql/021_comic_media.sql"
 NIMG=$(ls "$APP/public/images" 2>/dev/null | wc -l | tr -d ' ')
 echo "  ✓ public/images 有 $NIMG 个图标（应为 8 个，少了大屏预览的 tab 图标会 404）"
 

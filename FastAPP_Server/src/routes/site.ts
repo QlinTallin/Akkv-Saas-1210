@@ -16,6 +16,13 @@ interface SettingRow {
   k: string
   v: unknown
 }
+interface ComicMediaRow {
+  id: string
+  con_id: string
+  url: string
+  kind: 'poster' | 'banner'
+  sort: number
+}
 
 /** settings 里的 JSON 取值，坏数据不能把首页打挂 */
 function pick<T>(rows: SettingRow[], key: string, fallback: T): T {
@@ -41,8 +48,18 @@ function pick<T>(rows: SettingRow[], key: string, fallback: T): T {
 siteRouter.get(
   '/',
   h(async (req, res) => {
-    const [packages, photos, comicCons, equipment, partners, notices, textRows, settingRows, photographers] =
-      await Promise.all([
+    const [
+      packages,
+      photos,
+      comicCons,
+      equipment,
+      partners,
+      notices,
+      textRows,
+      settingRows,
+      photographers,
+      comicMedia,
+    ] = await Promise.all([
         query<PackageRow>('SELECT * FROM packages WHERE active = 1 ORDER BY sort, id'),
         query<PhotoRow>('SELECT id, url, title, category, brand_id, featured, hero, ratio FROM photos ORDER BY sort, id'),
         query<{
@@ -68,7 +85,16 @@ siteRouter.get(
         query<{ value: string; label: string; intro: string | null; avatar_url: string | null; active: number }>(
           'SELECT value, label, intro, avatar_url, active FROM photographers ORDER BY sort',
         ),
+        // 漫展宣传图（021 迁移）。表不在时这里会 500，属预期：迁移没跑就该暴露出来。
+        query<ComicMediaRow>('SELECT id, con_id, url, kind, sort FROM comic_media ORDER BY con_id, sort, id'),
       ])
+
+    const mediaByCon = new Map<string, ComicMediaRow[]>()
+    for (const m of comicMedia) {
+      const list = mediaByCon.get(m.con_id)
+      if (list) list.push(m)
+      else mediaByCon.set(m.con_id, [m])
+    }
 
     const texts: Record<string, string> = {}
     for (const t of textRows) texts[t.k] = t.v
@@ -129,11 +155,18 @@ siteRouter.get(
       comicCons: comicCons.map((c) => ({
         id: c.id,
         name: c.name,
+        // coverUrl 保留：老版本小程序只认这个字段
         coverUrl: c.cover_url,
         startDate: c.start_date,
         endDate: c.end_date,
         location: c.location,
         ...(c.description ? { description: c.description } : {}),
+        media: (mediaByCon.get(c.id) ?? []).map((m) => ({
+          id: m.id,
+          url: absoluteUrl(m.url),
+          kind: m.kind,
+          sort: m.sort,
+        })),
       })),
       equipment: equipment.map((e) => ({
         id: e.id,

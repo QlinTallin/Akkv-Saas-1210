@@ -15,7 +15,7 @@ import { schedulesRouter } from './routes/schedules'
 import { couponsRouter } from './routes/coupons'
 import { ordersRouter } from './routes/orders'
 import { adminRouter } from './routes/admin'
-import { adminContentRouter, contentDraftRouter } from './routes/adminContent'
+import { adminContentRouter, comicMediaRouter, contentDraftRouter } from './routes/adminContent'
 import { adminPrefsRouter } from './routes/adminPrefs'
 import { adminCouponsRouter } from './routes/adminCoupons'
 import { adminStatsRouter } from './routes/adminStats'
@@ -90,6 +90,7 @@ app.use('/api/admin/schedule-templates', adminTemplatesRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/admin/coupons', adminCouponsRouter)
 app.use('/api/admin/content/draft', contentDraftRouter)
+app.use('/api/admin/comic-cons', comicMediaRouter)
 app.use('/api/admin', adminPrefsRouter)
 app.use('/api/admin/content', adminContentRouter)
 app.use('/api/admin/stats', adminStatsRouter)

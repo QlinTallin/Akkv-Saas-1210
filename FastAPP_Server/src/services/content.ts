@@ -157,14 +157,16 @@ export async function applyContent(conn: PoolConnection, payload: ContentPayload
     ])
   }
   for (const c of payload.comicCons ?? []) {
-    await conn.query('UPDATE comic_cons SET name = ?, start_date = ?, end_date = ?, location = ?, cover_url = ? WHERE id = ?', [
-      c.name,
-      c.startDate,
-      c.endDate,
-      c.location,
-      c.coverUrl,
-      c.id,
-    ])
+    // 用 upsert 而不是纯 UPDATE：草稿里「新增漫展」的 id 在业务表里还不存在，
+    // 只 UPDATE 的话发布后这条会凭空消失（客户永远看不到新展）。
+    // 已有的 id 走 ON DUPLICATE KEY UPDATE，字段范围与原来的 UPDATE 完全一致。
+    await conn.query(
+      `INSERT INTO comic_cons (id, name, start_date, end_date, location, cover_url)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE name = VALUES(name), start_date = VALUES(start_date),
+               end_date = VALUES(end_date), location = VALUES(location), cover_url = VALUES(cover_url)`,
+      [c.id, c.name, c.startDate, c.endDate, c.location, c.coverUrl],
+    )
   }
   for (const [k, v] of Object.entries(payload.texts ?? {})) {
     await conn.query('INSERT INTO texts (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, String(v)])

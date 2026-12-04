@@ -113,6 +113,11 @@ export const COMIC_CONS: ComicCon[] = [
     endDate: addDays(today, 2),
     location: '上海 · 国家会展中心',
     description: '现场接场照与正片，可提前锁定时段',
+    media: [
+      { id: 'cm-cp30-1', url: img('cp30-poster', 900, 560), kind: 'poster', sort: 0 },
+      { id: 'cm-cp30-2', url: img('cp30-stage', 900, 560), kind: 'poster', sort: 1 },
+      { id: 'cm-cp30-3', url: img('cp30-banner', 1200, 400), kind: 'banner', sort: 2 },
+    ],
   },
   {
     id: 'con-cd28',
@@ -122,6 +127,10 @@ export const COMIC_CONS: ComicCon[] = [
     endDate: addDays(today, 23),
     location: '成都 · 中国西部国际博览城',
     description: '已确认参展，档期开放预约',
+    media: [
+      { id: 'cm-cd28-1', url: img('cd28-poster', 900, 560), kind: 'poster', sort: 0 },
+      { id: 'cm-cd28-2', url: img('cd28-booth', 900, 560), kind: 'poster', sort: 1 },
+    ],
   },
   {
     id: 'con-gz',
@@ -131,6 +140,7 @@ export const COMIC_CONS: ComicCon[] = [
     endDate: addDays(today, -43),
     location: '广州 · 保利世贸博览馆',
     description: '已结束，返图可到客片页查看',
+    media: [{ id: 'cm-gz-1', url: img('gz34-poster', 900, 560), kind: 'poster', sort: 0 }],
   },
 ]
 

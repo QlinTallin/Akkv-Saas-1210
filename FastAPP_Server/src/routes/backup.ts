@@ -11,7 +11,7 @@ export const backupRouter = Router()
 backupRouter.use(requireAuth, requireMerchant, requireAdmin)
 
 const TABLES = [
-  'packages', 'photos', 'comic_cons', 'equipment', 'partners', 'notices', 'texts', 'settings',
+  'packages', 'photos', 'comic_cons', 'comic_media', 'equipment', 'partners', 'notices', 'texts', 'settings',
   'schedule_days', 'schedule_windows', 'schedule_templates', 'coupons', 'coupon_codes',
   'orders', 'order_files', 'order_messages', 'order_plans', 'plan_equipment', 'order_selections',
 ] as const
