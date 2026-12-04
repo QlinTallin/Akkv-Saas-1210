@@ -1211,6 +1211,104 @@ textarea.input:focus {
   font-size: 12px;
 }
 
+/* ---------- 漫展宣传图 ---------- */
+
+.comic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.comic-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.comic-cover {
+  width: 104px;
+  height: 104px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  flex: none;
+  background: var(--surface-2);
+}
+
+.comic-cover-fallback {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border-strong);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.comic-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+  flex: 1;
+}
+
+.comic-name {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.comic-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.comic-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.comic-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.comic-media-item {
+  position: relative;
+  margin: 0;
+}
+
+.comic-media-item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.comic-media-item .btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.comic-kind {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(20, 24, 34, 0.58);
+  color: #fff;
+  font-size: 11px;
+}
+
 /* ---------- 自检 ---------- */
 
 .diag-list {
@@ -2482,3 +2580,41 @@ label:has(> input[type='checkbox']) {
 /* 卡片里塞了表格时，允许卡片自己横向滚（否则宽表会溢出卡片边界）
    :has() 只在真的含 table 的卡上生效，不影响其它卡 */
 .card:has(> .table), .widget:has(> .table) { overflow-x: auto; }
+
+/* ============================================================================
+   0.4.0：字体三档（设置 → 外观）
+   ----------------------------------------------------------------------------
+   系统默认 = 0.3.0 的字体栈，逐字节不变；另外两档都是免费商用字体：
+   · HarmonyOS Sans（华为，免费商用）
+   · 思源黑体 Source Han Sans（OFL）
+   不下载字体文件：本机没装就由后面的系统字体兜底（回退栈末尾与原栈一致）。
+   ========================================================================== */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+}
+
+:root[data-font='harmony'] {
+  --font-ui: 'HarmonyOS Sans SC', 'HarmonyOS Sans', 'HarmonyOS_Sans_SC', -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+:root[data-font='sourcehan'] {
+  --font-ui: 'Source Han Sans SC', 'Source Han Sans CN', 'Source Han Sans', '思源黑体', 'Noto Sans SC',
+    'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+/* 只覆盖 body 的字体栈，字号/行高/字重全部沿用原规则；默认态解析结果与 0.3.0 一致 */
+body {
+  font-family: var(--font-ui);
+}
+
+/* GPU 加速开关的"重启后生效"提示（设置 → 本机设置），比普通 field-hint 醒目一点 */
+.gpu-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--primary);
+}

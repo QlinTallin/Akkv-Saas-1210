@@ -380,14 +380,91 @@ fn scan_wallpapers() -> String {
     we_scan::scan()
 }
 
+// ---------------------------------------------------------------- GPU 加速开关
+//
+// 渲染进程的 GPU 加速无法在运行时切换：必须在 WebView2 创建之前通过
+// WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-gpu 决定，所以这里把偏好写进
+// app_config_dir()/gpu.json，下次启动时由 main() 读出来再决定环境变量。
+
+/// 设置文件路径不依赖 AppHandle（main() 里还没有 app 实例），
+/// 规则与 tauri 的 app_config_dir 一致：%APPDATA%/<bundle identifier>/gpu.json。
+fn gpu_pref_path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .or_else(|| std::env::var_os("HOME"))?;
+    Some(
+        PathBuf::from(base)
+            .join("studio.qtna.workbench")
+            .join("gpu.json"),
+    )
+}
+
+/// 读 GPU 偏好；文件不存在/内容异常时默认开启（和 0.3.0 的行为一致）。
+fn read_gpu_pref() -> Option<bool> {
+    let path = gpu_pref_path()?;
+    let text = fs::read_to_string(path).ok()?;
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.contains("\"enable\":true") {
+        Some(true)
+    } else if compact.contains("\"enable\":false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// 建窗口之前调用：关掉 GPU 时给 WebView2 加 --disable-gpu。
+/// 如果环境里已经有参数（例如调试用的 remote-debugging-port），追加而不是覆盖。
+fn apply_gpu_env() {
+    if read_gpu_pref().unwrap_or(true) {
+        return;
+    }
+    let prev = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let merged = if prev.trim().is_empty() {
+        "--disable-gpu".to_string()
+    } else if prev.contains("--disable-gpu") {
+        prev
+    } else {
+        format!("{} --disable-gpu", prev.trim())
+    };
+    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+}
+
+/// 前端读当前 GPU 偏好（null/缺省按开启处理）。
+#[tauri::command]
+fn get_gpu() -> bool {
+    read_gpu_pref().unwrap_or(true)
+}
+
+/// 写入 GPU 偏好；下次启动生效（本进程的 WebView2 已经起来了，改不了）。
+#[tauri::command]
+fn set_gpu(enable: bool, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法定位配置目录：{}", e))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建配置目录：{}", e))?;
+    let path = dir.join("gpu.json");
+    fs::write(&path, format!("{{\"enable\":{}}}\n", enable))
+        .map_err(|e| format!("写入 gpu.json 失败：{}", e))?;
+    Ok(())
+}
+
 fn main() {
+    // GPU 加速开关必须赶在 WebView2/窗口创建之前生效：
+    // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 是 WebView2 启动参数，运行时改不了。
+    apply_gpu_env();
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             list_cards,
             scan_media,
             copy_card,
             scan_wallpapers,
-            scene_server_port
+            scene_server_port,
+            get_gpu,
+            set_gpu
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

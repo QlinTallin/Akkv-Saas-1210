@@ -4,10 +4,13 @@
    铁律：不开壁纸时这一层必须什么都不改变。
    所以所有玻璃样式都挂在 :root[data-backdrop='on'] 下面 —— Backdrop 组件只在
    真的挂上背景（图片/视频有 URL、或纯色）时才给 <html> 加这个属性。
-   变量由 Backdrop.tsx 写在 documentElement 内联样式上：
-     --bd-blur  玻璃模糊半径（px）
-     --bd-dim   壁纸底色遮罩（0–1）
-     --glass-alpha 卡片/侧栏/顶栏的半透明底色（0.40–1.00）
+   变量由 Backdrop.tsx 写在 documentElement 内联样式上（0.4.0 新增后三个）：
+     --bd-blur     玻璃模糊半径（px）
+     --bd-dim      壁纸底色遮罩（0–1）
+     --glass-alpha 玻璃面半透明底色（0.40–1.00）
+     --bd-opacity  壁纸层不透明度（0–1，100% = 原样）
+     --bd-liquid   液态玻璃强度（0–100）
+     --bd-text     文字对比度（0–100）
    ========================================================================== */
 
 /* —— 背景层：固定在 z-index:0，内容容器抬到 z-index:1 保证可点 —— */
@@ -27,6 +30,8 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* 0.4.0：壁纸层不透明度（100 = 原样；调低壁纸更透，露出下面更深的底色） */
+  opacity: var(--bd-opacity, 1);
 }
 
 /* 黑色遮罩压在壁纸之上、所有 UI 之下 */
@@ -34,6 +39,50 @@
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, var(--bd-dim, 0.25));
+}
+
+/* ── 0.4.0 液态玻璃叠层 ──────────────────────────────────────────────
+   从下往上：壁纸 → .backdrop-scrim（暗化）→ .backdrop-liquid（模糊/饱和/亮度）
+   → .backdrop-sheen（极淡高光渐变）→ .backdrop-textscrim（文字对比度额外加深）。
+   强度全部来自上面那几个变量，0 时等于不加任何效果，不引任何库。 */
+.backdrop-liquid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  backdrop-filter: blur(calc(var(--bd-liquid, 30) * 0.12px))
+    saturate(calc(100% + var(--bd-liquid, 30) * 0.5%)) brightness(calc(1 + var(--bd-liquid, 30) * 0.0008));
+  -webkit-backdrop-filter: blur(calc(var(--bd-liquid, 30) * 0.12px))
+    saturate(calc(100% + var(--bd-liquid, 30) * 0.5%)) brightness(calc(1 + var(--bd-liquid, 30) * 0.0008));
+}
+
+/* 一片斜向 + 一片左上角的极淡高光，让画面像隔一层玻璃而不是直接贴图 */
+.backdrop-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 10% -10%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0) 36%,
+      rgba(255, 255, 255, 0) 64%,
+      rgba(255, 255, 255, 0.16) 100%
+    );
+  opacity: calc(var(--bd-liquid, 30) / 300);
+}
+
+/* 文字对比度：整层极淡的洗色 + 面板上的白纱（--bd-veil）+ 文字投影，三件套一起
+   把正文托出来。浅色主题用暖白洗（深色字更清楚），深色主题用黑洗（浅色字更清楚）。 */
+.backdrop-textscrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(255, 253, 249, calc(var(--bd-text, 60) * 0.0005));
+}
+
+:root[data-theme='dark'] .backdrop-textscrim {
+  background: rgba(0, 0, 0, calc(var(--bd-text, 60) * 0.0016));
 }
 
 /* 整个 app 内容容器（登录页同样）都在背景层之上；position:relative 不改变任何布局 */
@@ -54,36 +103,118 @@
   --glass-border: rgba(255, 255, 255, 0.12);
 }
 
-/* —— 毛玻璃只在开启壁纸时生效 ——
-   :not(.stat) 是为了不盖掉统计卡左侧 3px 的色调条（.stat.sage 等）。 */
+/* ============================================================================
+   0.4.0：壁纸下的玻璃面统一（只在这里定义，别在各面板各写一份）
+   ----------------------------------------------------------------------------
+   客户原话："背景调过之后有一部分在透明背景下显得白色白的特别明显"。
+   根因：.card 本身已经是半透明玻璃，但里面的行/胶囊/输入框还在用不透明的
+   --card / --surface / --surface-2（#fffdf9 这种近白实底），叠在玻璃上就是一块
+   突兀的白。这里把这三个变量整体换成同一个半透明 tint，所有面板/控件自动统一。
+   ========================================================================== */
+:root[data-backdrop='on'] {
+  /* 玻璃面底色：所有面板共用这一个值（玻璃不透明度滑块 → --glass-alpha） */
+  --glass-bg: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
+  /* 面板里的次级面（输入框、胶囊、悬停行）：同色但更薄，绝不再用不透明 --card */
+  --glass-bg-2: rgba(var(--glass-rgb), calc(var(--glass-alpha, 0.62) * 0.42));
+  --glass-bg-3: rgba(var(--glass-rgb), calc(var(--glass-alpha, 0.62) * 0.2));
+  /* 唯一的 backdrop-filter 定义：下面所有玻璃面都引用它 */
+  --glass-filter: blur(var(--bd-blur, 16px)) saturate(140%);
+  --glass-shadow: 0 10px 30px -14px rgba(20, 22, 26, 0.28);
+  /* 文字对比度垫层：浅色主题在玻璃面上叠一层极淡的白纱，让深色字更"浮"出来；
+     深色主题反过来叠极淡的黑纱。强度来自 --bd-text（0–100，默认 60）。 */
+  --bd-veil: rgba(255, 253, 249, calc(var(--bd-text, 60) * 0.0016));
+
+  /* 把页面里所有近白实底换成同一套半透明 tint */
+  --card: var(--glass-bg-2);
+  --surface: var(--glass-bg-2);
+  --surface-2: var(--glass-bg-3);
+  --bg: transparent;
+  --nav-bg: transparent;
+  --shadow: var(--glass-shadow);
+}
+
+/* 浅色主题的 soft 色是不透明浅底（#e9f0e6 之类），壁纸下同样会"白得特别明显"，
+   换成半透明 tint；深色主题本来就是 rgba，不用动。 */
+:root[data-backdrop='on']:not([data-theme='dark']) {
+  --sage-soft: rgba(111, 143, 106, 0.2);
+  --lavender-soft: rgba(139, 127, 184, 0.18);
+  --mist-soft: rgba(109, 142, 168, 0.18);
+  --ok-soft: rgba(111, 143, 106, 0.18);
+  --warn-soft: rgba(224, 165, 95, 0.2);
+  --danger-soft: rgba(196, 92, 108, 0.16);
+  --info-soft: rgba(109, 142, 168, 0.16);
+  --primary-soft: rgba(169, 78, 102, 0.14);
+}
+
+:root[data-backdrop='on'][data-theme='dark'] {
+  --bd-veil: rgba(20, 22, 26, calc(var(--bd-text, 60) * 0.0022));
+}
+
+/* 面板组：同一块玻璃（底色 + 模糊只定义一次）。
+   background-image 就是上面那层"文字对比度白纱"：它画在 background-color 之上，
+   所以面板还是同一块半透明玻璃，只是随文字对比度一起变实，字不容易糊进壁纸。 */
 :root[data-backdrop='on'] .card,
 :root[data-backdrop='on'] .widget,
 :root[data-backdrop='on'] .rail-card,
 :root[data-backdrop='on'] .sidebar,
-:root[data-backdrop='on'] .topbar {
-  background: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
-  -webkit-backdrop-filter: blur(var(--bd-blur, 16px)) saturate(140%);
-  backdrop-filter: blur(var(--bd-blur, 16px)) saturate(140%);
+:root[data-backdrop='on'] .topbar,
+:root[data-backdrop='on'] .login-card,
+:root[data-backdrop='on'] .drawer,
+:root[data-backdrop='on'] .menu-pop,
+:root[data-backdrop='on'] .win-menu,
+:root[data-backdrop='on'] .pe-panel,
+:root[data-backdrop='on'] .dev-card,
+:root[data-backdrop='on'] .dev-sheet,
+:root[data-backdrop='on'] .prefs-panel {
+  background-color: var(--glass-bg);
+  background-image: linear-gradient(var(--bd-veil), var(--bd-veil));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+
+/* 自带渐变/色条的卡：保留自己的底色（此时 soft 色已是半透明），只补玻璃模糊 */
+:root[data-backdrop='on'] .greeting,
+:root[data-backdrop='on'] .banner,
+:root[data-backdrop='on'] .mini-hero {
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border-color: var(--glass-border);
 }
 
 :root[data-backdrop='on'] .card:not(.stat),
 :root[data-backdrop='on'] .widget,
 :root[data-backdrop='on'] .rail-card,
 :root[data-backdrop='on'] .sidebar,
-:root[data-backdrop='on'] .topbar {
+:root[data-backdrop='on'] .topbar,
+:root[data-backdrop='on'] .login-card,
+:root[data-backdrop='on'] .drawer,
+:root[data-backdrop='on'] .menu-pop,
+:root[data-backdrop='on'] .win-menu,
+:root[data-backdrop='on'] .pe-panel,
+:root[data-backdrop='on'] .dev-card,
+:root[data-backdrop='on'] .dev-sheet,
+:root[data-backdrop='on'] .prefs-panel {
   border-color: var(--glass-border);
 }
 
-/* 顶栏/侧栏在玻璃下面要能透出壁纸，否则固定底色会把它盖死 */
-:root[data-backdrop='on'] .topbar {
-  background: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
-}
-
-/* 下拉/输入框在玻璃卡里仍是实底的，不然字会糊在照片上 */
+/* 下拉/输入框：玻璃面里的次级面，用同一个 tint 的薄版本，不再实底 */
 :root[data-backdrop='on'] .input,
 :root[data-backdrop='on'] select,
 :root[data-backdrop='on'] textarea {
-  background: var(--card);
+  background: var(--glass-bg-2);
+  border-color: var(--glass-border);
+}
+
+/* 文字对比度：壁纸下给正文加一层很淡的投影，和背景拉开。
+   强度来自 --bd-text（0–100，默认 60），0 时等于不加。 */
+:root[data-backdrop='on'] .shell,
+:root[data-backdrop='on'] .login-wrap {
+  text-shadow: 0 1px 2px rgba(20, 22, 26, calc(var(--bd-text, 60) * 0.0035));
+}
+
+:root[data-backdrop='on'][data-theme='dark'] .shell,
+:root[data-backdrop='on'][data-theme='dark'] .login-wrap {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, calc(var(--bd-text, 60) * 0.004));
 }
 
 /* ============================================================================

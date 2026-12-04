@@ -18,6 +18,12 @@
  * 文件选择只活在**当前会话**：`URL.createObjectURL` 出来的地址关掉窗口就没了，
  * 所以设置里只存文件名用于提示，不假装持久化。Steam 壁纸相反：存的是绝对路径，
  * 可以跨会话，但换电脑就失效。
+ *
+ * 0.4.0：
+ *   - 「液态玻璃」叠层（媒体 → scrim → 液态玻璃 → 高光遮罩），强度可调；
+ *   - 观感参数（不透明度 / 液态玻璃 / 文字对比度 / 字体 / 模糊 / 暗化 / 玻璃浓度）
+ *     统一存 `user_prefs.settings.appearance`，媒体选择仍存 `user_prefs.backdrop`；
+ *     0.3.0 存在 backdrop 里的 blur/dim/glass 仍能读（迁移兜底）。
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getPref, setPref, usePrefs } from '../lib/prefs'
@@ -25,16 +31,44 @@ import { convertFileSrc, fileServerBase, fileUrl, useFileServer, type WallpaperP
 
 export type BackdropKind = 'none' | 'image' | 'video' | 'color' | 'steam'
 
-export interface BackdropConfig {
-  kind: BackdropKind
-  /** 纯色背景（kind = 'color' 时用） */
-  color: string
+/** 字体三档：系统默认 / 华为 HarmonyOS Sans / 思源黑体 Source Han Sans（后两个免费商用） */
+export type FontChoice = 'system' | 'harmony' | 'sourcehan'
+
+/**
+ * 0.4.0 观感参数 —— 全部存 `user_prefs.settings.appearance`。
+ * 和"选了哪张壁纸"（`user_prefs.backdrop`）分开存，互不覆盖。
+ */
+export interface AppearanceConfig {
+  /** 壁纸层不透明度 0–100：100 = 原样；调低壁纸更透（露出更深的底色） */
+  opacity: number
+  /** 液态玻璃强度 0–100：轻微模糊 + 饱和度提升 + 极淡高光 */
+  liquid: number
+  /** 文字对比度 0–100：scrim 加深 + 文字光晕，保证正文可读 */
+  text: number
+  /** 字体 */
+  font: FontChoice
   /** 玻璃 backdrop-filter 的模糊半径（px） */
   blur: number
   /** 黑色遮罩不透明度（0–1） */
   dim: number
   /** 玻璃面不透明度（0–1，越大越实） */
   glass: number
+}
+
+export const APPEARANCE_DEFAULT: AppearanceConfig = {
+  opacity: 100,
+  liquid: 30,
+  text: 60,
+  font: 'system',
+  blur: 16,
+  dim: 0.25,
+  glass: 0.62,
+}
+
+export interface BackdropConfig extends AppearanceConfig {
+  kind: BackdropKind
+  /** 纯色背景（kind = 'color' 时用） */
+  color: string
   /** 选中的文件名，仅用于在设置里显示"上次选的是哪个文件" */
   name: string
   /** Wallpaper Engine 选中的壁纸（kind = 'steam' 时用；存绝对路径，跨会话有效） */
@@ -42,16 +76,18 @@ export interface BackdropConfig {
 }
 
 export const BACKDROP_DEFAULT: BackdropConfig = {
+  ...APPEARANCE_DEFAULT,
   kind: 'none',
   color: '#4f628f',
-  blur: 16,
-  dim: 0.25,
-  glass: 0.62,
   name: '',
   steam: null,
 }
 
+/** 媒体选择存这个 key；观感参数存 settings.appearance */
 const KEY = 'backdrop'
+const SETTINGS_KEY = 'settings'
+/** 这些字段改成写 settings.appearance，其余（kind/color/name/steam）仍写 backdrop */
+const TUNE_KEYS = new Set(['blur', 'dim', 'glass', 'opacity', 'liquid', 'text', 'font'])
 
 function num(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v)
@@ -81,35 +117,98 @@ function readPick(raw: unknown): WallpaperPick | null {
   }
 }
 
+/** 读 `settings.appearance` 里已存的字段（没存的留空，交给调用方兜底） */
+function readAppearanceFields(raw: unknown): Partial<AppearanceConfig> {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const a = (s.appearance && typeof s.appearance === 'object' ? s.appearance : {}) as Record<string, unknown>
+  const out: Partial<AppearanceConfig> = {}
+  if (a.opacity !== undefined) out.opacity = Math.round(num(a.opacity, 0, 100, APPEARANCE_DEFAULT.opacity))
+  if (a.liquid !== undefined) out.liquid = Math.round(num(a.liquid, 0, 100, APPEARANCE_DEFAULT.liquid))
+  if (a.text !== undefined) out.text = Math.round(num(a.text, 0, 100, APPEARANCE_DEFAULT.text))
+  if (a.font === 'system' || a.font === 'harmony' || a.font === 'sourcehan') out.font = a.font
+  if (a.blur !== undefined) out.blur = Math.round(num(a.blur, 0, 40, APPEARANCE_DEFAULT.blur))
+  if (a.dim !== undefined) out.dim = num(a.dim, 0, 0.8, APPEARANCE_DEFAULT.dim)
+  if (a.glass !== undefined) out.glass = num(a.glass, 0.4, 1, APPEARANCE_DEFAULT.glass)
+  return out
+}
+
 /**
  * 把 prefs 里那个自由 JSON 读成配置。
  * 手改过 / 老版本写坏的字段一律回默认值，不让一个坏字段把整页背景搞崩。
+ * `rawSettings` 是 `user_prefs.settings`：0.4.0 的观感参数优先，缺字段时回落到
+ * 0.3.0 存在 `backdrop` 里的 blur/dim/glass。
  */
-export function readBackdrop(raw: unknown): BackdropConfig {
+export function readBackdrop(raw: unknown, rawSettings?: unknown): BackdropConfig {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const kind =
     o.kind === 'image' || o.kind === 'video' || o.kind === 'color' || o.kind === 'steam' ? o.kind : 'none'
+  // 0.4.0 存在 settings.appearance 里；缺的字段回落到 0.3.0 存在 backdrop 里的旧值
+  const app = readAppearanceFields(rawSettings)
   return {
+    opacity: app.opacity ?? APPEARANCE_DEFAULT.opacity,
+    liquid: app.liquid ?? APPEARANCE_DEFAULT.liquid,
+    text: app.text ?? APPEARANCE_DEFAULT.text,
+    font: app.font ?? APPEARANCE_DEFAULT.font,
+    blur: app.blur ?? Math.round(num(o.blur, 0, 40, BACKDROP_DEFAULT.blur)),
+    dim: app.dim ?? num(o.dim, 0, 0.8, BACKDROP_DEFAULT.dim),
+    glass: app.glass ?? num(o.glass, 0.4, 1, BACKDROP_DEFAULT.glass),
     kind,
     color: typeof o.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.color) ? o.color : BACKDROP_DEFAULT.color,
-    blur: Math.round(num(o.blur, 0, 40, BACKDROP_DEFAULT.blur)),
-    dim: num(o.dim, 0, 0.8, BACKDROP_DEFAULT.dim),
-    glass: num(o.glass, 0.4, 1, BACKDROP_DEFAULT.glass),
     name: typeof o.name === 'string' ? o.name.slice(0, 120) : '',
     steam: readPick(o.steam),
   }
 }
 
-/** 写回 `user_prefs.backdrop`（走 lib/prefs 的防抖 + 本地缓存 + 服务端同步） */
+/**
+ * 写回 prefs（走 lib/prefs 的防抖 + 本地缓存 + 服务端同步）。
+ * 媒体字段 → `backdrop`；观感字段 → `settings.appearance`（保留 settings 里的其它字段）。
+ */
 export function saveBackdrop(patch: Partial<BackdropConfig>): void {
-  const next = { ...readBackdrop(getPref(KEY, {})), ...patch }
-  setPref(KEY, next)
+  const media: Record<string, unknown> = {}
+  const tune: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (TUNE_KEYS.has(k)) tune[k] = v
+    else media[k] = v
+  }
+  if (Object.keys(media).length > 0) {
+    const cur = (getPref<Record<string, unknown>>(KEY, {}) ?? {}) as Record<string, unknown>
+    setPref(KEY, { ...cur, ...media })
+  }
+  if (Object.keys(tune).length > 0) {
+    const cur = (getPref<Record<string, unknown>>(SETTINGS_KEY, {}) ?? {}) as Record<string, unknown>
+    const app = (cur.appearance && typeof cur.appearance === 'object' ? cur.appearance : {}) as Record<string, unknown>
+    setPref(SETTINGS_KEY, { ...cur, appearance: { ...app, ...tune } })
+  }
 }
 
 /** 当前配置（订阅 lib/prefs 的模块级缓存） */
 export function useBackdrop(): BackdropConfig {
   const { prefs } = usePrefs()
-  return readBackdrop(prefs[KEY])
+  return readBackdrop(prefs[KEY], prefs[SETTINGS_KEY])
+}
+
+/** 只要观感参数（设置页字体三档等用到），不含媒体选择 */
+export function useAppearance(): AppearanceConfig {
+  const cfg = useBackdrop()
+  return {
+    opacity: cfg.opacity,
+    liquid: cfg.liquid,
+    text: cfg.text,
+    font: cfg.font,
+    blur: cfg.blur,
+    dim: cfg.dim,
+    glass: cfg.glass,
+  }
+}
+
+/**
+ * 字体落到 `<html data-font>`，CSS 里的 `--font-ui` 跟着切。
+ * 'system' 时删掉属性 —— 默认态的 computed font 与 0.3.0 完全一致。
+ */
+export function applyFont(font: FontChoice): void {
+  const root = document.documentElement
+  if (font === 'system') delete root.dataset.font
+  else root.dataset.font = font
 }
 
 // ── 本次会话的文件地址 ────────────────────────────────────────────────
@@ -270,6 +369,14 @@ export function Backdrop() {
     (cfg.kind === 'steam' && steamHas)
   const on = cfg.kind !== 'none' && hasMedia
 
+  // 字体与壁纸无关：即使没开壁纸也要能切字体（默认 'system' 不写属性 = 原样）
+  useEffect(() => {
+    applyFont(cfg.font)
+    return () => {
+      delete document.documentElement.dataset.font
+    }
+  }, [cfg.font])
+
   useEffect(() => {
     const root = document.documentElement
     if (!on) {
@@ -277,19 +384,28 @@ export function Backdrop() {
       root.style.removeProperty('--bd-blur')
       root.style.removeProperty('--bd-dim')
       root.style.removeProperty('--glass-alpha')
+      root.style.removeProperty('--bd-opacity')
+      root.style.removeProperty('--bd-liquid')
+      root.style.removeProperty('--bd-text')
       return
     }
     root.dataset.backdrop = 'on'
     root.style.setProperty('--bd-blur', `${cfg.blur}px`)
     root.style.setProperty('--bd-dim', String(cfg.dim))
     root.style.setProperty('--glass-alpha', String(cfg.glass))
+    root.style.setProperty('--bd-opacity', String(cfg.opacity / 100))
+    root.style.setProperty('--bd-liquid', String(cfg.liquid))
+    root.style.setProperty('--bd-text', String(cfg.text))
     return () => {
       delete root.dataset.backdrop
       root.style.removeProperty('--bd-blur')
       root.style.removeProperty('--bd-dim')
       root.style.removeProperty('--glass-alpha')
+      root.style.removeProperty('--bd-opacity')
+      root.style.removeProperty('--bd-liquid')
+      root.style.removeProperty('--bd-text')
     }
-  }, [on, cfg.blur, cfg.dim, cfg.glass])
+  }, [on, cfg.blur, cfg.dim, cfg.glass, cfg.opacity, cfg.liquid, cfg.text])
 
   if (!on) return null
 
@@ -320,7 +436,15 @@ export function Backdrop() {
         ) : null
       ) : null}
       {/* 纯色背景不再压遮罩：用户选的颜色就应该原样显示，暗化只作用于照片/视频 */}
-      {cfg.kind !== 'color' ? <div className="backdrop-scrim" /> : null}
+      {cfg.kind !== 'color' ? (
+        <>
+          {/* 顺序 = 从下往上：壁纸 → 暗化 scrim → 液态玻璃（模糊/饱和/高光）→ 额外文字 scrim */}
+          <div className="backdrop-scrim" />
+          <div className="backdrop-liquid" aria-hidden="true" />
+          <div className="backdrop-sheen" aria-hidden="true" />
+          <div className="backdrop-textscrim" aria-hidden="true" />
+        </>
+      ) : null}
     </div>
   )
 }

@@ -10,6 +10,8 @@ fn main() {
                 "copy_card",
                 "scan_wallpapers",
                 "scene_server_port",
+                "get_gpu",
+                "set_gpu",
             ]),
         ),
     )

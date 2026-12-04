@@ -196,7 +196,7 @@ export function BackdropSettings() {
             <section className="wp-block">
               <BlockHead
                 title="画面调节"
-                hint="模糊 0–40px · 暗化 0–80%"
+                hint="模糊 0–40px · 暗化 0–80% · 不透明度 0–100 · 文字对比 0–100"
                 open={blocks.tune}
                 onToggle={() => toggleBlock('tune')}
               />
@@ -232,6 +232,40 @@ export function BackdropSettings() {
                     />
                     <span className="field-hint">压在壁纸上的黑色遮罩。字看不清就加一点，别把照片压死。</span>
                   </label>
+                  <label className="wp-slider">
+                    <span className="field-label">
+                      壁纸不透明度 <b>{cfg.opacity}%</b>
+                    </span>
+                    <input
+                      className="wp-range"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={cfg.opacity}
+                      onChange={(e) => saveBackdrop({ opacity: Number(e.target.value) })}
+                    />
+                    <span className="field-hint">
+                      100 = 壁纸原样。往下调壁纸更透（露出更深底色），想再压一层就这么降。
+                    </span>
+                  </label>
+                  <label className="wp-slider">
+                    <span className="field-label">
+                      文字对比度 <b>{cfg.text}</b>
+                    </span>
+                    <input
+                      className="wp-range"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={cfg.text}
+                      onChange={(e) => saveBackdrop({ text: Number(e.target.value) })}
+                    />
+                    <span className="field-hint">
+                      给玻璃面加一层极淡的白纱 + 文字投影；觉得字和背景糊在一起就往上加（默认 60）。
+                    </span>
+                  </label>
                 </div>
               ) : null}
             </section>
@@ -240,7 +274,7 @@ export function BackdropSettings() {
             <section className="wp-block">
               <BlockHead
                 title="玻璃"
-                hint="不透明度 40–100%"
+                hint="不透明度 40–100% · 液态玻璃 0–100"
                 open={blocks.glass}
                 onToggle={() => toggleBlock('glass')}
               />
@@ -260,6 +294,23 @@ export function BackdropSettings() {
                       onChange={(e) => saveBackdrop({ glass: Number(e.target.value) / 100 })}
                     />
                     <span className="field-hint">卡片/侧栏/顶栏的半透明底色浓度；越高越实、背景越不明显。</span>
+                  </label>
+                  <label className="wp-slider">
+                    <span className="field-label">
+                      液态玻璃强度 <b>{cfg.liquid}</b>
+                    </span>
+                    <input
+                      className="wp-range"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={cfg.liquid}
+                      onChange={(e) => saveBackdrop({ liquid: Number(e.target.value) })}
+                    />
+                    <span className="field-hint">
+                      壁纸层上再叠一层"液态玻璃"：轻微模糊 + 饱和度提升 + 极淡高光。0 = 直接贴图，30 = 默认。
+                    </span>
                   </label>
                   <div className="field">
                     <span className="field-label">说明</span>

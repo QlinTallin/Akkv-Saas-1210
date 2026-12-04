@@ -5,6 +5,21 @@ import { Button, Card, Field } from '../ui'
 import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
 import { BackdropSettings } from '../components/BackdropSettings'
+import { saveBackdrop, useAppearance, type FontChoice } from '../components/Backdrop'
+
+const FONT_OPTIONS: { value: FontChoice; label: string; sample: string }[] = [
+  { value: 'system', label: '系统默认', sample: '0.3.0 原样，不换字' },
+  { value: 'harmony', label: 'HarmonyOS Sans', sample: '华为，免费商用；没装自动回退' },
+  { value: 'sourcehan', label: '思源黑体', sample: 'Source Han Sans，OFL；没装自动回退' },
+]
+
+type TauriCore = { invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> }
+
+/** 桌面版才有 window.__TAURI__（withGlobalTauri 打开）；浏览器预览里返回 null */
+function tauriCore(): TauriCore | null {
+  const w = window as unknown as { __TAURI__?: { core?: TauriCore } }
+  return w.__TAURI__?.core ?? null
+}
 
 /**
  * 设置页：分两层摆，别混。
@@ -23,6 +38,12 @@ export default function AppSettings() {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [prefs, setPrefs] = useState<UserPrefs>({})
+  const appearance = useAppearance()
+
+  // GPU 加速是本机开关：Tauri 运行时改不了渲染进程，勾选只把偏好写进 gpu.json，
+  // 下次启动时 main() 在建 WebView2 之前读它并决定要不要 --disable-gpu。
+  const [gpu, setGpu] = useState<boolean | null>(null)
+  const [gpuMsg, setGpuMsg] = useState('')
 
   // 工作室
   const [studioName, setStudioName] = useState('')
@@ -54,6 +75,31 @@ export default function AppSettings() {
       .then(setTpls)
       .catch(() => setTpls([]))
   }, [])
+
+  // 读本机 GPU 偏好（app_config_dir()/gpu.json）；浏览器预览里没有这个命令
+  useEffect(() => {
+    const core = tauriCore()
+    if (!core) {
+      setGpu(null)
+      return
+    }
+    void core
+      .invoke<boolean>('get_gpu')
+      .then((v) => setGpu(!!v))
+      .catch(() => setGpu(null))
+  }, [])
+
+  async function toggleGpu(enable: boolean) {
+    const core = tauriCore()
+    if (!core) return
+    try {
+      await core.invoke('set_gpu', { enable })
+      setGpu(enable)
+      setGpuMsg(`已${enable ? '开启' : '关闭'} GPU 加速：重启软件后生效（本窗口不会立刻变）。`)
+    } catch (e) {
+      setGpuMsg(`GPU 设置没保存成功：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   /** 存一个模板：时段由上面的编辑区决定，跟排期页里 + 时段是同一套规则 */
   async function addTemplate() {
@@ -322,6 +368,24 @@ export default function AppSettings() {
           <Button variant={theme === 'light' ? 'primary' : undefined} onClick={() => setTheme('light')}>浅色</Button>
           <Button variant={theme === 'dark' ? 'primary' : undefined} onClick={() => setTheme('dark')}>深色</Button>
         </div>
+        <div className="field" style={{ marginTop: 12 }}>
+          <span className="field-label">字体</span>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {FONT_OPTIONS.map((f) => (
+              <Button
+                key={f.value}
+                variant={appearance.font === f.value ? 'primary' : undefined}
+                onClick={() => saveBackdrop({ font: f.value })}
+              >
+                {f.label}
+              </Button>
+            ))}
+          </div>
+          <span className="field-hint">
+            {FONT_OPTIONS.find((f) => f.value === appearance.font)?.sample}。HarmonyOS Sans 与思源黑体都是免费商用字体；
+            不下载字体文件，本机没装时自动回退系统字体。
+          </span>
+        </div>
       </Card>
 
       <BackdropSettings />
@@ -381,6 +445,21 @@ export default function AppSettings() {
         <p className="field-hint" style={{ marginTop: 0 }}>
           这两个文件只在这台电脑上，换设备要自己带过去。
         </p>
+        <label className="perm-item" style={{ gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={gpu ?? false}
+            disabled={gpu === null}
+            onChange={(e) => void toggleGpu(e.target.checked)}
+          />
+          GPU 加速（用于动态壁纸；关掉可兼容老显卡 / 排查画面问题）
+        </label>
+        <span className="field-hint">
+          {gpu === null
+            ? '只在桌面版里可设置（浏览器预览没有这一项）。'
+            : '改动写入本机 gpu.json，需要重启软件后才生效。'}
+        </span>
+        {gpuMsg ? <span className="gpu-hint">{gpuMsg}</span> : null}
         <div className="row">
           <Button onClick={() => exportPrefs()}>导出本机设置</Button>
           <Button onClick={() => void importPrefs()}>导入本机设置</Button>
