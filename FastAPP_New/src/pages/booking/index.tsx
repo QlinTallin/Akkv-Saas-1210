@@ -95,36 +95,6 @@ export default function BookingPage() {
           ) : null}
         </FormSection>
 
-        <FormSection title="套系" subtitle="先选拍什么，时段会按它的时长排">
-          <PackagePicker
-            packages={draft.packages}
-            selectedId={draft.packageId}
-            onSelect={(p) => draft.setPackageId(p.id)}
-          />
-          {draft.pkg?.perPerson ? (
-            <View className="mt-3 flex items-center justify-between">
-              <View className="text-[15px] text-muted-foreground">
-                人数（{draft.pkg.minGuests ?? 1} 人起）
-              </View>
-              <View className="flex items-center gap-3">
-                <View
-                  className="neu-inset h-7 w-7 rounded-full text-center leading-7"
-                  onClick={() => draft.setGuestCount(Math.max(1, draft.guestCount - 1))}
-                >
-                  -
-                </View>
-                <View className="w-6 text-center text-[15px] font-medium">{draft.guestCount}</View>
-                <View
-                  className="neu-inset h-7 w-7 rounded-full text-center leading-7"
-                  onClick={() => draft.setGuestCount(draft.guestCount + 1)}
-                >
-                  +
-                </View>
-              </View>
-            </View>
-          ) : null}
-        </FormSection>
-
         <FormSection title="拍摄日期" subtitle="灰点表示休息，红点表示约满">
           <MonthCalendar
             days={draft.days}
@@ -157,6 +127,36 @@ export default function BookingPage() {
             )}
           </FormSection>
         ) : null}
+
+        <FormSection title="套系" subtitle="选完日期再选拍什么，时段按它的时长排">
+          <PackagePicker
+            packages={draft.packages}
+            selectedId={draft.packageId}
+            onSelect={(p) => draft.setPackageId(p.id)}
+          />
+          {draft.pkg?.perPerson ? (
+            <View className="mt-3 flex items-center justify-between">
+              <View className="text-[15px] text-muted-foreground">
+                人数（{draft.pkg.minGuests ?? 1} 人起）
+              </View>
+              <View className="flex items-center gap-3">
+                <View
+                  className="neu-inset h-7 w-7 rounded-full text-center leading-7"
+                  onClick={() => draft.setGuestCount(Math.max(1, draft.guestCount - 1))}
+                >
+                  -
+                </View>
+                <View className="w-6 text-center text-[15px] font-medium">{draft.guestCount}</View>
+                <View
+                  className="neu-inset h-7 w-7 rounded-full text-center leading-7"
+                  onClick={() => draft.setGuestCount(draft.guestCount + 1)}
+                >
+                  +
+                </View>
+              </View>
+            </View>
+          ) : null}
+        </FormSection>
 
         <FormSection title="联系方式">
           <Field label="称呼" required value={form.values.name} onChange={(v) => form.set('name', v)} error={form.errors.name} placeholder="怎么称呼你" />
