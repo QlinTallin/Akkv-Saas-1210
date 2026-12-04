@@ -21,9 +21,15 @@
  *
  * 0.4.0：
  *   - 「液态玻璃」叠层（媒体 → scrim → 液态玻璃 → 高光遮罩），强度可调；
- *   - 观感参数（不透明度 / 液态玻璃 / 文字对比度 / 字体 / 模糊 / 暗化 / 玻璃浓度）
+ *   - 观感参数（不透明度 / 液态玻璃 / 字体 / 模糊 / 暗化 / 玻璃浓度）
  *     统一存 `user_prefs.settings.appearance`，媒体选择仍存 `user_prefs.backdrop`；
  *     0.3.0 存在 backdrop 里的 blur/dim/glass 仍能读（迁移兜底）。
+ *
+ * 0.5.1：
+ *   - 删掉「文字对比度」（不再用文字投影/白纱提可读性），可读性只靠
+ *     玻璃不透明度（--glass-alpha）与 scrim（--bd-dim）；
+ *   - 新增「极简模式」（prefs.minimalCards）：卡片去底色，正文落在一张
+ *     半透明纸面上；此时 scrim 自动加深到 ≥0.35，玻璃面也保底 0.72。
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getPref, setPref, usePrefs } from '../lib/prefs'
@@ -43,22 +49,19 @@ export interface AppearanceConfig {
   opacity: number
   /** 液态玻璃强度 0–100：轻微模糊 + 饱和度提升 + 极淡高光 */
   liquid: number
-  /** 文字对比度 0–100：scrim 加深 + 文字光晕，保证正文可读 */
-  text: number
   /** 字体 */
   font: FontChoice
   /** 玻璃 backdrop-filter 的模糊半径（px） */
   blur: number
-  /** 黑色遮罩不透明度（0–1） */
+  /** 背景 scrim 暗度（0–1）：0.5.1 起是唯一的"背景压暗"手段 */
   dim: number
-  /** 玻璃面不透明度（0–1，越大越实） */
+  /** 玻璃面不透明度（0–1，越大越实）：0.5.1 起是唯一的"面板托底"手段 */
   glass: number
 }
 
 export const APPEARANCE_DEFAULT: AppearanceConfig = {
   opacity: 100,
   liquid: 30,
-  text: 60,
   font: 'system',
   blur: 16,
   dim: 0.25,
@@ -87,7 +90,7 @@ export const BACKDROP_DEFAULT: BackdropConfig = {
 const KEY = 'backdrop'
 const SETTINGS_KEY = 'settings'
 /** 这些字段改成写 settings.appearance，其余（kind/color/name/steam）仍写 backdrop */
-const TUNE_KEYS = new Set(['blur', 'dim', 'glass', 'opacity', 'liquid', 'text', 'font'])
+const TUNE_KEYS = new Set(['blur', 'dim', 'glass', 'opacity', 'liquid', 'font'])
 
 function num(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v)
@@ -124,7 +127,6 @@ function readAppearanceFields(raw: unknown): Partial<AppearanceConfig> {
   const out: Partial<AppearanceConfig> = {}
   if (a.opacity !== undefined) out.opacity = Math.round(num(a.opacity, 0, 100, APPEARANCE_DEFAULT.opacity))
   if (a.liquid !== undefined) out.liquid = Math.round(num(a.liquid, 0, 100, APPEARANCE_DEFAULT.liquid))
-  if (a.text !== undefined) out.text = Math.round(num(a.text, 0, 100, APPEARANCE_DEFAULT.text))
   if (a.font === 'system' || a.font === 'harmony' || a.font === 'sourcehan') out.font = a.font
   if (a.blur !== undefined) out.blur = Math.round(num(a.blur, 0, 40, APPEARANCE_DEFAULT.blur))
   if (a.dim !== undefined) out.dim = num(a.dim, 0, 0.8, APPEARANCE_DEFAULT.dim)
@@ -147,7 +149,6 @@ export function readBackdrop(raw: unknown, rawSettings?: unknown): BackdropConfi
   return {
     opacity: app.opacity ?? APPEARANCE_DEFAULT.opacity,
     liquid: app.liquid ?? APPEARANCE_DEFAULT.liquid,
-    text: app.text ?? APPEARANCE_DEFAULT.text,
     font: app.font ?? APPEARANCE_DEFAULT.font,
     blur: app.blur ?? Math.round(num(o.blur, 0, 40, BACKDROP_DEFAULT.blur)),
     dim: app.dim ?? num(o.dim, 0, 0.8, BACKDROP_DEFAULT.dim),
@@ -193,7 +194,6 @@ export function useAppearance(): AppearanceConfig {
   return {
     opacity: cfg.opacity,
     liquid: cfg.liquid,
-    text: cfg.text,
     font: cfg.font,
     blur: cfg.blur,
     dim: cfg.dim,
@@ -348,7 +348,15 @@ function SceneWallpaper({ pick }: { pick: WallpaperPick }) {
  */
 export function Backdrop() {
   const cfg = useBackdrop()
+  const { prefs } = usePrefs()
   const url = useBackdropFile()
+
+  // 极简模式：卡片去底色，只留分隔线（prefs.minimalCards，见 lib/prefs + 设置页）
+  const minimal = prefs.minimalCards === true
+  // 0.5.1：可读性兜底——极简模式正文直接落在纸面/壁纸上，scrim 至少 0.35；
+  // 玻璃面至少 0.72，保证次要文字在"最坏的壁纸"上也 ≥4.5:1（实测见 scripts/contrast-check.mjs）。
+  const dim = Math.max(cfg.dim, minimal ? 0.35 : 0.25)
+  const glass = Math.max(cfg.glass, 0.72)
 
   // 图片/视频要等本会话真有文件才认为"开启了壁纸"；重开窗口后 kind 还在但文件没了，
   // 这时宁可回到默认外观，也不要留一层黑底把界面压暗。
@@ -377,6 +385,16 @@ export function Backdrop() {
     }
   }, [cfg.font])
 
+  // 极简模式与壁纸无关：没开壁纸时也要生效（卡片去底色 → 文档式长页）
+  useEffect(() => {
+    const root = document.documentElement
+    if (minimal) root.dataset.minimal = 'on'
+    else delete root.dataset.minimal
+    return () => {
+      delete root.dataset.minimal
+    }
+  }, [minimal])
+
   useEffect(() => {
     const root = document.documentElement
     if (!on) {
@@ -386,16 +404,14 @@ export function Backdrop() {
       root.style.removeProperty('--glass-alpha')
       root.style.removeProperty('--bd-opacity')
       root.style.removeProperty('--bd-liquid')
-      root.style.removeProperty('--bd-text')
       return
     }
     root.dataset.backdrop = 'on'
     root.style.setProperty('--bd-blur', `${cfg.blur}px`)
-    root.style.setProperty('--bd-dim', String(cfg.dim))
-    root.style.setProperty('--glass-alpha', String(cfg.glass))
+    root.style.setProperty('--bd-dim', String(dim))
+    root.style.setProperty('--glass-alpha', String(glass))
     root.style.setProperty('--bd-opacity', String(cfg.opacity / 100))
     root.style.setProperty('--bd-liquid', String(cfg.liquid))
-    root.style.setProperty('--bd-text', String(cfg.text))
     return () => {
       delete root.dataset.backdrop
       root.style.removeProperty('--bd-blur')
@@ -403,9 +419,8 @@ export function Backdrop() {
       root.style.removeProperty('--glass-alpha')
       root.style.removeProperty('--bd-opacity')
       root.style.removeProperty('--bd-liquid')
-      root.style.removeProperty('--bd-text')
     }
-  }, [on, cfg.blur, cfg.dim, cfg.glass, cfg.opacity, cfg.liquid, cfg.text])
+  }, [on, cfg.blur, dim, glass, cfg.opacity, cfg.liquid])
 
   if (!on) return null
 
@@ -438,11 +453,10 @@ export function Backdrop() {
       {/* 纯色背景不再压遮罩：用户选的颜色就应该原样显示，暗化只作用于照片/视频 */}
       {cfg.kind !== 'color' ? (
         <>
-          {/* 顺序 = 从下往上：壁纸 → 暗化 scrim → 液态玻璃（模糊/饱和/高光）→ 额外文字 scrim */}
+          {/* 顺序 = 从下往上：壁纸 → 暗化 scrim → 液态玻璃（模糊/饱和/高光） */}
           <div className="backdrop-scrim" />
           <div className="backdrop-liquid" aria-hidden="true" />
           <div className="backdrop-sheen" aria-hidden="true" />
-          <div className="backdrop-textscrim" aria-hidden="true" />
         </>
       ) : null}
     </div>

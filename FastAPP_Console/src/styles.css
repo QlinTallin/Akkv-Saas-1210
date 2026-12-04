@@ -30,7 +30,9 @@
   --mist-soft: #e8eff4;
   --ink: #1b2130;
   --ink2: #4a5468;
-  --muted: #8b93a3;
+  /* 0.5.1：次要文字原来 #8b93a3 压在白卡上只有 3.0:1，用户反馈"灰字太糊"。
+     统一压到 #3F4759（白底 8.8:1、玻璃面 ≥4.5:1，实测见 scripts/contrast-check.mjs）。 */
+  --muted: #3f4759;
   --border: #e4e8ef;
   --border-strong: #d3d9e3;
   --ok: var(--sage);
@@ -44,7 +46,8 @@
   /* 侧栏：这四支原来没定义，var() 取不到值 → 背景透明，正文会透出来 */
   --nav-bg: #fffdf9;
   --nav-ink: #4a5468;
-  --nav-muted: #8b93a3;
+  /* 侧栏分组标题/辅助说明也是次要文字，跟着 --muted 一起加深（#fffdf9 上 5.4:1） */
+  --nav-muted: #6b7383;
   --nav-active: rgba(169, 78, 102, 0.1);
   --shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 6px 16px -8px rgba(17, 24, 39, 0.08);
   --radius: 14px;
@@ -69,13 +72,14 @@
   --mist-soft: rgba(157, 186, 208, 0.14);
   --ink: #e8ebf1;
   --ink2: #b6bdcb;
-  --muted: #7d8595;
+  /* 0.5.1：深色次要文字 #7d8595 在玻璃/深底上偏暗，统一抬到 #C3CAD8 */
+  --muted: #c3cad8;
   --border: #242a34;
   /* 侧栏在深色下要单独给一套：这四个变量如果只写浅色值，
      深色模式里导航字就是深灰压深灰，几乎看不见 */
   --nav-bg: #17180f;
   --nav-ink: #cfd3c6;
-  --nav-muted: #8b9080;
+  --nav-muted: #a9afa0;
   --nav-active: rgba(209, 116, 140, 0.18);
   --border-strong: #303845;
   --ok: #5fc39a;
@@ -2457,7 +2461,10 @@ label:has(> input[type='checkbox']) {
 
   --ink: #181c28;
   --ink2: #4b5468;
-  --muted: #7b8497;
+  /* 0.5.1：次要文字 #7b8497 压在白/玻璃面上只有 3.0–3.7:1（用户："灰字太糊"）。
+     统一压到 #3F4759 —— 白底 8.8:1、最坏的玻璃+壁纸组合也 ≥4.5:1，实测见
+     scripts/contrast-check.mjs。 */
+  --muted: #3f4759;
   --border: #e3e7f0;
   --border-strong: #d2d8e4;
 
@@ -2479,7 +2486,8 @@ label:has(> input[type='checkbox']) {
 
   --nav-bg: #ffffff;
   --nav-ink: #4b5468;
-  --nav-muted: #8a92a3;
+  /* 侧栏辅助文字同样属于次要文字，跟着 --muted 一起加深（白底 5.4:1） */
+  --nav-muted: #6b7383;
   --nav-active: rgba(200, 75, 112, .10);
   --shadow: 0 1px 2px rgba(24, 28, 40, .04), 0 8px 20px -12px rgba(24, 28, 40, .10);
 }
@@ -2497,7 +2505,8 @@ label:has(> input[type='checkbox']) {
 
   --ink: #eef1f8;
   --ink2: #b9c0d2;
-  --muted: #7c8598;
+  /* 0.5.1：深色次要文字 #7c8598 在玻璃/深底上偏暗，统一抬到 #C3CAD8 */
+  --muted: #c3cad8;
   --border: #242a38;
   --border-strong: #303848;
 
@@ -2519,7 +2528,7 @@ label:has(> input[type='checkbox']) {
 
   --nav-bg: #141722;
   --nav-ink: #c3cad9;
-  --nav-muted: #778093;
+  --nav-muted: #a9afa0;
   --nav-active: rgba(244, 114, 150, .18);
   --shadow: 0 1px 2px rgba(0, 0, 0, .30), 0 10px 24px -14px rgba(0, 0, 0, .55);
 }
@@ -2629,3 +2638,310 @@ body {
   font-weight: 600;
   color: var(--danger);
 }
+
+/* ============================================================================
+   0.5.1：可读性 / 极简模式 / 设置页分区
+   ----------------------------------------------------------------------------
+   · 文字可读性不再靠阴影（0.5.1 已清空所有文字投影），只靠两层手段：
+     ① 玻璃面板不透明度（--glass-alpha）；② 背景 scrim 暗度（--bd-dim）。
+   · 次要文字统一用 --muted（0.5.1 起浅色 #3f4759 / 深色 #c3cad8），
+     对比度由 scripts/contrast-check.mjs 实测（WCAG ≥ 4.5:1）。
+   · 极简模式：卡片去底色，正文落在一张半透明"纸"（--minimal-sheet）上，
+     纸下仍有 scrim 兜底，所以不会出现"文字直接糊在壁纸上"。
+   · 设置页改为「分区 + 两列紧凑行」：一行一个 label|控件，不再一行一张卡。
+   ========================================================================== */
+
+:root {
+  --minimal-sheet: rgba(244, 246, 251, 0.9);
+  --primary-soft: rgba(200, 75, 112, 0.1);
+}
+
+:root[data-theme='dark'] {
+  --minimal-sheet: rgba(14, 16, 23, 0.9);
+  --primary-soft: rgba(244, 114, 150, 0.16);
+}
+
+/* ---------- 补齐历史上缺失的三个次要文字类 ---------- */
+
+.page-sub {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 820px;
+}
+
+.card-sub {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.text-muted-foreground {
+  color: var(--muted);
+}
+
+/* ---------- 设置页：四个分区 ---------- */
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.settings-section {
+  min-width: 0;
+  padding: 16px 20px 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 2px;
+}
+
+.settings-section-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.settings-section-head p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.settings-section.is-readonly {
+  opacity: 0.8;
+}
+
+.settings-sub-title {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.settings-section > .settings-sub:first-of-type > .settings-sub-title {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ---------- 设置页：两列紧凑行（label | 控件） ---------- */
+
+.settings-rows {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 210px) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 20px;
+  min-height: 44px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+
+.settings-rows > .settings-row:first-child {
+  border-top: 0;
+}
+
+.settings-row > dt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink2);
+}
+
+.settings-row > dt small {
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.settings-row > dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+.settings-row.is-block {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  row-gap: 8px;
+}
+
+.settings-row.is-block > dt {
+  padding-top: 2px;
+}
+
+.settings-row.is-block > dd {
+  justify-content: flex-start;
+}
+
+/* 行内控件：输入框不放满整行，右侧对齐 */
+.settings-row > dd > .input {
+  width: min(320px, 100%);
+  margin: 0;
+  flex: 0 1 320px;
+}
+
+.settings-row.is-block > dd > .input,
+.settings-row.is-block > dd > textarea.input {
+  width: 100%;
+  flex: 1 1 100%;
+}
+
+.settings-row > dd > select.input {
+  width: min(220px, 100%);
+  flex: 0 1 220px;
+}
+
+/* 分段选择器（主题 / 字体 / 关闭行为 / 来源） */
+.segmented {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.segmented button {
+  min-width: 62px;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+
+.segmented button:hover {
+  background: var(--surface-2);
+}
+
+.segmented button.on {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* 滑块行：滑块 + 右侧读数 */
+.settings-range {
+  flex: 1 1 150px;
+  max-width: 280px;
+  min-width: 120px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.settings-val {
+  min-width: 40px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink2);
+  cursor: pointer;
+}
+
+.settings-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.settings-color {
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.settings-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.settings-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.settings-fieldset:disabled {
+  opacity: 1;
+}
+
+/* 分区底部操作条 */
+.settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-actions:first-child {
+  border-top: 0;
+}
+
+.settings-actions .grow {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+/* 工作室模板编辑器沿用旧的两列表格外观，但在分区内不再套卡片 */
+.settings-section .tpl-list,
+.settings-section .win-list {
+  margin-top: 6px;
+}
+
