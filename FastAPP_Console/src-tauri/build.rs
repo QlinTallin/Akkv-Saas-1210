@@ -12,6 +12,7 @@ fn main() {
                 "scene_server_port",
                 "get_gpu",
                 "set_gpu",
+                "save_export",
             ]),
         ),
     )

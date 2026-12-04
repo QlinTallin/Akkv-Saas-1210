@@ -13,11 +13,11 @@ ON DUPLICATE KEY UPDATE label = VALUES(label), intro = VALUES(intro), active = V
 
 -- ---------- 套餐 ----------
 INSERT INTO packages (id, name, description, price, price_xiaqi, duration, tags, service_type, per_person, min_guests, active, sort) VALUES
-  ('pkg-zp-single', '单人正片', 'Cosplay / 汉服 / 二次元', 23800, NULL, '1-1.5 小时', JSON_ARRAY('正片','单人','精修 9 张'), 'zhengpian', 0, 1, 1, 1),
-  ('pkg-zp-double', '双人正片', '双人 CP / 同框合影',      30000, NULL, '1.5-2 小时', JSON_ARRAY('正片','双人','精修 12 张'), 'zhengpian', 0, 2, 1, 2),
-  ('pkg-zp-group',  '团片正片', '5 人起，多人团片',         8800, NULL, '2-3 小时',  JSON_ARRAY('正片','团体','按人计'), 'zhengpian', 1, 5, 1, 3),
-  ('pkg-cz-single', '单人场照', '漫展现场跟拍',            12800, NULL, '40 分钟',   JSON_ARRAY('场照','单人','现场'), 'changzhao', 0, 1, 1, 4),
-  ('pkg-cz-group',  '团片场照', '3 人起，现场多人',         6800, NULL, '1 小时',    JSON_ARRAY('场照','团体','按人计'), 'changzhao', 1, 3, 1, 5)
+  ('pkg-zp-single', '单人正片', 'Cosplay / 汉服 / 二次元', 23800, 17800, '1-1.5 小时', JSON_ARRAY('正片','单人','精修 9 张'), 'zhengpian', 0, 1, 1, 1),
+  ('pkg-zp-double', '双人正片', '双人 CP / 同框合影',      30000, 22500, '1.5-2 小时', JSON_ARRAY('正片','双人','精修 12 张'), 'zhengpian', 0, 2, 1, 2),
+  ('pkg-zp-group',  '团片正片', '5 人起，多人团片',         8800, 6600, '2-3 小时',  JSON_ARRAY('正片','团体','按人计'), 'zhengpian', 1, 5, 1, 3),
+  ('pkg-cz-single', '单人场照', '漫展现场跟拍',            12800, 9600, '40 分钟',   JSON_ARRAY('场照','单人','现场'), 'changzhao', 0, 1, 1, 4),
+  ('pkg-cz-group',  '团片场照', '3 人起，现场多人',         6800, 5100, '1 小时',    JSON_ARRAY('场照','团体','按人计'), 'changzhao', 1, 3, 1, 5)
 ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), price = VALUES(price),
   duration = VALUES(duration), tags = VALUES(tags), service_type = VALUES(service_type),
   per_person = VALUES(per_person), min_guests = VALUES(min_guests), active = VALUES(active), sort = VALUES(sort);

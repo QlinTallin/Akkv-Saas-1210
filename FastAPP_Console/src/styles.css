@@ -1733,7 +1733,9 @@ body { overflow-x: auto; }
 
 /* ---------- 小程序内容页：右栏加宽 + 更大的预览 + 状态流转 ---------- */
 .rail-wide { width: 360px }
-@media (max-width: 1180px) { .rail-wide { width: auto } }
+/* 右栏加宽时栅格也要跟着变宽，否则 360 塞进 300 的列会把整页撑出横向滚动 */
+.page:has(> .rail-wide) { grid-template-columns: minmax(0, 1fr) 360px; }
+@media (max-width: 1180px) { .rail-wide { width: auto } .page:has(> .rail-wide) { grid-template-columns: minmax(0, 1fr) } }
 .phone-frame { height: 620px }
 .flow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted) }
 .flow span { padding: 3px 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border) }

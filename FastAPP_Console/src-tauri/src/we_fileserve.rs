@@ -169,8 +169,15 @@ fn serve_file_request(mut stream: TcpStream) -> std::io::Result<()> {
         stream.write_all(resp.as_bytes())?;
         return Ok(());
     }
-    if method != "GET" || !target.starts_with("/f/") {
+    if method != "GET" || !(target.starts_with("/f/") || target.starts_with("/diag")) {
         short_response(&mut stream, "404 Not Found", "");
+        return Ok(());
+    }
+    // WebWallGL 渲染器的诊断通道：它用 <img src=".../diag?msg=...&lvl=info"> 上报渲染状态，
+    // 不处理就会在控制台刷一片 404（虽然功能不受影响）。这里直接 204 吐掉。
+    if target.starts_with("/diag") {
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes())?;
         return Ok(());
     }
 

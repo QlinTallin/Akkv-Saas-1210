@@ -451,6 +451,37 @@ fn set_gpu(enable: bool, app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 导出交付包：WebView2 里 `a[download]` 不会真的落盘（点了等于没反应），
+/// 所以由 Rust 把字节直接写进系统「下载」目录，并把真实路径回显给用户。
+#[tauri::command]
+fn save_export(name: String, bytes: Vec<u8>, app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    let safe_name: String = name
+        .chars()
+        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let safe_name = if safe_name.trim().is_empty() { "交付包.zip".to_string() } else { safe_name };
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("无法定位下载目录：{}", e))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建下载目录：{}", e))?;
+    let mut path = dir.join(&safe_name);
+    if path.exists() {
+        let stem = safe_name.trim_end_matches(".zip").to_string();
+        for i in 2..1000 {
+            let candidate = dir.join(format!("{stem} ({i}).zip"));
+            if !candidate.exists() {
+                path = candidate;
+                break;
+            }
+        }
+    }
+    fs::write(&path, bytes).map_err(|e| format!("写入失败：{}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 fn main() {
     // GPU 加速开关必须赶在 WebView2/窗口创建之前生效：
     // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 是 WebView2 启动参数，运行时改不了。
@@ -464,7 +495,8 @@ fn main() {
             scan_wallpapers,
             scene_server_port,
             get_gpu,
-            set_gpu
+            set_gpu,
+            save_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

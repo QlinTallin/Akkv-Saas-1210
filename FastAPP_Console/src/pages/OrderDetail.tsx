@@ -224,18 +224,21 @@ export default function OrderDetail() {
   /** 多选上传：一张一张来。NAS 是小机器，几十张并发容易把它顶住 */
   async function uploadMany(kind: 'preview' | 'final', files: File[]) {
     setBusy(true)
+    let ok = 0
     try {
       for (const file of files) {
         try {
           const url = await api.uploadFile(file, 'delivery')
           await api.addOrderFile(id, { kind, name: file.name, url, size: file.size })
+          ok += 1
         } catch (e) {
-          setMsg(`${file.name} 上传失败：${e instanceof Error ? e.message : '未知错误'}`)
-          break
+          setMsg(`${file.name} 上传失败：${e instanceof Error ? e.message : '未知错误'}${ok ? `（已成功 ${ok} 张）` : ''}`)
+          await load()
+          return
         }
       }
       await load()
-      setMsg(`已上传 ${files.length} 张`)
+      setMsg(`已上传 ${ok} 张`)
     } finally {
       setBusy(false)
     }
@@ -281,10 +284,19 @@ export default function OrderDetail() {
     setBusy(true)
     try {
       const blob = await api.exportOrder(id)
+      const name = `${o?.orderNo ?? id}-交付包.zip`
+      // 桌面端（Tauri / WebView2）不会把 a[download] 落到磁盘，点了等于没反应。
+      // 走 Rust 命令直接把字节写进「下载」文件夹，并把真实路径回显给用户。
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      if (inDesktop) {
+        const saved = await tauriInvoke<string>('save_export', { name, bytes: Array.from(bytes) })
+        setMsg(`已导出：${saved}`)
+        return
+      }
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${o?.orderNo ?? id}-交付包.zip`
+      a.download = name
       a.click()
       URL.revokeObjectURL(url)
     } catch (e) {
@@ -462,9 +474,11 @@ export default function OrderDetail() {
             hint="这一格回答四件事：钱收齐没有、什么时候给的、客户从哪拿、你本地那份在哪"
             right={
               status === 'delivered' ? (
-                <span className="badge ok">已交付 {o?.deliveredAt ? new Date(o.deliveredAt).toLocaleString('zh-CN', { hour12: false }) : '—'}</span>
+                <span className="badge ok">
+                  已交付{o?.deliveredAt ? ` ${new Date(o.deliveredAt).toLocaleString('zh-CN', { hour12: false })}` : ''}
+                </span>
               ) : (
-                <span className="badge warn">还差 ¥{yuan((o?.totalAmount ?? 0) - (o?.paidAmount ?? 0))}</span>
+                <span className="badge warn">还差 {yuan((o?.totalAmount ?? 0) - (o?.paidAmount ?? 0))}</span>
               )
             }
           >
@@ -515,14 +529,14 @@ export default function OrderDetail() {
             ) : null}
           </Widget> : null}
 
-          {/* 3. 文件：只在选图与试修阶段出现 */}
-          {vis.files ? <Widget
+          {/* 3. 文件：选图阶段看全部，拷贝完成后至少要有「试修/终稿」上传入口 */}
+          {vis.files || status === 'copied' || status === 'retouch_review' ? <Widget
             title="文件"
             hint="原图不上云：这里只有「待选」「选图结果」「试修」三样，原片留在你电脑上"
             className={status === 'delivered' ? 'is-hidden' : undefined}
           >
             <div className="file-grid">
-              {FILE_SECTIONS.filter((sec) => sec.kind === 'preview').map((sec) => {
+              {FILE_SECTIONS.filter((sec) => (sec.kind === 'preview' ? vis.files : true)).map((sec) => {
                 const list = (data?.files ?? []).filter((f) => f.kind === sec.kind)
                 return (
                   <div key={sec.kind} className="file-box">
