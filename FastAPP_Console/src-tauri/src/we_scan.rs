@@ -501,7 +501,7 @@ fn walk_projects(dir: &Path, depth: u32, source: &str, out: &mut Vec<Item>) {
     }
 }
 
-fn find_we_dirs(libs: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+pub(crate) fn find_we_dirs(libs: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut we: Vec<PathBuf> = Vec::new();
     let mut workshop: Vec<PathBuf> = Vec::new();
     for lib in libs {
@@ -518,6 +518,30 @@ fn find_we_dirs(libs: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
 }
 
 // ---------------------------------------------------------------- 对外命令
+
+/// 安全加固（0.6.10）：asset 协议 scope 需要的「扫描到的壁纸库根目录」。
+///
+/// 由 main.rs 在启动与每次重新扫描时逐个 `allow_directory(..., true)`，这样
+/// `asset:` 协议只对 Wallpaper Engine 主目录和创意工坊 431960 目录放行，
+/// 不再像旧的 `"**"` 那样放行整块磁盘。路径完全由 Steam 库发现逻辑决定，
+/// 不写死盘符，所以换机器/换库位置也能用。
+pub fn asset_scope_dirs() -> Vec<PathBuf> {
+    let roots = steam_roots();
+    let libs = libraries(&roots);
+    let (we_dirs, workshop_dirs) = find_we_dirs(&libs);
+    let mut out: Vec<PathBuf> = Vec::new();
+    for we in &we_dirs {
+        if we.is_dir() && !out.iter().any(|x| same_path(x, we)) {
+            out.push(we.clone());
+        }
+    }
+    for ws in &workshop_dirs {
+        if ws.is_dir() && !out.iter().any(|x| same_path(x, ws)) {
+            out.push(ws.clone());
+        }
+    }
+    out
+}
 
 pub fn scan() -> String {
     let roots = steam_roots();

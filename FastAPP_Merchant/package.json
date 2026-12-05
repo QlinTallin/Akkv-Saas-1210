@@ -18,6 +18,7 @@
     "expo-image-picker": "~55.0.12",
     "expo-linking": "~55.0.7",
     "expo-router": "~55.0.5",
+    "expo-secure-store": "~55.0.18",
     "expo-status-bar": "~55.0.4",
     "react": "19.2.0",
     "react-native": "0.83.2",
@@ -25,9 +26,9 @@
     "react-native-screens": "~4.23.0"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.0",
     "@types/react": "~19.2.0",
-    "typescript": "~5.9.2",
     "babel-preset-expo": "~55.0.25",
-    "@babel/core": "^7.29.0"
+    "typescript": "~5.9.2"
   }
 }

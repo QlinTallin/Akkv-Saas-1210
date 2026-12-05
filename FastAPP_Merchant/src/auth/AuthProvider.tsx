@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { api } from '@/api'
 import { setUnauthorizedHandler } from '@/api/http'
 import type { Me } from '@/api/types'
-import { clearSession, getToken, loadApiBase, setSession } from '@/lib/storage'
+import { clearSession, getToken, loadApiBase, migrateLegacyToken, setSession } from '@/lib/storage'
 
 interface AuthValue {
   user: Me | null
@@ -25,7 +25,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const refresh = useCallback(async () => {
-    const token = await getToken()
+    let token: string | null = null
+    try {
+      token = await getToken()
+    } catch (error) {
+      // 安全存储异常时按登出处理，不能把用户卡在启动页
+      console.warn('[auth] 读取登录态失败，已登出', error)
+      await clearSession().catch(() => {})
+      setUser(null)
+      return
+    }
     if (!token) {
       setUser(null)
       return
@@ -40,9 +49,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void (async () => {
-      await loadApiBase()
-      await refresh()
-      setReady(true)
+      try {
+        await loadApiBase()
+        // 旧版本把 token 明文存在 AsyncStorage，升级后迁移进 SecureStore
+        await migrateLegacyToken()
+        await refresh()
+      } catch (error) {
+        console.warn('[auth] 初始化登录态失败，已登出', error)
+        await clearSession().catch(() => {})
+        setUser(null)
+      } finally {
+        setReady(true)
+      }
     })()
     setUnauthorizedHandler(() => {
       void logout()

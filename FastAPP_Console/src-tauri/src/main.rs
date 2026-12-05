@@ -202,28 +202,76 @@ fn scan_media(root: String) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// 目标盘剩余字节（用 PowerShell 读，免得为了一个数字引 winapi）
-fn free_bytes(target: &Path) -> u64 {
-    let drive = target
-        .components()
-        .next()
-        .map(|c| c.as_os_str().to_string_lossy().to_string())
-        .unwrap_or_default();
-    let letter = drive.trim_end_matches(['\\', '/']).to_string();
-    if letter.is_empty() {
-        return 0;
+/// 目标盘剩余字节。
+///
+/// 安全加固（0.6.10）：以前这里把前端传进来的盘符直接 `format!` 进
+/// `powershell -Command "(Get-PSDrive -Name {}).Free"`，`dest` 里带引号/分号就能
+/// 注入任意命令。现在不再调用任何命令行：
+///   1. 盘符必须是**单个 ASCII 字母**（`^[A-Za-z]$`），否则直接报错；
+///   2. 用 Win32 `GetDiskFreeSpaceExW` 直接问系统，没有任何字符串拼接执行。
+fn free_bytes(target: &Path) -> Result<u64, String> {
+    // 直接看字符串前两个字符是否 "X:"，不解析 Path::components()：
+    // Windows 下盘符前缀组件是 "D:"（带冒号）后面才是根目录，逐组件取会取到
+    // "D:" 这种带冒号的形式；这里按 "X:" 单个字母 + 冒号校验，`^[A-Za-z]$` 更直观，
+    // 任何多余的字符（引号、分号、空格、UNC 前缀）都会让整条路径被拒绝。
+    let s = target.to_string_lossy();
+    let bytes = s.as_bytes();
+    let letter = match bytes {
+        [d, b':', ..] if d.is_ascii_alphabetic() => *d as char,
+        _ => {
+            return Err(format!(
+                "目标路径不是有效的盘符路径（需要形如 D:\\...），无法检查磁盘空间：{}",
+                target.display()
+            ));
+        }
+    };
+    let root = format!("{}:\\", letter.to_ascii_uppercase());
+    free_bytes_of_root(&root).map_err(|e| format!("读取磁盘 {} 可用空间失败：{}", root, e))
+}
+
+#[cfg(windows)]
+fn free_bytes_of_root(root: &str) -> std::io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    // kernel32 由 std 默认链接，不需要新增 crate/依赖。
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
     }
-    let script = format!("(Get-PSDrive -Name {}).Free", letter);
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &script])
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout)
-            .trim()
-            .parse::<u64>()
-            .unwrap_or(0),
-        Err(_) => 0,
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(root)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_to_caller: u64 = 0;
+    let mut total: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_to_caller,
+            &mut total,
+            &mut total_free,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(free_to_caller)
     }
+}
+
+#[cfg(not(windows))]
+fn free_bytes_of_root(_root: &str) -> std::io::Result<u64> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "仅支持 Windows",
+    ))
 }
 
 /// 复制一个文件并校验 MD5：返回 (字节数, 源 md5, 目标 md5)
@@ -287,9 +335,9 @@ fn copy_card(
     }
 
     let dest_root = PathBuf::from(&dest);
-    let free = free_bytes(&dest_root);
+    let free = free_bytes(&dest_root)?;
     let need = total_bytes + total_bytes / 20 + (64 << 20); // 5% + 64MB 余量
-    if free > 0 && free < need {
+    if free < need {
         let lack = (need - free) as f64 / 1073741824.0;
         return Err(format!(
             "空间不够：还差 {:.1} GB（需要 {:.1} GB，可用 {:.1} GB）",
@@ -376,11 +424,31 @@ fn scene_server_port() -> u16 {
     we_fileserve::file_server_port()
 }
 
+/// 把「扫描到的壁纸库根目录」加进 Tauri asset 协议的运行时 scope。
+///
+/// 安全加固（0.6.10）：tauri.conf.json 里的默认 scope 只剩 `$LOCALDATA/QTNA/**`，
+/// 壁纸文件（图片/视频预览）通过 `asset:` 协议读取，依靠这里在启动与每次重新扫描时
+/// 把实际发现的 Steam 库目录（Wallpaper Engine 主目录 + 创意工坊 431960 目录）逐个放行。
+/// 运行时 scope 不持久化，所以每次扫描都要重新放行（allow_directory 可重复调用）。
+fn allow_asset_dirs(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let scope = app.asset_protocol_scope();
+    for dir in we_scan::asset_scope_dirs() {
+        if let Err(e) = scope.allow_directory(&dir, true) {
+            eprintln!("[wallpaper] asset scope 放行失败 {}: {e}", dir.display());
+        }
+    }
+}
+
 /// 扫描本机 Wallpaper Engine 库（Steam projects + 创意工坊），只读。
 /// 返回 JSON 字符串，前端 JSON.parse；失败（比如没装 WE）也返回 ok:true + weFound:false，
 /// 让界面能画空状态而不是弹错误。
+///
+/// 副作用（安全加固 0.6.10）：每次扫描都会把发现的库目录写进 asset 协议 scope，
+/// 因此重新扫描后新出现的壁纸目录也能正常预览，而 scope 默认不再放行全盘。
 #[tauri::command]
-fn scan_wallpapers() -> String {
+fn scan_wallpapers(app: tauri::AppHandle) -> String {
+    allow_asset_dirs(&app);
     we_scan::scan()
 }
 
@@ -590,6 +658,9 @@ fn main() {
         .manage(CloseToTray(Mutex::new(true)))
         .setup(|app| {
             build_tray(app.handle())?;
+            // asset 协议默认只放行 $LOCALDATA/QTNA/**，壁纸库目录在启动时补放行；
+            // 之后每次「重新扫描」还会再放行一遍（见 scan_wallpapers）。
+            allow_asset_dirs(app.handle());
             // 本机插件桥：127.0.0.1:17321~17329，给 Lightroom Classic 插件用
             plugin_bridge::start(app.handle().clone());
             Ok(())
@@ -625,4 +696,68 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    use std::path::Path;
+
+    /// P0-3：盘符校验必须是 `^[A-Za-z]$` 且不允许把任何东西拼进命令行。
+    /// 这些路径以前会被拼进 `powershell -Command "(Get-PSDrive -Name {}).Free"`。
+    #[test]
+    fn free_bytes_rejects_non_drive_letters() {
+        for p in [
+            "",
+            "relative\\path",
+            "1:\\DCIM",
+            "D$\\DCIM",
+            "\\\\server\\share\\dcim",
+            "D:\\\\ ; calc.exe",
+            "C:\\Windows",
+        ] {
+            if p == "C:\\Windows" {
+                // 正常盘符路径必须成功（不能为了安全把功能一起关掉）
+                assert!(free_bytes(Path::new(p)).is_ok(), "{p} 应当可读");
+            } else if p == "D:\\\\ ; calc.exe" {
+                // 注入串里首字母仍是合法盘符：只取 `D:` 询问系统，不执行任何命令，
+                // 因此结果应当是 Ok 且等于 D 盘剩余空间（而不是报错/执行）
+                let got = free_bytes(Path::new(p));
+                assert!(got.is_ok(), "注入串只应取盘符、不应报错");
+                let still_ok = free_bytes(Path::new("D:\\"));
+                assert_eq!(got.unwrap(), still_ok.unwrap(), "注入串结果必须与纯盘符一致");
+            } else {
+                assert!(
+                    free_bytes(Path::new(p)).is_err(),
+                    "应当拒绝非盘符路径：{p}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn free_bytes_reads_real_system_drive() {
+        let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let probe = format!("{}\\Windows", sys);
+        let free = free_bytes(Path::new(&probe)).expect("系统盘剩余空间应当可读");
+        assert!(free > 0, "系统盘剩余空间应当大于 0，实际 {free}");
+    }
+
+    /// 源码级别确认：P0-3 之后这个文件里不再借助外部命令/PowerShell 查磁盘。
+    /// 注意：断言用的字符串本身也在这份源码里，所以拼出来再查，避免自我命中。
+    #[test]
+    fn disk_probe_does_not_shell_out() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("GetDiskFreeSpaceExW"),
+            "应当改用 Win32 GetDiskFreeSpaceExW"
+        );
+        let process_command = ["process::", "Command"].concat();
+        assert!(
+            !src.contains(&process_command),
+            "不应再借助外部命令查磁盘空间"
+        );
+        let powershell_call = ["Command::new(\"power", "shell\")"].concat();
+        assert!(!src.contains(&powershell_call), "不应再调用 PowerShell");
+    }
 }

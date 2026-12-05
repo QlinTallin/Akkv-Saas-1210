@@ -775,15 +775,41 @@ fn is_yy_mm_dd(s: &str) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
+/// 安全加固（0.6.10）：校验 `Origin` 头。
+///
+/// 旧实现只做 `starts_with("http://127.0.0.1")`，`http://127.0.0.1.attacker.com`
+/// 这类域名（以及 `http://127.0.0.1@evil.com`）都能绕过。现在解析出 authority，
+/// 要求：scheme 必须是 http、host 精确等于 `127.0.0.1` / `localhost`（大小写不敏感）、
+/// 端口必须是本桥自己的 17321~17329。没有 Origin（LrC 的 LrHttp）仍然放行。
 fn origin_ok(headers: &[(String, String)]) -> bool {
     let origin = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("origin"))
-        .map(|(_, v)| v.as_str());
-    match origin {
+        .map(|(_, v)| v.trim());
+    let Some(origin) = origin else {
         // LrC 的 LrHttp 不带 Origin
-        None => true,
-        Some(o) => o.starts_with("http://127.0.0.1"),
+        return true;
+    };
+    let Some(authority) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    // authority 里不允许出现路径 / 账号 / 查询 / 片段 / 反斜杠，避免借解析差异绕过。
+    if authority.is_empty()
+        || authority
+            .contains(['/', '?', '#', '@', '\\', '\t', '\n', '\r'])
+    {
+        return false;
+    }
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    let host_ok = host.eq_ignore_ascii_case("127.0.0.1") || host.eq_ignore_ascii_case("localhost");
+    if !host_ok {
+        return false;
+    }
+    match port.parse::<u16>() {
+        Ok(p) => (PORT_FIRST..=PORT_LAST).contains(&p),
+        Err(_) => false,
     }
 }
 
@@ -1233,5 +1259,38 @@ mod bridge_tests {
         assert!(!is_yy_mm_dd("26-12-05"));
         assert!(!is_yy_mm_dd("2026/12/05"));
         assert!(!is_yy_mm_dd("2026-12-05T00:00"));
+    }
+
+    fn origin(s: &str) -> Vec<(String, String)> {
+        vec![("Origin".to_string(), s.to_string())]
+    }
+
+    #[test]
+    fn origin_accepts_only_exact_local_bridge_origin() {
+        // 没有 Origin：LrC 的 LrHttp
+        assert!(origin_ok(&[]));
+        // 本桥自己的端口区间，两种本地写法
+        assert!(origin_ok(&origin("http://127.0.0.1:17321")));
+        assert!(origin_ok(&origin("http://127.0.0.1:17329")));
+        assert!(origin_ok(&origin("http://localhost:17325")));
+        assert!(origin_ok(&origin("http://LOCALHOST:17321")));
+    }
+
+    #[test]
+    fn origin_rejects_lookalikes_and_out_of_range_ports() {
+        // 0.6.9 之前 starts_with 能放过的两种绕过
+        assert!(!origin_ok(&origin("http://127.0.0.1.attacker.com")));
+        assert!(!origin_ok(&origin("http://127.0.0.1@evil.com:17321")));
+        assert!(!origin_ok(&origin("http://127.0.0.1:17321.evil.com")));
+        // 端口必须在 17321~17329
+        assert!(!origin_ok(&origin("http://127.0.0.1:17320")));
+        assert!(!origin_ok(&origin("http://127.0.0.1:17330")));
+        assert!(!origin_ok(&origin("http://127.0.0.1")));
+        assert!(!origin_ok(&origin("http://127.0.0.1:17321/path")));
+        // 非 http / 任意网页
+        assert!(!origin_ok(&origin("https://127.0.0.1:17321")));
+        assert!(!origin_ok(&origin("https://evil.com")));
+        assert!(!origin_ok(&origin("null")));
+        assert!(!origin_ok(&origin("http://10.0.0.2:17321")));
     }
 }

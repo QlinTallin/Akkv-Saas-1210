@@ -184,7 +184,7 @@ export function BackdropSettings() {
         <Field
           layout="inline"
           label="Steam 壁纸"
-          hint="从本机 Wallpaper Engine 库里选一张，按类型列出扫描结果。"
+          hint="从本机 Wallpaper Engine 库里选一张，按类型列出扫描结果。仅读取扫描到的壁纸库目录（Wallpaper Engine 主目录与创意工坊 431960），不访问硬盘其它位置；重新扫描后新发现的库目录会自动放开。"
         >
           <SteamLibrary />
         </Field>
