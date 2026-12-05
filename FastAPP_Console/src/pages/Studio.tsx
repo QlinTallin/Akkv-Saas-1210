@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type AdminStudio } from '../api'
 import { Button, Card, Empty } from '../ui'
 import { metaOf, TEXT_GROUPS } from '../textMeta'
+import BusinessRules from './BusinessRules'
 
 /**
  * 工作室信息 + 站点文案。
@@ -208,6 +209,9 @@ export default function Studio({ embedded = false }: { embedded?: boolean }) {
         )}
       </Card>
 
+      {/* 0.6.9：营业/定金/预约须知从「设置」页搬到这里（设置页不再重复编辑小程序内容） */}
+      <BusinessRules />
+
       <Card>
         <div className="card-head">
           <div>
@@ -215,7 +219,7 @@ export default function Studio({ embedded = false }: { embedded?: boolean }) {
               站点文案
             </div>
             <p className="field-hint" style={{ margin: 0 }}>
-              短句在这里改；<b>「预约须知」两段</b>（摘要 4 条 + 全文）在「营业与规则」里，这里不重复出现。长文本保留【】开头的章节行会渲染成小标题。
+              短句在这里改；<b>「预约须知」两段</b>（摘要 4 条 + 全文）在上面「营业与规则」卡里，这里不重复出现。长文本保留【】开头的章节行会渲染成小标题。
             </p>
           </div>
           <div className="toolbar">

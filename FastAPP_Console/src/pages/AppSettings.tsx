@@ -56,15 +56,15 @@ function tauriCore(): TauriCore | null {
 /**
  * 设置页（0.6.2 阶段 B 校准）：三组语义分区的组件化版本。
  *
- *   工作室设置 —— 影响全店（门店信息/营业规则/排期规则/通知/常用时间模板/数据备份），店长专属；
+ *   工作室设置 —— 影响全店（排期规则/通知/常用时间模板/数据备份），店长专属；
+ *     （0.6.9：「门店信息」「营业规则」两张卡删了——门店名/标语/电话/微信/简介在「内容管理 →
+ *      门店与文案」的 Studio 编辑器里，营业时间/定金比例/预约须知也在那儿，避免两处都能改。）
  *   我的设置   —— 只影响这台电脑与这个账号（外观/壁纸/窗口启动/本机数据）；
  *   PS / LR 插件 —— 本机桥与插件安装。
  *
  * 所有控件来自 src/ui.tsx；页面内不再有内联样式与裸 button/checkbox。
  */
 const SETTINGS_CARD_KEYS = [
-  'studio-info',
-  'studio-rules',
   'studio-schedule',
   'studio-notice',
   'studio-templates',
@@ -79,9 +79,9 @@ const SETTINGS_CARD_KEYS = [
 type SettingsCardKey = (typeof SETTINGS_CARD_KEYS)[number]
 const OPEN_STORAGE_PREFIX = 'qtna.settings.open.'
 
-/** 0.6.5：默认只展开工作室设置的「门店信息」；其余收起。localStorage 里存过的值优先。 */
+/** 0.6.9：默认只展开工作室设置的「排期规则」；其余收起。localStorage 里存过的值优先。 */
 function loadOpenCards(): Record<SettingsCardKey, boolean> {
-  const out = Object.fromEntries(SETTINGS_CARD_KEYS.map((k) => [k, k === 'studio-info'])) as Record<SettingsCardKey, boolean>
+  const out = Object.fromEntries(SETTINGS_CARD_KEYS.map((k) => [k, k === 'studio-schedule'])) as Record<SettingsCardKey, boolean>
   try {
     for (const k of SETTINGS_CARD_KEYS) {
       const raw = localStorage.getItem(OPEN_STORAGE_PREFIX + k)
@@ -128,13 +128,6 @@ export default function AppSettings() {
 
   // 工作室
   const [studioErr, setStudioErr] = useState('')
-  const [studioName, setStudioName] = useState('')
-  const [tagline, setTagline] = useState('')
-  const [phone, setPhone] = useState('')
-  const [intro, setIntro] = useState('')
-  const [hours, setHours] = useState('09:00-19:00')
-  const [deposit, setDeposit] = useState(30)
-  const [notice, setNotice] = useState('')
   const [duration, setDuration] = useState(120)
   const [minSellable, setMinSellable] = useState(30)
   const [closedDays, setClosedDays] = useState<number[]>([])
@@ -344,20 +337,13 @@ export default function AppSettings() {
       .adminSettings()
       .then((s: Settings) => {
         const p = s.policies ?? {}
-        setStudioName(p.studioName ?? '')
-        setTagline(p.tagline ?? '')
-        setPhone(p.phone ?? '')
-        setIntro(p.studioIntro ?? '')
-        setNotice(p.notice ?? '')
         setNotifyRetouch(p.notifyRetouch !== '0')
         setNotifyDeliver(p.notifyDeliver !== '0')
         if (s.businessHours) {
-          setHours(`${s.businessHours.opensAt ?? '09:00'}-${s.businessHours.closesAt ?? '19:00'}`)
           setDuration(s.businessHours.defaultDurationMin ?? 120)
           setMinSellable(s.businessHours.minSellableMin ?? 30)
           setClosedDays(s.businessHours.closedWeekdays ?? [])
         }
-        if (s.payment) setDeposit(Math.round(s.payment.depositRate * 100))
       })
       .catch(() => setStudioErr('读不到工作室设置（可能没有接口权限）'))
 
@@ -373,22 +359,15 @@ export default function AppSettings() {
     setMsg('')
     setStudioErr('')
     try {
-      const [opensAt, closesAt] = hours.split('-')
       await api.saveSettings({
+        // 0.6.9：营业时间/定金已搬到「内容管理 → 门店与文案 → 营业与规则」，
+        // 这里只保存排期规则与通知开关（backend 对 businessHours 是半更新，别的字段不会被冲掉）。
         businessHours: {
-          opensAt,
-          closesAt,
           defaultDurationMin: duration,
           minSellableMin: minSellable,
           closedWeekdays: closedDays,
         },
-        payment: { depositRate: deposit / 100 },
         policies: {
-          studioName,
-          tagline,
-          phone,
-          studioIntro: intro,
-          notice,
           notifyRetouch: notifyRetouch ? '1' : '0',
           notifyDeliver: notifyDeliver ? '1' : '0',
         },
@@ -501,7 +480,7 @@ export default function AppSettings() {
           title="工作室设置"
           desc={
             isOwner
-              ? '影响全店：门店信息、营业规则、排期规则、通知、常用时间模板与数据备份；改完点最下面的「保存工作室设置」。'
+              ? '影响全店：排期规则、通知、常用时间模板与数据备份；改完点最下面的「保存工作室设置」。门店信息与营业时间/定金/预约须知在「内容管理 → 门店与文案」里改。'
               : '只有店长能改；这一组现在是只读。'
           }
           badge={isOwner ? null : <Badge tone="muted">只读</Badge>}
@@ -509,69 +488,8 @@ export default function AppSettings() {
         <fieldset className="settings-fieldset-plain" disabled={!isOwner}>
           {studioErr ? <div className="alert ok">{studioErr}</div> : null}
 
-          {/* 0.6.3 密度回收：宽屏把 6 张卡排成两列，1440 首屏能看完整段「工作室设置」 */}
+          {/* 0.6.9 密度回收：宽屏把「工作室设置」剩下的 4 张卡排成两列 */}
           <div className="settings-cards">
-          <Card collapsible open={openCards['studio-info']} onToggle={() => toggleCard('studio-info')} collapseKey="studio-info" title="门店信息" desc="客户在小程序首页与页脚看到的名字、标语和联系方式。">
-            <div className="settings-fields">
-              <Field layout="inline" label="门店名称" htmlFor="settings-studio-name">
-                <input
-                  id="settings-studio-name"
-                  className="input"
-                  value={studioName}
-                  onChange={(e) => setStudioName(e.target.value)}
-                  placeholder="两小只摄影"
-                />
-              </Field>
-              <Field layout="inline" label="一句话标语" htmlFor="settings-studio-tagline">
-                <input
-                  id="settings-studio-tagline"
-                  className="input"
-                  value={tagline}
-                  onChange={(e) => setTagline(e.target.value)}
-                  placeholder="记录两个人的样子"
-                />
-              </Field>
-              <Field layout="inline" label="联系电话" htmlFor="settings-studio-phone" hint="显示在小程序页脚。">
-                <input
-                  id="settings-studio-phone"
-                  className="input"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="17333537970"
-                />
-              </Field>
-              <Field layout="inline" label="门店简介" hint="小程序首页展示的一段话，可换行。">
-                <textarea
-                  className="input"
-                  value={intro}
-                  onChange={(e) => setIntro(e.target.value)}
-                  
-                />
-              </Field>
-            </div>
-          </Card>
-
-          <Card collapsible open={openCards['studio-rules']} onToggle={() => toggleCard('studio-rules')} collapseKey="studio-rules" title="营业规则">
-            <div className="settings-fields">
-              <Field layout="inline" label="营业时间" hint="格式 HH:MM-HH:MM">
-                <input
-                  className="input"
-                  value={hours}
-                  onChange={(e) => setHours(e.target.value)}
-                  placeholder="09:00-19:00"
-                />
-              </Field>
-              <Field layout="inline" label="定金比例（%）" hint="下单时先付的比例。">
-                <input
-                  className="input settings-num"
-                  type="number"
-                  value={String(deposit)}
-                  onChange={(e) => setDeposit(Number(e.target.value))}
-                />
-              </Field>
-            </div>
-          </Card>
-
           <Card collapsible open={openCards['studio-schedule']} onToggle={() => toggleCard('studio-schedule')} collapseKey="studio-schedule" title="排期规则" desc="时长决定客户能选哪些时段；闭店日不接单。">
             <div className="settings-fields">
               <Field
@@ -631,14 +549,6 @@ export default function AppSettings() {
                   hint="订单标记交付后给客户发一条订阅消息。"
                 />
               </div>
-              <Field layout="inline" label="给客户的须知" hint="下单须知 / 改期规则等，展示给客户。">
-                <textarea
-                  className="input"
-                  value={notice}
-                  onChange={(e) => setNotice(e.target.value)}
-                  
-                />
-              </Field>
             </div>
           </Card>
 

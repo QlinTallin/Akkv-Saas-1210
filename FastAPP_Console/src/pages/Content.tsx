@@ -168,8 +168,9 @@ export default function Content() {
     void reload()
   }, [])
 
-  // 这四个 tab 的改动先进草稿，点「发布草稿」才生效。
-  // 文案（Studio）与营业规则（Settings）各自有独立接口，还没接草稿，见 README 的待办。
+  // 这几个 tab 的改动先进草稿，点「发布草稿」才生效。
+  // 0.6.9：营业与规则（营业时间/定金/预约须知）也搬进了「门店与文案」，
+  // 它的保存接口 /api/admin/settings 会被 ep() 改写到 content/draft/settings，同样走草稿。
   useEffect(() => {
     const draftable = true
     setContentDraftMode(draftable)
