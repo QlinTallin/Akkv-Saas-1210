@@ -578,3 +578,45 @@ body,
     max-width: 34px;
   }
 }
+
+/* ============ 0.6.7：折叠侧栏的「选中」改整块实心方框 ============
+   用户反馈：折叠后选中项"左边一条粉色竖条 + 圆角块"太碎，只要一个纯色方框。
+   展开态完全不变（.nav-item.active 的浅底/左竖条仍是 styles.css 的定义）。 */
+
+.shell.is-collapsed .nav-item {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 4px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+  border-left: 0;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+/* 图标在折叠态放到 20px，方框里更居中 */
+.shell.is-collapsed .nav-item > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* 选中：整块实心主色 + 反白图标，无左侧竖条、无描边 */
+.shell.is-collapsed .nav-item.active {
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-left-color: transparent;
+  box-shadow: none;
+}
+
+/* styles.css 里有 `.nav-item.active svg { color: var(--primary) }`，
+   图标吃自己的 color 不吃继承，必须单独盖掉，否则主色方块上的图标同色看不见。 */
+.shell.is-collapsed .nav-item.active > svg {
+  color: var(--primary-ink);
+}
+
+/* 悬停：浅灰底，不能和实心主色的选中混淆 */
+.shell.is-collapsed .nav-item:hover:not(.active) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
