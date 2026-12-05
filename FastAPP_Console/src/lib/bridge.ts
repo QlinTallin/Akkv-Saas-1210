@@ -98,6 +98,12 @@ export interface PluginBridgeDiag {
   portRange: { first: number; last: number }
   port: number | null
   desktopVersion: string
+  /** 当前通道：http = 面板直接打本地 17321–17329；file = 文件桥（不依赖网络权限）。 */
+  channel: 'http' | 'file'
+  /** 文件桥目录（%LOCALAPPDATA%\\QTNA\\bridge）；未启动为 null。 */
+  fileBridgeDir: string | null
+  /** 上一次文件桥请求的往返耗时（毫秒）；还没走过文件桥为 null。 */
+  lastFileRoundtripMs: number | null
   lastSeen: { client: string | null; agoSecs: number } | null
   calls: PluginCall[]
 }
@@ -133,6 +139,15 @@ export function pluginDiagToText(diag: PluginBridgeDiag | null): string {
   lines.push(`桌面端版本：${diag.desktopVersion}`)
   lines.push(`端口范围：${diag.portRange.first}–${diag.portRange.last}`)
   lines.push(`当前端口：${diag.running ? '127.0.0.1:' + (diag.port ?? '?') : '没有运行（端口可能都被占用）'}`)
+  lines.push(
+    `当前通道：${diag.channel === 'file' ? 'file（文件桥，%LOCALAPPDATA%\\QTNA\\bridge）' : 'http（本地 127.0.0.1）'}`,
+  )
+  if (diag.fileBridgeDir) lines.push(`文件桥目录：${diag.fileBridgeDir}`)
+  lines.push(
+    diag.lastFileRoundtripMs == null
+      ? '上一次文件桥往返：无（还没走过文件桥）'
+      : `上一次文件桥往返：${diag.lastFileRoundtripMs}ms`,
+  )
   if (diag.lastSeen) {
     lines.push(
       `最近一次插件调用：${diag.lastSeen.client ? (diag.lastSeen.client === 'ps' ? 'Photoshop 面板' : 'Lightroom 插件') : '未知来源'} · ${diag.lastSeen.agoSecs} 秒前`,

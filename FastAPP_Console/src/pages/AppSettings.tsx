@@ -1020,6 +1020,23 @@ export default function AppSettings() {
             </Field>
             <Field
               layout="inline"
+              label="当前通道"
+              hint="http = 面板直接打 127.0.0.1:17321–17329；file = Photoshop 拦了本地 http 时改走 %LOCALAPPDATA%\\QTNA\\bridge 文件桥（不依赖网络权限）。"
+            >
+              <p className="ui-field-static">
+                {bridgeDiag
+                  ? `${bridgeDiag.channel === 'file' ? 'file（文件桥）' : 'http（本地 127.0.0.1）'}${
+                      bridgeDiag.lastFileRoundtripMs != null
+                        ? ` · 上次往返 ${bridgeDiag.lastFileRoundtripMs}ms`
+                        : ''
+                    }${bridgeDiag.fileBridgeDir ? ` · 目录 ${bridgeDiag.fileBridgeDir}` : ''}`
+                  : isDesktopApp()
+                    ? '正在读取…'
+                    : '浏览器预览里没有本地桥'}
+              </p>
+            </Field>
+            <Field
+              layout="inline"
               label="最近插件调用"
               hint="来源头 X-Qtna-Client 为 lr / ps；下面是最近 10 条请求（来源 / 路径 / 状态 / 耗时），出问题时把诊断文本一起发来。"
             >

@@ -15,6 +15,7 @@
 use std::collections::VecDeque;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -53,6 +54,7 @@ struct CallRecord {
     path: String,
     status: u16,
     ms: u64,
+    channel: String,
     client: Option<String>,
     ua: Option<String>,
     origin: Option<String>,
@@ -74,11 +76,24 @@ fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
 }
 
 fn client_header(headers: &[(String, String)]) -> Option<String> {
-    header_value(headers, "x-qtna-client").and_then(|v| match v.to_ascii_lowercase().as_str() {
-        "lr" => Some("lr".to_string()),
-        "ps" => Some("ps".to_string()),
-        _ => None,
+    header_value(headers, "x-qtna-client").and_then(|v| {
+        let lower = v.to_ascii_lowercase();
+        let base = lower.strip_suffix("-file").unwrap_or(&lower);
+        match base {
+            "lr" => Some("lr".to_string()),
+            "ps" => Some("ps".to_string()),
+            _ => None,
+        }
     })
+}
+
+/// 通道判定：文件桥请求会带 `X-Qtna-Client: ps-file|lr-file`（面板「通道 B」），
+/// 其余走本地 HTTP（通道 A）。设置页据此显示当前通道。
+fn channel_of(headers: &[(String, String)]) -> String {
+    match header_value(headers, "x-qtna-client") {
+        Some(v) if v.to_ascii_lowercase().ends_with("-file") => "file".to_string(),
+        _ => "http".to_string(),
+    }
 }
 
 fn epoch_ms() -> u64 {
@@ -102,6 +117,7 @@ fn note_call(
         path,
         status,
         ms: elapsed.as_millis().min(60_000) as u64,
+        channel: channel_of(headers),
         client: client_header(headers),
         ua: header_value(headers, "user-agent").map(|v| v.chars().take(120).collect()),
         origin: header_value(headers, "origin"),
@@ -130,6 +146,26 @@ pub fn diag_snapshot_json() -> String {
             )
         })
     });
+    let channel = call_log()
+        .lock()
+        .ok()
+        .and_then(|log| log.front().map(|c| c.channel.clone()))
+        .unwrap_or_else(|| "http".to_string());
+    let file_bridge_dir = FILE_BRIDGE_DIR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+    let file_bridge_dir_json = file_bridge_dir
+        .as_ref()
+        .map(|d| format!("\"{}\"", json_escape(d)))
+        .unwrap_or_else(|| "null".to_string());
+    let file_rt = LAST_FILE_ROUNDTRIP_MS.load(Ordering::Relaxed);
+    let file_rt_json = if file_rt == 0 {
+        "null".to_string()
+    } else {
+        file_rt.to_string()
+    };
     let calls: Vec<String> = call_log()
         .lock()
         .map(|log| {
@@ -161,12 +197,15 @@ pub fn diag_snapshot_json() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{{\"running\":{},\"portRange\":{{\"first\":{},\"last\":{}}},\"port\":{},\"desktopVersion\":\"{}\",\"lastSeen\":{},\"calls\":[{}]}}",
+        "{{\"running\":{},\"portRange\":{{\"first\":{},\"last\":{}}},\"port\":{},\"desktopVersion\":\"{}\",\"channel\":\"{}\",\"fileBridgeDir\":{},\"lastFileRoundtripMs\":{},\"lastSeen\":{},\"calls\":[{}]}}",
         port.is_some(),
         PORT_FIRST,
         PORT_LAST,
         port.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
         env!("CARGO_PKG_VERSION"),
+        channel,
+        file_bridge_dir_json,
+        file_rt_json,
         last_seen.unwrap_or_else(|| "null".to_string()),
         calls.join(",")
     )
@@ -277,7 +316,13 @@ pub fn start(app: AppHandle) {
 
     let _ = ACTUAL_PORT.set(port);
     write_port_file(&app, port);
-    println!("[bridge] LrC 插件桥在跑：http://127.0.0.1:{port}");
+    println!("[bridge] 插件桥在跑：http://127.0.0.1:{port}");
+
+    // 通道 B：文件桥（面板连不上本地 http 时的兜底，见 file_bridge_loop）
+    std::thread::Builder::new()
+        .name("qtna-file-bridge".to_string())
+        .spawn(file_bridge_loop)
+        .ok();
 
     std::thread::Builder::new()
         .name("qtna-plugin-bridge".to_string())
@@ -290,6 +335,132 @@ fn write_port_file(app: &AppHandle, port: u16) {
     if let Some(dir) = dir {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join(".qtna-bridge-port"), format!("{port}"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 通道 B：文件桥（%LOCALAPPDATA%\\QTNA\\bridge）
+//
+// 真机证据：UXP 8.1.1 把本地 http 的 fetch/xhr 全拦了（"Manifest entry not found"），
+// require("uxp").network.fetch 也不存在。localFileSystem 是 manifest 已声明的
+// fullAccess，稳定可用，所以面板把请求写成 req-<id>.json，这里 200ms 轮询执行，
+// 再写 res-<id>.json；面板读回并删除。这条通道不依赖任何网络权限。
+// ---------------------------------------------------------------------------
+
+static LAST_FILE_ROUNDTRIP_MS: AtomicU64 = AtomicU64::new(0);
+static FILE_BRIDGE_DIR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn file_bridge_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    Some(local.join("QTNA").join("bridge"))
+}
+
+fn file_bridge_loop() {
+    let Some(dir) = file_bridge_dir() else {
+        eprintln!("[bridge] 没有 LOCALAPPDATA，文件桥不启动（仅 http 通道可用）");
+        return;
+    };
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("[bridge] 文件桥目录创建失败：{} → {err}", dir.display());
+        return;
+    }
+    if let Ok(mut slot) = FILE_BRIDGE_DIR.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = Some(dir.display().to_string());
+    }
+    println!("[bridge] 文件桥在监听：{}", dir.display());
+    let mut last_cleanup = Instant::now();
+    loop {
+        let mut reqs: Vec<PathBuf> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with("req-") && name.ends_with(".json") {
+                    reqs.push(entry.path());
+                }
+            }
+        }
+        reqs.sort();
+        for req in &reqs {
+            handle_file_bridge_req(&dir, req);
+        }
+        if last_cleanup.elapsed() > Duration::from_secs(30) {
+            cleanup_stale_bridge_files(&dir);
+            last_cleanup = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn handle_file_bridge_req(dir: &Path, req_path: &Path) {
+    let started = Instant::now();
+    let text = std::fs::read_to_string(req_path).unwrap_or_default();
+    let _ = std::fs::remove_file(req_path);
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let id = value
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if id.is_empty() || id.contains('/') || id.contains('\\') {
+        return;
+    }
+    let url = value
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let client = value
+        .get("client")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ps")
+        .to_string();
+    let client = if client == "lr" { "lr" } else { "ps" };
+    let headers = vec![
+        ("host".to_string(), "127.0.0.1".to_string()),
+        ("x-qtna-client".to_string(), format!("{client}-file")),
+    ];
+    let reply = if url.starts_with("/plugin/") {
+        route("GET", &url, &headers)
+    } else {
+        text_response(400, "文件桥只接受 /plugin/ 路径", "text/plain; charset=utf-8")
+    };
+    let ms = started.elapsed().as_millis().min(60_000) as u64;
+    LAST_FILE_ROUNDTRIP_MS.store(ms, Ordering::Relaxed);
+    note_call("GET-FILE", &url, reply.status, started.elapsed(), &headers);
+    let res = format!(
+        "{{\"id\":\"{}\",\"ok\":{},\"status\":{},\"ms\":{},\"body\":\"{}\"}}",
+        json_escape(&id),
+        reply.status == 200,
+        reply.status,
+        ms,
+        json_escape(&reply.body)
+    );
+    let res_path = dir.join(format!("res-{id}.json"));
+    let _ = std::fs::write(res_path, res);
+}
+
+fn cleanup_stale_bridge_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("req-") || name.starts_with("res-")) {
+            continue;
+        }
+        if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+            if now
+                .duration_since(modified)
+                .map(|d| d.as_secs() > 60)
+                .unwrap_or(false)
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
@@ -308,9 +479,9 @@ fn serve(server: tiny_http::Server) {
                 )
             })
             .collect();
-        let response = route(&method, &url, &headers);
-        note_call(&method, &url, response.status_code().0, started.elapsed(), &headers);
-        let _ = request.respond(response);
+        let reply = route(&method, &url, &headers);
+        note_call(&method, &url, reply.status, started.elapsed(), &headers);
+        let _ = request.respond(reply.into_http());
     }
 }
 
@@ -322,7 +493,7 @@ fn route(
     method: &str,
     url: &str,
     headers: &[(String, String)],
-) -> tiny_http::Response<Cursor<Vec<u8>>> {
+) -> BridgeReply {
     if method != "GET" {
         return text_response(405, "只支持 GET（插件侧全部用 GET，便于 LrHttp 调用）", "text/plain; charset=utf-8");
     }
@@ -385,7 +556,7 @@ fn route(
 //   ?filter=recent7         近 7 天（含今天）
 //   ?date=YYYY-MM-DD        指定某天
 // 桥不把插件传进来的 query 原样透给后端，只按白名单重建，避免放大攻击面。
-fn orders_route(query: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+fn orders_route(query: &str) -> BridgeReply {
     match build_orders_target(query) {
         Ok(target) => proxy_orders(&target),
         Err(msg) => text_response(400, msg, "text/plain; charset=utf-8"),
@@ -397,7 +568,7 @@ fn orders_route(query: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
 // 会把整份订单 JSON 原样返回（旧版就是 `{data:[...]}`）。这里就地转成行协议，
 // 保证插件的订单面板在"后端还没更新"时也能用；后端更新后这段自动走不到。
 // ---------------------------------------------------------------------------
-fn proxy_orders(target: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+fn proxy_orders(target: &str) -> BridgeReply {
     let Some(token) = ADMIN_TOKEN.lock().ok().and_then(|t| t.clone()) else {
         return json_response(
             401,
@@ -631,7 +802,7 @@ fn host_ok(headers: &[(String, String)]) -> bool {
         || host == "localhost"
 }
 
-fn not_found() -> tiny_http::Response<Cursor<Vec<u8>>> {
+fn not_found() -> BridgeReply {
     text_response(404, "unknown plugin route", "text/plain; charset=utf-8")
 }
 
@@ -639,7 +810,7 @@ fn not_found() -> tiny_http::Response<Cursor<Vec<u8>>> {
 // 代理后端（带 admin token）
 // ---------------------------------------------------------------------------
 
-fn proxy(target: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+fn proxy(target: &str) -> BridgeReply {
     let Some(token) = ADMIN_TOKEN.lock().ok().and_then(|t| t.clone()) else {
         return json_response(
             401,
@@ -697,7 +868,7 @@ fn api_base() -> String {
 // /plugin/open?path=... 用系统默认程序打开本地路径
 // ---------------------------------------------------------------------------
 
-fn open_from_query(query: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+fn open_from_query(query: &str) -> BridgeReply {
     let raw = match query_param(query, "path") {
         Some(p) => p,
         None => return text_response(400, "missing path", "text/plain; charset=utf-8"),
@@ -785,20 +956,36 @@ fn percent_decode(s: &str) -> String {
 // 响应工具
 // ---------------------------------------------------------------------------
 
-fn text_response(
+/// 桥内部先算「状态 + 响应体」，再由调用方决定包装成 HTTP 响应（通道 A）
+/// 还是写进文件桥的 res-<id>.json（通道 B），两条通道共用同一份路由逻辑。
+struct BridgeReply {
     status: u16,
-    body: impl Into<String>,
-    content_type: &str,
-) -> tiny_http::Response<Cursor<Vec<u8>>> {
-    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes())
-        .expect("静态 Content-Type 一定合法");
-    tiny_http::Response::from_string(body.into())
-        .with_status_code(status)
-        .with_header(header)
-        .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap())
+    body: String,
+    ctype: String,
 }
 
-fn json_response(status: u16, body: impl Into<String>) -> tiny_http::Response<Cursor<Vec<u8>>> {
+impl BridgeReply {
+    fn into_http(self) -> tiny_http::Response<Cursor<Vec<u8>>> {
+        let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], self.ctype.as_bytes())
+            .expect("Content-Type 一定合法");
+        tiny_http::Response::from_string(self.body)
+            .with_status_code(self.status)
+            .with_header(header)
+            .with_header(
+                tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap(),
+            )
+    }
+}
+
+fn text_response(status: u16, body: impl Into<String>, content_type: &str) -> BridgeReply {
+    BridgeReply {
+        status,
+        body: body.into(),
+        ctype: content_type.to_string(),
+    }
+}
+
+fn json_response(status: u16, body: impl Into<String>) -> BridgeReply {
     text_response(status, body, "application/json; charset=utf-8")
 }
 

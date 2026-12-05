@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.2', 'version = 0.1.2', String(m.version));
+  ok(m.version === '0.1.3', 'version = 0.1.3', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -105,7 +105,7 @@ if (manifest) {
   const perm = m.requiredPermissions || {};
   ok(perm.localFileSystem === 'fullAccess', 'localFileSystem = fullAccess', String(perm.localFileSystem));
   const domains = perm.network && Array.isArray(perm.network.domains) ? perm.network.domains : [];
-  const expectedDomains = [];
+  const expectedDomains = ['http://127.0.0.1', 'http://localhost'];
   for (const h of ['127.0.0.1', 'localhost']) {
     for (let port = 17321; port <= 17329; port++) expectedDomains.push(`http://${h}:${port}`);
   }
@@ -113,14 +113,19 @@ if (manifest) {
   const unexpectedDomains = domains.filter((d) => !expectedDomains.includes(d));
   ok(
     missingDomains.length === 0 && unexpectedDomains.length === 0,
-    `network.domains = 127.0.0.1 + localhost × 17321–17329（${domains.length} 条）`,
+    `network.domains = 裸主机 + 127.0.0.1/localhost × 17321–17329（${domains.length} 条）`,
     missingDomains.length || unexpectedDomains.length
       ? '缺：' + missingDomains.join(', ') + '；多：' + unexpectedDomains.join(', ')
       : 'ok'
   );
   ok(
-    domains.every((d) => /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/.test(d)),
-    'network 域名为精确 origin（协议+主机+端口逐条匹配，不含路径）',
+    domains.every(
+      (d) =>
+        d === 'http://127.0.0.1' ||
+        d === 'http://localhost' ||
+        /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/.test(d)
+    ),
+    'network 域名为精确 origin（裸主机 + 端口逐条匹配，不含路径）',
     JSON.stringify(domains.slice(0, 3)) + ' …'
   );
   ok(!domains.some((d) => /[\s*]/.test(d) || d.endsWith('/')), 'network 域名无通配符 / 空格 / 尾斜杠（最小权限）', JSON.stringify(domains));
@@ -396,7 +401,10 @@ if (!cssRaw) {
   ok(/\.brandbar\s*\{[^}]*display:\s*flex/.test(css) && /\.brandbar\s*\{[^}]*align-items:\s*center/.test(css) && /\.brandbar\s*\{[^}]*white-space|\.brandname\s*\{[^}]*white-space:\s*nowrap/.test(css), '品牌行 flex + 居中，品牌名 nowrap（防竖排）');
   ok(/\.brandtext\s*\{[^}]*flex-basis:\s*\d+px/.test(css), '品牌文字块给出显式 flex-basis（不靠内容撑开）');
   ok(/\.brandmark\s*\{[^}]*flex-grow:\s*0/.test(css) && /\.brandmark\s*\{[^}]*flex-basis:\s*30px/.test(css), '品牌方块固定 30px（flex-grow:0 / flex-basis:30px）');
-  ok(/\.iconbtn\s*\{[^}]*width:\s*24px/.test(css) && /\.iconbtn\s*\{[^}]*height:\s*24px/.test(css) && /\.iconbtn\s*\{[^}]*flex-basis:\s*24px/.test(css), '图标按钮写死 24×24 + flex-basis:24px（防拉伸成椭圆）');
+  ok(
+    /\.iconbtn\s*\{[^}]*width:\s*32px/.test(css) && /\.iconbtn\s*\{[^}]*height:\s*32px/.test(css) && /\.iconbtn\s*\{[^}]*flex-basis:\s*32px/.test(css),
+    '图标按钮写死 32×32 + flex-basis:32px（0.1.3：真机太小/截断）'
+  );
   ok(/\.iconbtn\s*\{[^}]*border-radius:\s*6px/.test(css), '图标按钮圆角 6px（非 50%）');
   ok(/\.main\s*\{[^}]*position:\s*relative/.test(css) && /\.diag\s*\{[^}]*position:\s*absolute/.test(css), '诊断浮层用 absolute 铺满 main（不挤压卡片，也不依赖 flex 高度）');
   ok(!/\.seg[^{]*\{[^}]*width:\s*\d+px/.test(css), '分段按钮不写死宽度（等分 + min-width:0 + 省略号）');
@@ -447,7 +455,7 @@ if (!jsRaw) {
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.2'/.test(jsRaw), '面板版本 0.1.2');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.3'/.test(jsRaw), '面板版本 0.1.3');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -465,6 +473,35 @@ if (!jsRaw) {
   ok(/style\.flexGrow\s*=/.test(jsRaw) && /style\.flexBasis\s*=/.test(jsRaw), 'JS 用 flexGrow/flexShrink/flexBasis 长写');
   ok(/compat\.iconSizes/.test(jsRaw) && /品牌名被换行/.test(jsRaw), '运行时自检会量品牌名/图标按钮尺寸并报出真机兼容问题');
   ok(/panelWidth|appWidth/.test(jsRaw), '运行时自检记录面板实测宽度（真机 320/240 复核）');
+
+  /* 0.1.3：状态只认最近一次成功响应 / 轮询不重排 / 文件桥通道 */
+  ok(/CONN_TTL_MS\s*=\s*10000/.test(jsRaw), '连接状态 TTL = 10s（只有最近一次成功响应才算已连接）');
+  ok(
+    /function recordOk/.test(jsRaw) && /function recordFail/.test(jsRaw) && /lastAttempt/.test(jsRaw),
+    '连接状态只由 recordOk/recordFail 写入 lastAttempt（不再用端口发现/HTTP 200 等旁路信号）'
+  );
+  const renderConnBody = (jsRaw.match(/function renderConn\(\)\s*\{([\s\S]*?)\n  \}/) || [])[1] || '';
+  ok(
+    /function renderConn\(\)[\s\S]*?CONN_TTL_MS/.test(jsRaw) &&
+      renderConnBody.length > 0 &&
+      !/state\.conn === 'ok'/.test(renderConnBody),
+    '底部状态行按 lastAttempt + 10s TTL 判定（renderConn 不再读 state.conn 判已连接）'
+  );
+  const pollBody = (jsRaw.match(/function pollConn\(\)\s*\{([\s\S]*?)\n  \}/) || [])[1] || '';
+  ok(
+    pollBody.length > 0 && !/applyLayout|renderAll|renderOrders|renderNeeds|innerHTML/.test(pollBody),
+    '状态轮询只更新文本/圆点，不调 applyLayout 或任何 render*（真机颤动根因之一）'
+  );
+  ok(/setInterval\(pollConn/.test(jsRaw) && /POLL_CONN_MS\s*=\s*3000/.test(jsRaw), '状态轮询有独立 3s 定时器');
+  ok(
+    /function fileBridgeGet/.test(jsRaw) && /function fileBridgeDir/.test(jsRaw) && jsRaw.includes('req-') && jsRaw.includes('res-'),
+    '文件桥通道 B：req-/res-<id>.json 协议'
+  );
+  ok(jsRaw.includes('QTNA') && jsRaw.includes('AppData/Local'), '文件桥目录按 %LOCALAPPDATA%\\QTNA\\bridge 约定推导');
+  ok(/function initChannel/.test(jsRaw) && /function quickHttpProbe/.test(jsRaw), '启动先试 http（1.5s 预算）再自动切文件桥');
+  ok(jsRaw.includes("state.channel === 'file'"), '请求层按当前通道走 http / file');
+  ok(jsRaw.includes("' · ' + chLabel"), '状态行标注当前通道（http / file）');
+  ok(/fileDirPath/.test(jsRaw) && /渠道/.test('渠道') && /文件桥/.test(jsRaw), '诊断输出包含文件桥目录与错误');
 }
 
 /* ---------------- 对比度 ---------------- */
