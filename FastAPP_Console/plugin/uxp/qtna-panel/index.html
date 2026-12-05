@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>两小只摄影 · 客户需求</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+
+    <header class="brandbar">
+      <span class="brandmark" aria-hidden="true">两</span>
+      <div class="brandtext">
+        <div class="brandname">两小只摄影</div>
+        <div class="brandsub">修图时也能看到客户需求</div>
+      </div>
+      <span class="dot dot-idle conn" id="connDot" aria-hidden="true"></span>
+      <button class="iconbtn" id="themeBtn" type="button" title="切换到深色主题" aria-label="切换到深色主题">☾</button>
+      <button class="iconbtn" id="refreshBtn" type="button" title="刷新订单" aria-label="刷新订单">↻</button>
+    </header>
+
+    <nav class="views" aria-label="订单时间范围">
+      <div class="segmented" role="group" aria-label="订单时间范围">
+        <button class="seg" id="segToday" type="button" data-view="today" aria-pressed="true">今天</button>
+        <button class="seg" id="segAll" type="button" data-view="all" aria-pressed="false">全部</button>
+        <button class="seg" id="segRecent" type="button" data-view="recent7" aria-pressed="false">近 7 天</button>
+        <button class="seg" id="segDate" type="button" data-view="date" aria-pressed="false">选日期</button>
+      </div>
+      <div class="daterow" id="dateRow" hidden>
+        <label class="sr-only" for="dateInput">拍摄日期，格式 YYYY-MM-DD</label>
+        <input class="field" id="dateInput" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" spellcheck="false">
+        <button class="btn btn-sm" id="dateGo" type="button">查询</button>
+      </div>
+    </nav>
+
+    <main class="main" id="main">
+
+      <section class="card card-doc" id="docCard" aria-labelledby="docTitle">
+        <div class="cardhead">
+          <h2 class="cardtitle" id="docTitle">当前文档</h2>
+          <span class="cardmeta" id="docMeta">读取中</span>
+        </div>
+        <div class="docname" id="docName">未打开文档</div>
+        <div class="docdim" id="docDim"></div>
+        <div class="docmatch" id="docMatch" hidden></div>
+      </section>
+
+      <section class="card card-needs" id="needsCard" aria-labelledby="needsTitle">
+        <div class="cardhead">
+          <h2 class="cardtitle" id="needsTitle">客户需求</h2>
+          <span class="cardmeta" id="needsMeta">—</span>
+        </div>
+        <div class="needslist" id="needsList" tabindex="0" aria-label="客户意见与工作室回复"></div>
+      </section>
+
+      <section class="card card-orders" id="ordersCard" aria-labelledby="ordersTitle">
+        <div class="cardhead">
+          <h2 class="cardtitle" id="ordersTitle">订单</h2>
+          <span class="cardmeta" id="ordersMeta">—</span>
+        </div>
+        <div class="orderlist" id="orderList" tabindex="0" aria-label="订单列表"></div>
+      </section>
+
+      <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+
+    </main>
+
+    <footer class="statusbar">
+      <span class="dot dot-idle" id="statusDot" aria-hidden="true"></span>
+      <span class="statustext" id="statusText">正在连接桌面端…</span>
+      <button class="btn btn-sm" id="openDesktopBtn" type="button">打开桌面端</button>
+    </footer>
+
+  </div>
+
+  <pre id="selfcheck" class="selfcheck" hidden></pre>
+  <script src="main.js"></script>
+</body>
+</html>

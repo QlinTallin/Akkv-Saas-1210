@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+/**
+ * 两小只摄影 · PS UXP 面板截图与运行时自检（无 PS 环境下的自动化验证）
+ *
+ * 为什么用 CDP 而不是 `--dump-dom --window-size`：
+ *   Windows 对窗口最小宽度有约束，headless 窗口会被钳到 ~500px，
+ *   dump-dom 拿到的视口根本不是 300/320px，无法验证真实面板尺寸。
+ *   这里改用 Edge `--remote-debugging-port=0` + CDP：
+ *   Emulation.setDeviceMetricsOverride 精确设置视口 → 截图 + 读取自检 JSON，
+ *   一套流程同时拿到「像素截图」和「运行时布局证据」。
+ *
+ * 用法：node screenshots.mjs [--out <截图目录>]
+ */
+import http from 'node:http';
+import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const panelDir = join(here, 'qtna-panel');
+const args = process.argv.slice(2);
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.6.6-PS';
+const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+
+mkdirSync(outDir, { recursive: true });
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png'
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- 静态服务 ---------------- */
+const server = http.createServer((req, res) => {
+  let p = '/';
+  try {
+    p = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+  } catch (e) {
+    res.writeHead(400);
+    res.end('bad url');
+    return;
+  }
+  if (p === '/' || p === '') p = '/index.html';
+  const abs = join(panelDir, p.replace(/^\/+/, ''));
+  if (!abs.startsWith(panelDir)) {
+    res.writeHead(403);
+    res.end('forbidden');
+    return;
+  }
+  try {
+    const data = readFileSync(abs);
+    res.writeHead(200, { 'content-type': MIME[extname(abs).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(data);
+  } catch (e) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('404 ' + p);
+  }
+});
+
+/* ---------------- 极简 CDP 客户端（Node 18+ 自带 WebSocket） ---------------- */
+class Cdp {
+  constructor(ws) {
+    this.ws = ws;
+    this.nextId = 1;
+    this.pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data));
+      } catch (e) {
+        return;
+      }
+      if (msg.id && this.pending.has(msg.id)) {
+        const item = this.pending.get(msg.id);
+        clearTimeout(item.timer);
+        this.pending.delete(msg.id);
+        if (msg.error) item.reject(new Error(msg.method + ': ' + JSON.stringify(msg.error)));
+        else item.resolve(msg.result);
+      }
+    });
+  }
+
+  send(method, params, sessionId) {
+    const id = this.nextId++;
+    const payload = { id, method, params: params || {} };
+    if (sessionId) payload.sessionId = sessionId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('CDP 超时：' + method));
+      }, 25000);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch (e) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(e);
+      }
+    });
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch (e) {}
+  }
+}
+
+function connectWs(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const timer = setTimeout(() => reject(new Error('WebSocket 连接超时：' + wsUrl)), 15000);
+    ws.addEventListener('open', () => {
+      clearTimeout(timer);
+      resolve(ws);
+    });
+    ws.addEventListener('error', () => {
+      clearTimeout(timer);
+      reject(new Error('WebSocket 连接失败：' + wsUrl));
+    });
+  });
+}
+
+async function launchEdge() {
+  const profile = join(os.tmpdir(), 'qtna-edge-cdp-' + process.pid + '-' + Date.now());
+  try {
+    rmSync(profile, { recursive: true, force: true });
+  } catch (e) {}
+  const child = spawn(
+    EDGE,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--remote-debugging-port=0',
+      '--user-data-dir=' + profile,
+      'about:blank'
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  let stderr = '';
+  child.stderr.on('data', (d) => {
+    stderr += d;
+  });
+  const portFile = join(profile, 'DevToolsActivePort');
+  const deadline = Date.now() + 25000;
+  let lines = [];
+  while (Date.now() < deadline) {
+    if (existsSync(portFile)) {
+      try {
+        lines = readFileSync(portFile, 'utf8').split(/\r?\n/);
+      } catch (e) {
+        lines = [];
+      }
+      if (lines.length >= 2 && lines[0].trim() && lines[1].trim()) break;
+    }
+    await sleep(100);
+  }
+  if (lines.length < 2) {
+    try {
+      child.kill('SIGKILL');
+    } catch (e) {}
+    throw new Error('Edge 没有写出 DevToolsActivePort；stderr=' + stderr.slice(0, 500));
+  }
+  const port = lines[0].trim();
+  const wsPath = lines[1].trim();
+  const wsUrl = 'ws://127.0.0.1:' + port + wsPath;
+  const ws = await connectWs(wsUrl);
+  return { child, profile, cdp: new Cdp(ws), wsUrl };
+}
+
+/* ---------------- 场景 ---------------- */
+const scenes = [
+  { id: 'light', theme: 'light', title: '浅色主题 · 320×900', url: '/index.html?mock=1', w: 320, h: 900 },
+  { id: 'dark', theme: 'dark', title: '深色主题 · 320×900', url: '/index.html?mock=1&theme=dark', w: 320, h: 900 },
+  { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400 }
+];
+
+async function capture(edgeCtx, scene, baseUrl) {
+  const { cdp } = edgeCtx;
+  const file = join(outDir, '0' + (scenes.indexOf(scene) + 1) + '-' + scene.id + '-' + scene.w + 'x' + scene.h + '.png');
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  const S = sessionId;
+
+  await cdp.send('Page.enable', {}, S);
+  await cdp.send('Runtime.enable', {}, S);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: scene.w, height: scene.h, deviceScaleFactor: 2, mobile: false }, S);
+  await cdp.send('Page.navigate', { url: baseUrl + scene.url }, S);
+
+  for (let i = 0; i < 100; i++) {
+    const r = await cdp.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, S);
+    if (r.result && r.result.value === 'complete') break;
+    await sleep(100);
+  }
+  await sleep(4300); /* main.js 在 mock 下 1200/2400/3400ms 各跑一次自检 */
+
+  const expr =
+    '(function(){' +
+    'var el=document.getElementById("selfcheck");' +
+    'var ids=["app","main","docCard","needsCard","ordersCard","needsList","orderList","statusText","docMatch"];' +
+    'var rects={};' +
+    'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    '})()';
+  const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
+  const payload = JSON.parse(evalRes.result.value);
+
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, S);
+  writeFileSync(file, Buffer.from(shot.data, 'base64'));
+
+  await cdp.send('Target.closeTarget', { targetId });
+
+  let selfcheck = null;
+  if (payload.selfcheck) {
+    try {
+      selfcheck = JSON.parse(payload.selfcheck);
+    } catch (e) {
+      selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
+    }
+  }
+  return { file, selfcheck, rects: payload.rects, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+}
+
+function pngSize(absPath) {
+  const buf = readFileSync(absPath);
+  if (buf.length < 24 || buf.toString('ascii', 1, 4) !== 'PNG') return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+async function main() {
+  if (!existsSync(EDGE)) {
+    console.error('找不到 Edge：' + EDGE);
+    process.exit(2);
+  }
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = 'http://127.0.0.1:' + server.address().port;
+  console.log('静态服务：' + baseUrl + ' → ' + panelDir);
+
+  const edgeCtx = await launchEdge();
+  console.log('Edge headless 已启动：' + edgeCtx.wsUrl);
+
+  const report = { panelDir, edge: EDGE, mode: 'mock', method: 'CDP Emulation.setDeviceMetricsOverride', generatedAt: new Date().toISOString(), baseUrl, shots: [] };
+  let failures = 0;
+
+  for (const scene of scenes) {
+    const r = await capture(edgeCtx, scene, baseUrl);
+    const entry = { ...scene, ...r, expectPixels: { width: scene.w * 2, height: scene.h * 2 } };
+    const px = pngSize(r.file);
+    entry.pixels = px;
+    entry.bytes = statSync(r.file).size;
+    entry.pixelsMatch = !!px && px.width === scene.w * 2 && px.height === scene.h * 2;
+    entry.nonTrivial = entry.bytes > 20000;
+    if (!entry.pixelsMatch) failures++;
+    if (!entry.nonTrivial) failures++;
+
+    const problems = [];
+    const sc = r.selfcheck;
+    if (!sc || sc.parseError) {
+      problems.push('自检 JSON 读取失败：' + (sc && sc.parseError ? sc.parseError : '未生成'));
+    } else {
+      entry.checks = {
+        selfCheckOk: sc.ok === true,
+        noIssues: Array.isArray(sc.issues) && sc.issues.length === 0,
+        theme: sc.theme === scene.theme && r.domTheme === scene.theme,
+        viewportExact: sc.layout && sc.layout.viewport && sc.layout.viewport.width === scene.w && sc.layout.viewport.height === scene.h,
+        orders: sc.counts && sc.counts.orders >= 3,
+        needsMessages: sc.counts && sc.counts.needsMessages >= 1,
+        customerHighlight: sc.counts && sc.counts.customerMessages >= 1,
+        highlightUnique: sc.counts && sc.counts.highlightBlocks === 1,
+        noHOverflow: r.overflowX <= 1 && !(sc.layout && sc.layout.page && sc.layout.page.scrollWidth > sc.layout.page.clientWidth + 1),
+        noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
+        minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
+        minFont: !!(sc.typography && sc.typography.minFontSize >= 11)
+      };
+      entry.failedChecks = Object.keys(entry.checks).filter((k) => !entry.checks[k]);
+      if (entry.failedChecks.length) failures++;
+      if (sc.issues && sc.issues.length) problems.push('自检问题：' + sc.issues.join('；'));
+    }
+    if (!entry.pixelsMatch) problems.push('截图像素 ' + (px ? px.width + '×' + px.height : '?') + ' ≠ ' + (scene.w * 2) + '×' + (scene.h * 2));
+    if (!entry.nonTrivial) problems.push('截图疑似空白（' + entry.bytes + ' 字节）');
+
+    report.shots.push(entry);
+
+    console.log('\n▸ ' + scene.title);
+    console.log('  截图：' + r.file + '（' + (px ? px.width + '×' + px.height : '?') + '，' + (entry.bytes / 1024).toFixed(1) + ' KB）');
+    console.log('  视口：' + r.viewport.width + '×' + r.viewport.height + '，横向溢出=' + r.overflowX + 'px');
+    console.log('  卡片位置：' + ['docCard', 'needsCard', 'ordersCard'].map((k) => k + '=' + (r.rects[k] ? r.rects[k].top + '→' + r.rects[k].bottom : '?')).join('，'));
+    if (sc && !sc.parseError) {
+      console.log('  自检：ok=' + sc.ok + '，状态行=' + sc.statusText);
+      console.log('  渲染：订单 ' + sc.counts.orders + ' 单（展开 ' + sc.counts.expandedOrders + '），需求 ' + sc.counts.needsMessages + ' 条（客户 ' + sc.counts.customerMessages + ' / 工作室 ' + sc.counts.studioMessages + '），徽标 ' + sc.counts.badges + '，高亮块 ' + sc.counts.highlightBlocks);
+      console.log('  滚动区：需求可视高 ' + (sc.layout.needs ? sc.layout.needs.clientHeight : '?') + 'px（内容高 ' + (sc.layout.needs ? sc.layout.needs.scrollHeight : '?') + '），订单可视高 ' + (sc.layout.orders ? sc.layout.orders.clientHeight : '?') + 'px（内容高 ' + (sc.layout.orders ? sc.layout.orders.scrollHeight : '?') + '）');
+      console.log('  排版：最矮按钮 ' + sc.typography.minButtonHeight + 'px，最小字号 ' + sc.typography.minFontSize + 'px');
+      console.log('  检查项：' + Object.keys(entry.checks).map((k) => (entry.checks[k] ? '✓' : '✗') + k).join(' '));
+    }
+    if (problems.length) console.log('  ✗ ' + problems.join('；'));
+  }
+
+  try {
+    await edgeCtx.cdp.send('Browser.close');
+  } catch (e) {}
+  edgeCtx.cdp.close();
+  try {
+    edgeCtx.child.kill();
+  } catch (e) {}
+  try {
+    rmSync(edgeCtx.profile, { recursive: true, force: true });
+  } catch (e) {}
+  server.close();
+
+  report.failures = failures;
+  writeFileSync(join(outDir, '截图与运行时自检报告.json'), JSON.stringify(report, null, 2), 'utf8');
+  console.log('\n' + '='.repeat(64));
+  console.log(failures === 0 ? '✅ 截图与运行时自检全部通过' : '❌ 有 ' + failures + ' 项失败');
+  console.log('报告：' + join(outDir, '截图与运行时自检报告.json'));
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((e) => {
+  console.error('运行失败：' + (e && e.stack ? e.stack : e));
+  try {
+    server.close();
+  } catch (err) {}
+  process.exit(1);
+});

@@ -1,0 +1,53 @@
+{
+  "manifestVersion": 5,
+  "id": "studio.qtna.panel",
+  "name": "两小只摄影",
+  "version": "0.1.0",
+  "main": "index.html",
+  "host": {
+    "app": "PS",
+    "minVersion": "23.0.0"
+  },
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess",
+    "network": {
+      "domains": [
+        "http://127.0.0.1:17321"
+      ]
+    },
+    "clipboard": "readAndWrite"
+  },
+  "icons": [
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/icon.png",
+      "scale": [1, 2],
+      "theme": ["darkest", "dark", "medium", "light", "lightest"],
+      "species": ["generic"]
+    }
+  ],
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "qtnaPanel",
+      "label": {
+        "default": "两小只摄影"
+      },
+      "minimumSize": { "width": 300, "height": 400 },
+      "maximumSize": { "width": 600, "height": 2000 },
+      "preferredDockedSize": { "width": 320, "height": 900 },
+      "preferredFloatingSize": { "width": 320, "height": 900 },
+      "icons": [
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/icon.png",
+          "scale": [1, 2],
+          "theme": ["darkest", "dark", "medium", "light", "lightest"],
+          "species": ["generic"]
+        }
+      ]
+    }
+  ]
+}
