@@ -18,9 +18,8 @@ local Menu = {}
 --- 在 async task 里跑：网络请求只能在 LrTasks 异步任务里调用（Lr 的硬性要求）
 local function runInTask(label, fn)
   LrTasks.startAsyncTask(function()
-    local ok, err = xpcall(fn, function(e)
-      return tostring(e)
-    end)
+    -- Lightroom 的 Lua 沙箱里没有 xpcall（线上报过 attempt to call global 'xpcall' (a nil value)）
+    local ok, err = pcall(fn)
     if not ok then
       print('[QTNA] ' .. label .. ' 失败: ' .. tostring(err))
       LrDialogs.message(label, '插件内部出错了：\n' .. tostring(err) .. '\n\n先重启 Lightroom 再试；一直这样就把这行发给店主。', 'critical')
