@@ -7,12 +7,19 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.6';
+  var PANEL_VERSION = '0.1.7';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
   var THEME_KEY = 'qtna.ps.theme';
-  var POLL_MS = 1500;
+  var SETTINGS_KEY = 'qtna.ps.settings';
+  var PORT_MIN = 17321;
+  var PORT_MAX = 17329;
+  var CHANNEL_MODES = ['auto', 'file', 'http'];
+  var THEME_PREFS = ['light', 'dark', 'auto'];
+  var REFRESH_MS_OPTIONS = [200, 500, 1000];
+  var REFRESH_MS_DEFAULT = 500;
+  var SETTINGS_DEFAULT = { host: '127.0.0.1', port: 17321, channel: 'auto', theme: 'light', refreshMs: 500 };
   var POLL_CONN_MS = 3000; /* 状态轮询：只改文本节点，绝不重排布局 */
   var CONN_TTL_MS = 10000; /* 只有「最近一次成功响应」在 10s 内才显示已连接 */
   var FILE_BRIDGE_REL = 'QTNA/bridge';
@@ -96,8 +103,25 @@
     notice: null,
     noticeTimer: null,
     seq: 0,
-    selfcheck: null
+    selfcheck: null,
+    /* 0.1.7 设置：settings 是持久化偏好，channelMode 是生效的通道模式，
+       settingsOn/advOn 只控制浮层与「高级信息」的展开状态。 */
+    settings: null,
+    channelMode: 'auto',
+    refreshMs: REFRESH_MS_DEFAULT,
+    settingsOn: false,
+    advOn: false,
+    testResult: null,
+    testProbe: null,
+    httpProbe: null,
+    form: null
   };
+
+  state.settings = loadSettings();
+  state.channelMode = state.settings.channel;
+  state.refreshMs = state.settings.refreshMs;
+  state.host = state.settings.host;
+  state.port = state.settings.port;
 
   /* ================= 基础工具 ================= */
 
@@ -230,19 +254,110 @@
   }
   BridgeError.prototype = Object.create(Error.prototype);
 
-  /* ================= 主题 ================= */
+  /* ================= 本地设置（0.1.7） =================
+   * 设置项全部持久化在 localStorage 的 qtna.ps.settings 单键 JSON 里：
+   *   host 桌面端主机 / port 端口（限 17321–17329）/ channel 通道模式（auto|file|http）
+   *   theme 主题偏好（light|dark|auto=跟随 PS）/ refreshMs 刷新间隔（200|500|1000）
+   * 非法/缺省字段回落到默认值；0.1.6 只存过主题，老用户升级时迁移 THEME_KEY。
+   */
+  function normHost(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!/^[A-Za-z0-9.\-]{1,64}$/.test(s)) return '';
+    return s;
+  }
+
+  function normPort(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!/^\d{5}$/.test(s)) return 0;
+    var n = parseInt(s, 10);
+    if (isNaN(n) || n < PORT_MIN || n > PORT_MAX) return 0;
+    return n;
+  }
+
+  function normSettings(raw) {
+    var out = {
+      host: SETTINGS_DEFAULT.host,
+      port: SETTINGS_DEFAULT.port,
+      channel: SETTINGS_DEFAULT.channel,
+      theme: SETTINGS_DEFAULT.theme,
+      refreshMs: SETTINGS_DEFAULT.refreshMs
+    };
+    if (raw && typeof raw === 'object') {
+      var h = normHost(raw.host);
+      if (h) out.host = h;
+      var p = normPort(raw.port);
+      if (p) out.port = p;
+      if (CHANNEL_MODES.indexOf(raw.channel) >= 0) out.channel = raw.channel;
+      if (THEME_PREFS.indexOf(raw.theme) >= 0) out.theme = raw.theme;
+      var ms = Number(raw.refreshMs);
+      if (REFRESH_MS_OPTIONS.indexOf(ms) >= 0) out.refreshMs = ms;
+    }
+    return out;
+  }
+
+  function loadSettings() {
+    var saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    } catch (e) {
+      saved = null;
+    }
+    var out = normSettings(saved);
+    if (!saved) {
+      /* 0.1.6 及更早只存了主题：老用户升级时沿用，不被默认浅色覆盖 */
+      try {
+        var legacy = localStorage.getItem(THEME_KEY);
+        if (legacy === 'dark' || legacy === 'light') out.theme = legacy;
+      } catch (e2) {}
+    }
+    return out;
+  }
+
+  function saveSettings(next) {
+    state.settings = normSettings(next);
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+    } catch (e) {}
+    return state.settings;
+  }
+
+  /* ================= 主题（浅 / 深 / 跟随 PS） ================= */
+
+  function detectHostTheme() {
+    try {
+      if (typeof require === 'function') {
+        var uxp = require('uxp');
+        var hu = uxp && uxp.hostUI;
+        if (hu) {
+          var t = typeof hu.getTheme === 'function' ? hu.getTheme() : hu.theme;
+          if (t) {
+            var s = String(t).toLowerCase();
+            if (s === 'light' || s === 'lightest') return 'light';
+            if (s === 'dark' || s === 'darkest' || s === 'medium') return 'dark';
+          }
+        }
+      }
+    } catch (e) {}
+    try {
+      if (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+    } catch (e2) {}
+    return 'light';
+  }
+
+  function resolveTheme(pref) {
+    if (pref === 'auto') return detectHostTheme();
+    return pref === 'dark' ? 'dark' : 'light';
+  }
 
   function loadTheme() {
     if (params.theme === 'dark' || params.theme === 'light') return params.theme;
-    try {
-      var v = localStorage.getItem(THEME_KEY);
-      if (v === 'dark' || v === 'light') return v;
-    } catch (e) {}
-    return 'light'; /* 用户偏好：默认浅色，白色面板在深色 PS 里更突出客户需求 */
+    return state.settings ? state.settings.theme : SETTINGS_DEFAULT.theme;
   }
 
-  function applyTheme(theme) {
-    state.theme = theme === 'dark' ? 'dark' : 'light';
+  function applyTheme(pref) {
+    var p = THEME_PREFS.indexOf(pref) >= 0 ? pref : SETTINGS_DEFAULT.theme;
+    state.themePref = p;
+    state.theme = resolveTheme(p);
     document.documentElement.setAttribute('data-theme', state.theme);
     var btn = $('themeBtn');
     if (btn) {
@@ -262,7 +377,7 @@
   /* ---------- 网络传输层：fetch → XMLHttpRequest → require('uxp').network ----------
    * UXP 对本地 http 的 fetch 实现因 PS 版本而异，可能被直接拦掉；
    * 三种方式依次尝试，每一步的 name/message/status 都记进 state.attempts，
-   * 诊断面板（右上角「诊」）可一键复制这些原始错误。
+   * 设置 → 高级信息里可一键复制这些原始错误。
    */
 
   function bridgeBase() {
@@ -452,9 +567,11 @@
   function recordOk(transport, info) {
     var host = (info && info.host) || state.host || '127.0.0.1';
     var port = (info && info.port) || state.port || BRIDGE_PORTS[0];
+    var ms = info && (typeof info.ms === 'number' ? info.ms : typeof info.totalMs === 'number' ? info.totalMs : 0);
     state.lastAttempt = {
       ok: true,
       at: Date.now(),
+      ms: ms,
       transport: transport || '',
       host: host,
       port: port,
@@ -633,7 +750,7 @@
         var ms = Date.now() - t0;
         recordAttempt({ transport: 'file', url: path, ok: !!body.ok, status: body.status || 0, ms: ms, errorName: '', errorMessage: '' });
         if (!body.ok) throw new BridgeError(classifyStatus(body.status || 500), '文件桥 HTTP ' + (body.status || 0));
-        return { status: body.status || 200, ok: true, text: String(body.body || ''), transport: 'file' };
+        return { status: body.status || 200, ok: true, text: String(body.body || ''), transport: 'file', ms: ms };
       }
       return dir.createFile(reqName, { overwrite: true }).then(function (file) {
         return file.write(reqText);
@@ -651,7 +768,8 @@
 
   function bridgeGet(path, timeoutMs) {
     if (useMock) return Promise.reject(new BridgeError('mock', 'mock 模式不发真实请求'));
-    if (state.channel === 'file') {
+    /* 0.1.7：通道模式决定要不要降级；「仅 HTTP」不再偷偷改用文件桥 */
+    if (state.channelMode === 'file' || state.channel === 'file') {
       return fileBridgeGet(path, timeoutMs || 5000).then(function (r) {
         state.transport = 'file';
         return r;
@@ -660,13 +778,18 @@
     var url = bridgeBase() + path;
     return requestChain(url, timeoutMs || 6000).then(function (r) {
       if (!r.ok) throw new BridgeError(classifyStatus(r.status), 'HTTP ' + r.status + ' ' + path);
-      recordOk(r.transport, { host: state.host, port: state.port, version: state.bridgeVersion });
-      return { status: r.status, ok: r.ok, text: r.text, transport: r.transport };
+      recordOk(r.transport, { host: state.host, port: state.port, version: state.bridgeVersion, totalMs: r.totalMs });
+      return { status: r.status, ok: r.ok, text: r.text, transport: r.transport, ms: r.totalMs };
     }, function (err) {
+      if (state.channelMode === 'http') {
+        recordFail(err && err.kind ? err.kind : 'desktop_off', attemptSummary(err));
+        renderConn();
+        throw err;
+      }
       /* 通道 A 失败：自动降级到文件桥；文件桥成功就切通道并记住成功响应 */
       return fileBridgeGet(path, 4000).then(function (r) {
         state.transport = 'file';
-        recordOk('file', { host: state.host, port: state.port, version: state.bridgeVersion });
+        recordOk('file', { host: state.host, port: state.port, version: state.bridgeVersion, totalMs: r.ms });
         return r;
       }, function (fileErr) {
         recordFail(err && err.kind ? err.kind : 'desktop_off', attemptSummary(err) + ' / file:' + errName(fileErr) + ' ' + errMsg(fileErr));
@@ -759,13 +882,13 @@
 
   function errorCopy(kind) {
     if (kind === 'desktop_off') {
-      return { kind: kind, text: '桌面端没开', hint: '打开「两小只摄影」桌面端后点刷新；还不行点右上角「诊」复制诊断结果发给工作室。' };
+      return { kind: kind, text: '桌面端没开', hint: '打开「两小只摄影」桌面端后点刷新；还不行到设置 → 高级信息复制诊断发给工作室。' };
     }
     if (kind === 'http_blocked') {
       return {
         kind: kind,
         text: '当前 Photoshop 不允许本地 http',
-        hint: 'fetch / XMLHttpRequest / uxp.network 三种请求都被拦下了。请先点「诊」复制结果；若确认是 UXP 限制，桌面端桥需要升级为带证书的 https。'
+        hint: 'fetch / XMLHttpRequest / uxp.network 三种请求都被拦下了。可以到设置 → 连接通道改「仅文件」；设置页高级信息可复制诊断结果。'
       };
     }
     if (kind === 'not_logged_in') {
@@ -788,63 +911,109 @@
 
   function probeTransport(name, host, port, timeoutMs) {
     var url = 'http://' + host + ':' + port + '/plugin/ping';
+    var ts = Date.now();
     return TRANSPORTS[name](url, timeoutMs).then(function (res) {
       if (!res.ok) throw new BridgeError(classifyStatus(res.status), 'HTTP ' + res.status);
       var json = null;
       try {
-        json = JSON.parse(String(res.text || '').replace(/^\\uFEFF/, ''));
+        json = JSON.parse(String(res.text || '').replace(/^\uFEFF/, ''));
       } catch (e) {
         throw new BridgeError('bad_response', 'ping 返回不是 JSON');
       }
       if (!json || json.ok !== true) throw new BridgeError('bad_response', 'ping 返回 ok!==true');
-      recordOk(name, { host: host, port: port, version: json.version || '' });
-      return { host: host, port: port, version: json.version || '', transport: name, totalMs: 0 };
+      var ms = Date.now() - ts;
+      recordOk(name, { host: host, port: port, version: json.version || '', totalMs: ms });
+      return { host: host, port: port, version: json.version || '', transport: name, totalMs: ms };
     });
   }
 
-  /* 启动探测通道 A 的预算：三种 transport 合计 ≤1.5s，失败立即降级到文件桥 */
+  /* 启动探测通道 A 的预算：三种 transport 合计 ≤1.5s，失败立即降级到文件桥。
+     0.1.7：顺手把三路各自的 ok/耗时/错误名记进 state.httpProbe，设置页「高级信息」
+     和「三种请求的失败原因」直接读它，不必再跑一次诊断。 */
   function quickHttpProbe() {
     var order = ['fetch', 'xhr', 'uxp'];
     var t0 = Date.now();
+    var probe = [];
     function attempt(i) {
       if (i >= order.length || Date.now() - t0 > 1500) {
-        var err = new BridgeError('http_blocked', 'http 三路探测 1.5s 内均失败');
-        err.attempts = state.attempts.slice(-3);
+        state.httpProbe = probe;
+        var err = new BridgeError('http_blocked', 'http 三路探测 1.5s 内均未通过');
+        err.attempts = probe.slice();
         return Promise.reject(err);
       }
       var host = state.host || '127.0.0.1';
       var port = state.port || BRIDGE_PORTS[0];
+      var ts = Date.now();
       return probeTransport(order[i], host, port, 700).then(function (r) {
+        probe.push({ transport: order[i], ok: true, status: 200, ms: Date.now() - ts, errorName: '', errorMessage: '' });
+        state.httpProbe = probe;
         r.totalMs = Date.now() - t0;
         return r;
-      }, function () { return attempt(i + 1); });
+      }, function (err) {
+        probe.push({ transport: order[i], ok: false, status: 0, ms: Date.now() - ts, errorName: errName(err), errorMessage: errMsg(err) });
+        return attempt(i + 1);
+      });
     }
     return attempt(0);
   }
 
   function fileBridgePing(timeoutMs) {
+    var t0 = Date.now();
     return fileBridgeGet('/plugin/ping', timeoutMs || 2000).then(function (res) {
       var json = null;
       try { json = JSON.parse(String(res.text || '')); } catch (e) {
         throw new BridgeError('bad_response', '文件桥 ping 返回不是 JSON');
       }
       if (!json || json.ok !== true) throw new BridgeError('bad_response', '文件桥 ping 返回 ok!==true');
-      return { port: Number(json.port) || state.port || BRIDGE_PORTS[0], version: json.version || '' };
+      return { port: Number(json.port) || state.port || BRIDGE_PORTS[0], version: json.version || '', ms: Date.now() - t0 };
     });
   }
 
   function initChannel() {
     if (useMock) {
       state.transport = 'mock';
-      recordOk('http', { host: '127.0.0.1', port: 17321, version: 'mock' });
-      return Promise.resolve('http');
+      /* 浏览器预览对齐真机最终状态：本地 http 被 UXP 拦下后走的是文件桥 */
+      recordOk('file', { host: '127.0.0.1', port: 17321, version: 'mock', totalMs: 0 });
+      return Promise.resolve('file');
+    }
+    var mode = state.channelMode || 'auto';
+    /* 仅文件：绝不发起本地 http 请求（真机 UXP 8.1.1 对本地 http 的拒绝会刷日志） */
+    if (mode === 'file') {
+      return fileBridgePing(2500).then(function (r) {
+        state.transport = 'file';
+        recordOk('file', { host: state.host || '127.0.0.1', port: r.port, version: r.version, totalMs: r.ms });
+        renderConn();
+        return 'file';
+      }, function (err) {
+        state.channel = '';
+        recordFail('file_unavailable', '仅文件通道：' + errName(err) + ' ' + errMsg(err));
+        renderConn();
+        throw new BridgeError('file_unavailable', '文件桥连不上：' + errMsg(err));
+      });
+    }
+    /* 仅 HTTP：失败就报错，不偷偷降级（方便用户在「测试连接」里定位地址问题） */
+    if (mode === 'http') {
+      if (state.channel === 'http' && state.lastAttempt && state.lastAttempt.ok && Date.now() - state.lastAttempt.at <= CONN_TTL_MS) {
+        return Promise.resolve('http');
+      }
+      return quickHttpProbe().then(function (r) {
+        state.transport = r.transport;
+        recordOk(r.transport, r);
+        renderConn();
+        return 'http';
+      }, function (err) {
+        state.channel = '';
+        recordFail(err && err.kind ? err.kind : 'http_blocked', attemptSummary(err));
+        renderConn();
+        throw err;
+      });
     }
     if (state.channel === 'http' && state.lastAttempt && state.lastAttempt.ok && Date.now() - state.lastAttempt.at <= CONN_TTL_MS) {
       return Promise.resolve('http');
     }
     if (state.channel === 'file') {
       return fileBridgePing(2000).then(function (r) {
-        recordOk('file', { host: state.host, port: r.port, version: r.version });
+        recordOk('file', { host: state.host, port: r.port, version: r.version, totalMs: r.ms });
         return 'file';
       }, function () {
         state.channel = '';
@@ -861,14 +1030,14 @@
       errs.push('http：' + errName(err) + ' ' + errMsg(err));
       return fileBridgePing(2200).then(function (r) {
         state.transport = 'file';
-        recordOk('file', { host: state.host || '127.0.0.1', port: r.port, version: r.version });
+        recordOk('file', { host: state.host || '127.0.0.1', port: r.port, version: r.version, totalMs: r.ms });
         renderConn();
         return 'file';
       }, function (fileErr) {
         errs.push('file：' + errName(fileErr) + ' ' + errMsg(fileErr));
         var e = new BridgeError('desktop_off', 'http 与文件桥都连不上：' + errs.join(' / '));
         e.attempts = state.attempts.slice(-6);
-        recordFail('desktop_off', 'http 与文件桥都连不上（点右上角「诊」复制诊断结果）');
+        recordFail('desktop_off', 'http 与文件桥都连不上（设置 → 高级信息里可复制诊断）');
         renderConn();
         throw e;
       });
@@ -888,21 +1057,30 @@
     });
   }
 
-  /* 状态轮询：只更新状态行文本/圆点，不碰任何布局与列表 */
+  /* 状态轮询：只更新状态行文本/圆点，不碰任何布局与列表。
+     0.1.7：按通道模式轮询——「仅文件」不再先撞一遍本地 http，「仅 HTTP」不再降级。 */
   function pollConn() {
     if (state.pollingConn) return;
     hudCount('poll');
     state.pollCount = (state.pollCount || 0) + 1;
     state.pollingConn = true;
     var p;
+    var mode = state.channelMode || 'auto';
     if (useMock) {
-      recordOk('http', { host: '127.0.0.1', port: 17321, version: 'mock' });
+      recordOk('file', { host: '127.0.0.1', port: 17321, version: 'mock', totalMs: 0 });
       p = Promise.resolve();
-    } else if (state.channel === 'file') {
+    } else if (mode === 'file' || state.channel === 'file') {
       p = fileBridgePing(1500).then(function (r) {
-        recordOk('file', { host: state.host, port: r.port, version: r.version });
+        recordOk('file', { host: state.host, port: r.port, version: r.version, totalMs: r.ms });
       }, function (err) {
-        recordFail('desktop_off', '文件桥 ping 失败：' + errName(err) + ' ' + errMsg(err));
+        recordFail('file_unavailable', '文件桥 ping 未通过：' + errName(err) + ' ' + errMsg(err));
+      });
+    } else if (mode === 'http') {
+      p = quickHttpProbe().then(function (r) {
+        state.transport = r.transport;
+        recordOk(r.transport, r);
+      }, function (err) {
+        recordFail(err && err.kind ? err.kind : 'http_blocked', attemptSummary(err));
       });
     } else {
       p = quickHttpProbe().then(function (r) {
@@ -911,7 +1089,7 @@
       }, function (err) {
         return fileBridgePing(1500).then(function (r) {
           state.transport = 'file';
-          recordOk('file', { host: state.host, port: r.port, version: r.version });
+          recordOk('file', { host: state.host, port: r.port, version: r.version, totalMs: r.ms });
         }, function (fileErr) {
           recordFail(err && err.kind ? err.kind : 'desktop_off', attemptSummary(err) + ' / file:' + errName(fileErr));
         });
@@ -1918,7 +2096,7 @@
       el.setAttribute('class', isError ? 'notice is-error' : 'notice');
       text = msg.text || '';
       /* 0.1.5：错误提示里不再拼 detail（detail 里可能带耗时/毫秒，会让文本每轮询变化）。
-         耗时只出现在「诊」浮层，且浮层不可见时不写 DOM。 */
+         耗时只出现在「设置 → 高级信息」浮层，且浮层不可见时不写 DOM。 */
       if (msg === state.error && msg.hint) text = msg.text + ' · ' + msg.hint;
     }
     var sig = msg ? textSig([text, isError ? 'err' : 'info']) : 'none';
@@ -2039,7 +2217,7 @@
 
     var docH = Math.ceil(docEl.getBoundingClientRect().height);
     var extraH = 0;
-    var extras = [$('notice')]; /* 诊断浮层绝对定位，不占布局 */
+    var extras = [$('notice')]; /* 设置浮层绝对定位，不占布局 */
     for (var e = 0; e < extras.length; e++) {
       var el = extras[e];
       if (!el || el.hasAttribute('hidden')) continue;
@@ -2428,7 +2606,13 @@
     var themeBtn = $('themeBtn');
     if (themeBtn) {
       themeBtn.addEventListener('click', function () {
-        applyTheme(state.theme === 'light' ? 'dark' : 'light');
+        /* 顶部快切直接落盘；设置页里选了「跟随 PS」后，这里会切成显式浅/深 */
+        var next = state.theme === 'light' ? 'dark' : 'light';
+        state.settings.theme = next;
+        saveSettings(state.settings);
+        formState().theme = next;
+        applyTheme(next);
+        renderSettingsChrome();
       });
     }
 
@@ -2490,28 +2674,87 @@
       });
     }
 
-    var diagBtn = $('diagBtn');
-    if (diagBtn) {
-      diagBtn.addEventListener('click', function () {
-        openDiagnostics();
+    var settingsBtn = $('settingsBtn');
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', function () {
+        openSettings();
       });
     }
-    var diagCopy = $('diagCopy');
-    if (diagCopy) {
-      diagCopy.addEventListener('click', function () {
-        copyDiagnostics();
+    var settingsClose = $('settingsClose');
+    if (settingsClose) {
+      settingsClose.addEventListener('click', function () {
+        closeSettings();
       });
     }
+    var settingsCancel = $('settingsCancel');
+    if (settingsCancel) {
+      settingsCancel.addEventListener('click', function () {
+        closeSettings();
+      });
+    }
+    var settingsSave = $('settingsSave');
+    if (settingsSave) {
+      settingsSave.addEventListener('click', function () {
+        saveSettingsFromForm();
+      });
+    }
+    var testConnBtn = $('testConnBtn');
+    if (testConnBtn) {
+      testConnBtn.addEventListener('click', function () {
+        testConnection();
+      });
+    }
+    var advToggle = $('advToggle');
+    if (advToggle) {
+      advToggle.addEventListener('click', function () {
+        toggleAdvanced();
+      });
+    }
+    var copyFileDir = $('copyFileDir');
+    if (copyFileDir) {
+      copyFileDir.addEventListener('click', function () {
+        copyText(fileBridgeDisplay(), '文件桥目录');
+      });
+    }
+
+    var chanBtns = document.querySelectorAll('[data-chan]');
+    for (i = 0; i < chanBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          formState().channel = btn.getAttribute('data-chan');
+          renderSettingsChrome();
+        });
+      })(chanBtns[i]);
+    }
+    var themeOpts = document.querySelectorAll('[data-theme-opt]');
+    for (i = 0; i < themeOpts.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          formState().theme = btn.getAttribute('data-theme-opt');
+          renderSettingsChrome();
+        });
+      })(themeOpts[i]);
+    }
+    var rateOpts = document.querySelectorAll('[data-ms]');
+    for (i = 0; i < rateOpts.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          formState().refreshMs = Number(btn.getAttribute('data-ms'));
+          renderSettingsChrome();
+        });
+      })(rateOpts[i]);
+    }
+
     var hudBtn = $('hudBtn');
     if (hudBtn) {
       hudBtn.addEventListener('click', function () {
         toggleHud();
       });
     }
-    var diagClose = $('diagClose');
-    if (diagClose) {
-      diagClose.addEventListener('click', function () {
-        closeDiagnostics();
+    var diagCopy = $('diagCopy');
+    if (diagCopy) {
+      diagCopy.addEventListener('click', function () {
+        copyDiagnostics();
       });
     }
 
@@ -3041,7 +3284,7 @@
       issues.push('卡片被裁切：bottom=' + Math.round(maxBottom) + ' > main.bottom=' + Math.round(mainRect.bottom));
     }
     /* 整数像素布局：卡片/行/消息/分段块的 top 与 height 都应是整数（1.25/1.5 缩放下的锯齿来源之一） */
-    var fracSel = '#docCard,#needsCard,#ordersCard,.cardhead,.msg,.order,.orderitem,.seg,.statusbar,.matchmain';
+    var fracSel = '#docCard,#needsCard,#ordersCard,.cardhead,.msg,.order,.orderitem,.seg,.statusbar,.matchmain,.setopt,.setadvline';
     var fracEls = document.querySelectorAll(fracSel);
     var fractionalRects = 0;
     var fracSamples = [];
@@ -3077,7 +3320,7 @@
       }
     }
 
-    var fontSel = '.brandname,.brandsub,.cardtitle,.cardmeta,.seg,.docname,.docdim,.matchtext,.matchsub,.matchhint,.msgsender,.msgtime,.msgbody,.ordertime,.ordercustomer,.orderpkg,.ordermeta,.detailhead,.fname,.ftag,.statustext,.btn,.badge,.emptytitle,.emptydesc,.notice,.loading';
+    var fontSel = '.brandname,.brandsub,.cardtitle,.cardmeta,.seg,.docname,.docdim,.matchtext,.matchsub,.matchhint,.msgsender,.msgtime,.msgbody,.ordertime,.ordercustomer,.orderpkg,.ordermeta,.detailhead,.fname,.ftag,.statustext,.btn,.badge,.emptytitle,.emptydesc,.notice,.loading,.settitle,.setlabel,.sethint,.setresult,.setadvline,.setopt';
     var fonts = document.querySelectorAll(fontSel);
     var minFont = null;
     for (i = 0; i < fonts.length; i++) {
@@ -3198,6 +3441,62 @@
     viewFilter.pass = viewFilter.today === 1 && viewFilter.recent7 === 2 && viewFilter.all === 3 && viewFilter.recent7Has3DaysAgo && viewFilter.recent7Excludes10DaysAgo;
     if (!viewFilter.pass) issues.push('视图区间自检失败：' + JSON.stringify(viewFilter));
 
+    /* 0.1.7 设置自检：持久化值合法；浮层打开时表单与已保存值一致且不横向溢出 */
+    var settingsCheck = {
+      key: SETTINGS_KEY,
+      host: state.settings.host,
+      port: state.settings.port,
+      channel: state.settings.channel,
+      theme: state.settings.theme,
+      refreshMs: state.settings.refreshMs,
+      channelMode: state.channelMode,
+      panelOpen: !!state.settingsOn,
+      advancedOpen: !!state.settingsOn && !!state.advOn,
+      fileDir: fileBridgeDisplay(),
+      lastOkMs: state.lastAttempt && state.lastAttempt.ok ? (state.lastAttempt.ms || 0) : null,
+      form: null,
+      advanced: null,
+      overflowX: 0
+    };
+    if (CHANNEL_MODES.indexOf(settingsCheck.channel) < 0) issues.push('设置通道非法：' + settingsCheck.channel);
+    if (THEME_PREFS.indexOf(settingsCheck.theme) < 0) issues.push('设置主题非法：' + settingsCheck.theme);
+    if (REFRESH_MS_OPTIONS.indexOf(settingsCheck.refreshMs) < 0) issues.push('刷新间隔非法：' + settingsCheck.refreshMs);
+    if (!normHost(settingsCheck.host)) issues.push('设置主机非法：' + settingsCheck.host);
+    if (!normPort(settingsCheck.port)) issues.push('设置端口非法：' + settingsCheck.port);
+    if (state.settingsOn) {
+      var settingsPanelEl = $('settingsPanel');
+      var settingsBodyEl = $('settingsBody');
+      var hostEl = $('setHost');
+      var portEl = $('setPort');
+      var dirEl = $('setFileDir');
+      settingsCheck.form = {
+        host: hostEl ? hostEl.value : '',
+        port: portEl ? portEl.value : '',
+        dir: dirEl ? dirEl.value : ''
+      };
+      if (hostEl && hostEl.value !== state.settings.host) issues.push('设置表单主机与已保存值不一致：' + hostEl.value + ' vs ' + state.settings.host);
+      if (portEl && normPort(portEl.value) !== state.settings.port) issues.push('设置表单端口与已保存值不一致：' + portEl.value + ' vs ' + state.settings.port);
+      if (!settingsCheck.form.dir) issues.push('文件桥目录没有显示');
+      if (settingsPanelEl) {
+        settingsCheck.overflowX = Math.max(0, (settingsPanelEl.scrollWidth || 0) - (settingsPanelEl.clientWidth || 0));
+        if (settingsCheck.overflowX > 1) issues.push('设置浮层横向溢出 ' + settingsCheck.overflowX + 'px');
+      }
+      if (settingsBodyEl && settingsBodyEl.scrollWidth > settingsBodyEl.clientWidth + 1) {
+        issues.push('设置内容横向溢出：' + settingsBodyEl.scrollWidth + ' > ' + settingsBodyEl.clientWidth);
+      }
+      if (state.advOn) {
+        settingsCheck.advanced = {
+          channel: $('advChannel') ? $('advChannel').textContent : '',
+          lastOk: $('advLastOk') ? $('advLastOk').textContent : '',
+          fetch: $('advTrialFetch') ? $('advTrialFetch').textContent : '',
+          xhr: $('advTrialXhr') ? $('advTrialXhr').textContent : '',
+          uxp: $('advTrialUxp') ? $('advTrialUxp').textContent : ''
+        };
+        if (!settingsCheck.advanced.channel) issues.push('高级信息没有「当前通道」');
+        if (!settingsCheck.advanced.lastOk) issues.push('高级信息没有「最近一次成功响应」');
+      }
+    }
+
     state.selfcheck = {
       ok: issues.length === 0,
       issues: issues,
@@ -3206,7 +3505,7 @@
       transport: state.transport || '',
       channel: state.channel || '',
       lastAttempt: state.lastAttempt
-        ? { ok: state.lastAttempt.ok, ageMs: Date.now() - state.lastAttempt.at, kind: state.lastAttempt.kind, transport: state.lastAttempt.transport, host: state.lastAttempt.host, port: state.lastAttempt.port }
+        ? { ok: state.lastAttempt.ok, ageMs: Date.now() - state.lastAttempt.at, ms: state.lastAttempt.ms || 0, kind: state.lastAttempt.kind, transport: state.lastAttempt.transport, host: state.lastAttempt.host, port: state.lastAttempt.port }
         : null,
       fileBridge: { dir: state.fileDirPath || '', error: state.fileDirError || '' },
       bridge: { host: state.host, port: state.port, base: bridgeBase() },
@@ -3215,6 +3514,7 @@
       view: state.view,
       viewRange: state.viewRange || null,
       viewFilter: viewFilter,
+      settings: settingsCheck,
       bridgeVersion: state.bridgeVersion,
       statusText: statusText,
       tokens: tokens,
@@ -3247,6 +3547,352 @@
     var pre = $('selfcheck');
     if (pre) pre.textContent = JSON.stringify(state.selfcheck, null, 2);
     return state.selfcheck;
+  }
+
+  /* ================= 设置浮层（0.1.7） =================
+   * 右上「设置」→ 改桌面端地址/端口、通道模式、主题、刷新间隔；
+   * 「测试连接」只读探测、不改 state.channel/lastAttempt，失败自动把输入框恢复原值；
+   * 保存写 localStorage 并立即生效，不需要重启 PS。
+   */
+
+  var CHAN_BTN_IDS = { auto: 'chanAuto', file: 'chanFile', http: 'chanHttp' };
+  var THEME_BTN_IDS = { light: 'themeLight', dark: 'themeDark', auto: 'themeAuto' };
+  var RATE_BTN_IDS = { '200': 'rate200', '500': 'rate500', '1000': 'rate1000' };
+
+  function formState() {
+    if (!state.form) {
+      state.form = {
+        host: state.settings.host,
+        port: state.settings.port,
+        channel: state.settings.channel,
+        theme: state.settings.theme,
+        refreshMs: state.settings.refreshMs
+      };
+    }
+    return state.form;
+  }
+
+  function validateEndpoint(host, port) {
+    if (!normHost(host)) return '主机名不合法：只能填字母、数字、点、短横线（如 127.0.0.1）';
+    if (!port) return '端口不合法：只支持 17321–17329';
+    return '';
+  }
+
+  function fileBridgeDisplay() {
+    if (state.fileDirPath) return state.fileDirPath;
+    if (useMock) return '%LOCALAPPDATA%\\QTNA\\bridge';
+    if (state.fileDirError) return '不可用（' + String(state.fileDirError).slice(0, 48) + '）';
+    return '正在解析…';
+  }
+
+  function refreshFileDirDisplay() {
+    var el = $('setFileDir');
+    if (!el) return;
+    var text = fileBridgeDisplay();
+    if (el.value !== text) el.value = text;
+    var hint = $('fileDirHint');
+    if (hint) {
+      var tip = state.fileDirError && !state.fileDirPath
+        ? '文件桥不可用：' + state.fileDirError
+        : '真机上是桌面端与面板共用的桥目录（只读，可复制）';
+      if (hint.textContent !== tip) hint.textContent = tip;
+    }
+  }
+
+  function renderSettingsChrome() {
+    var f = formState();
+    var chans = ['auto', 'file', 'http'];
+    var themes = ['light', 'dark', 'auto'];
+    var rates = ['200', '500', '1000'];
+    var i;
+    var b;
+    for (i = 0; i < chans.length; i++) {
+      b = $(CHAN_BTN_IDS[chans[i]]);
+      if (b) b.setAttribute('aria-pressed', f.channel === chans[i] ? 'true' : 'false');
+    }
+    for (i = 0; i < themes.length; i++) {
+      b = $(THEME_BTN_IDS[themes[i]]);
+      if (b) b.setAttribute('aria-pressed', f.theme === themes[i] ? 'true' : 'false');
+    }
+    for (i = 0; i < rates.length; i++) {
+      b = $(RATE_BTN_IDS[rates[i]]);
+      if (b) b.setAttribute('aria-pressed', String(f.refreshMs) === rates[i] ? 'true' : 'false');
+    }
+  }
+
+  function showTestResult(kind, text) {
+    state.testResult = { kind: kind || '', text: text || '' };
+    if (!state.settingsOn) return;
+    var el = $('testConnResult');
+    if (!el) return;
+    var cls = 'setresult' + (kind === 'ok' ? ' is-ok' : kind === 'error' ? ' is-error' : '');
+    if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
+    if (el.textContent !== text) el.textContent = text;
+    try {
+      el.title = text;
+    } catch (e) {}
+  }
+
+  function setAdvText(id, text) {
+    var el = $(id);
+    if (!el) return;
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function trialLabel(name) {
+    return name === 'uxp' ? 'uxp.network' : name;
+  }
+
+  /* 三种请求各自一行：成功写正常+耗时；被 UXP 拦下的统一写成已知限制，不再用「失败」误导 */
+  function trialLine(name, rec) {
+    var label = trialLabel(name) + '：';
+    if (!rec) return label + '未测（点「测试连接」）';
+    if (rec.ok) return label + '正常（' + rec.ms + 'ms）';
+    var raw = String((rec.errorName || '') + ' ' + (rec.errorMessage || ''));
+    if (/NetworkError|network error|failed to fetch|Permission|not permitted|denied|EACCES|Manifest entry/i.test(raw)) {
+      return label + 'UXP 8.1.1 已知拒绝本地 http，已改用文件通道';
+    }
+    return label + '未通过（' + (rec.errorName || '无响应') + '）';
+  }
+
+  function renderSettingsAdvanced() {
+    if (!state.settingsOn || !state.advOn) return;
+    var mode = state.channelMode || 'auto';
+    var modeLabel = mode === 'file' ? '仅文件' : mode === 'http' ? '仅 HTTP' : '自动';
+    var ch = state.channel;
+    var chLabel = ch === 'file' ? '文件桥' : ch === 'http' ? '本地 http' : '未确定';
+    var addr = '';
+    if (state.lastAttempt && state.lastAttempt.ok) {
+      addr = '（' + (state.lastAttempt.host || state.host) + ':' + (state.lastAttempt.port || state.port) + '）';
+    }
+    setAdvText('advChannel', '当前通道：' + chLabel + ' · 模式：' + modeLabel + addr);
+
+    var lastOk = '最近一次成功响应：—';
+    if (state.lastAttempt && state.lastAttempt.ok) {
+      var t = new Date(state.lastAttempt.at);
+      var ms = typeof state.lastAttempt.ms === 'number' ? state.lastAttempt.ms : 0;
+      var tp = state.lastAttempt.transport;
+      var tpLabel = tp === 'file' ? '文件桥' : tp === 'mock' ? 'mock' : tp || 'http';
+      lastOk = '最近一次成功响应：' + (ms > 0 ? ms + 'ms · ' : '') + tpLabel +
+        ' · ' + pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + ':' + pad2(t.getSeconds());
+    } else if (state.lastAttempt && !state.lastAttempt.ok) {
+      lastOk = '最近一次成功响应：还没有（' + connReasonText(state.lastAttempt.kind) + '）';
+    }
+    setAdvText('advLastOk', lastOk);
+
+    var probe = state.httpProbe && state.httpProbe.length ? state.httpProbe : state.testProbe;
+    var byName = {};
+    var i;
+    for (i = 0; probe && i < probe.length; i++) byName[probe[i].transport] = probe[i];
+    setAdvText('advTrialFetch', trialLine('fetch', byName.fetch));
+    setAdvText('advTrialXhr', trialLine('xhr', byName.xhr));
+    setAdvText('advTrialUxp', trialLine('uxp', byName.uxp));
+  }
+
+  function demoHttpProbe() {
+    /* 浏览器预览里没有真实 UXP：按真机 8.1.1 的实测结果给「高级信息」一个可信样例 */
+    var blocked = { ok: false, status: 0, ms: 0, errorName: 'NetworkError', errorMessage: 'Permission denied' };
+    return [
+      { transport: 'fetch', ok: blocked.ok, status: 0, ms: 0, errorName: blocked.errorName, errorMessage: blocked.errorMessage },
+      { transport: 'xhr', ok: blocked.ok, status: 0, ms: 0, errorName: blocked.errorName, errorMessage: blocked.errorMessage },
+      { transport: 'uxp', ok: blocked.ok, status: 0, ms: 0, errorName: blocked.errorName, errorMessage: blocked.errorMessage }
+    ];
+  }
+
+  function toggleAdvanced() {
+    state.advOn = !state.advOn;
+    var btn = $('advToggle');
+    var box = $('advBox');
+    if (btn) btn.setAttribute('aria-expanded', state.advOn ? 'true' : 'false');
+    if (state.advOn) {
+      if (useMock && !state.httpProbe) state.httpProbe = demoHttpProbe();
+      show(box);
+      renderSettingsAdvanced();
+      if (!useMock && !state.httpProbe) {
+        quickHttpProbe().then(renderSettingsAdvanced, renderSettingsAdvanced);
+      }
+    } else {
+      hide(box);
+    }
+  }
+
+  function fillSettingsForm() {
+    var f = formState();
+    f.host = state.settings.host;
+    f.port = state.settings.port;
+    f.channel = state.settings.channel;
+    f.theme = state.settings.theme;
+    f.refreshMs = state.settings.refreshMs;
+    var h = $('setHost');
+    if (h) h.value = f.host;
+    var p = $('setPort');
+    if (p) p.value = String(f.port);
+    var saved = $('settingsSaved');
+    if (saved) saved.textContent = '修改后点「保存并生效」，无需重启 Photoshop';
+    showTestResult('', '尚未测试');
+    renderSettingsChrome();
+    refreshFileDirDisplay();
+    renderSettingsAdvanced();
+  }
+
+  function openSettings() {
+    var panel = $('settingsPanel');
+    if (!panel) return;
+    state.settingsOn = true;
+    fillSettingsForm();
+    show(panel);
+    if (!useMock) {
+      fileBridgeDir().then(refreshFileDirDisplay, refreshFileDirDisplay);
+    }
+  }
+
+  function closeSettings() {
+    var panel = $('settingsPanel');
+    if (panel) hide(panel);
+    state.settingsOn = false;
+    state.advOn = false;
+    state.testProbe = null;
+    var btn = $('advToggle');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    hide($('advBox'));
+  }
+
+  function shortReason(r) {
+    var m = String(r.errorMessage || '');
+    if (m.length > 36) m = m.slice(0, 36) + '…';
+    return (r.errorName || '未通过') + (m ? '（' + m + '）' : '');
+  }
+
+  function testReasonText(results) {
+    if (!results || !results.length) return '没有拿到响应';
+    var parts = [];
+    for (var i = 0; i < results.length; i++) {
+      parts.push(trialLabel(results[i].transport) + ' ' + shortReason(results[i]));
+    }
+    return parts.join('；');
+  }
+
+  /* 测试连接：按 fetch→xhr→uxp 直接探 /plugin/ping，成功即止。
+     只写 state.testProbe，不碰 state.channel/lastAttempt/attempts，所以当前可用通道不受影响。 */
+  function probeEndpoint(host, port) {
+    var order = ['fetch', 'xhr', 'uxp'];
+    var results = [];
+    var url = 'http://' + host + ':' + port + '/plugin/ping';
+    function attempt(i) {
+      if (i >= order.length) return Promise.resolve(results);
+      var ts = Date.now();
+      return TRANSPORTS[order[i]](url, 900).then(function (res) {
+        var bad = null;
+        var version = '';
+        try {
+          var json = JSON.parse(String(res.text || '').replace(/^\uFEFF/, ''));
+          if (!json || json.ok !== true) bad = '返回不是桌面端 ping';
+          else version = json.version || '';
+        } catch (e) {
+          bad = '返回不是 JSON';
+        }
+        if (res.ok && !bad) {
+          results.push({ transport: order[i], ok: true, status: res.status, ms: Date.now() - ts, errorName: '', errorMessage: '', version: version });
+          return results;
+        }
+        var why = bad || ('HTTP ' + res.status);
+        results.push({ transport: order[i], ok: false, status: res.status, ms: Date.now() - ts, errorName: 'BadResponse', errorMessage: why });
+        return attempt(i + 1);
+      }, function (err) {
+        results.push({ transport: order[i], ok: false, status: 0, ms: Date.now() - ts, errorName: errName(err), errorMessage: errMsg(err) });
+        return attempt(i + 1);
+      });
+    }
+    return attempt(0);
+  }
+
+  function testConnection() {
+    var f = formState();
+    var host = String(($('setHost') || {}).value || '').trim();
+    var port = normPort(($('setPort') || {}).value);
+    var bad = validateEndpoint(host, port);
+    if (bad) {
+      showTestResult('error', bad);
+      return;
+    }
+    f.host = host;
+    f.port = port;
+    showTestResult('', '正在测试 ' + host + ':' + port + ' …');
+    probeEndpoint(host, port).then(function (results) {
+      state.testProbe = results;
+      var hit = null;
+      for (var i = 0; i < results.length; i++) {
+        if (results[i].ok) {
+          hit = results[i];
+          break;
+        }
+      }
+      if (hit) {
+        showTestResult('ok', '连接成功 · ' + host + ':' + port + ' · ' + trialLabel(hit.transport) + ' · ' + hit.ms + 'ms');
+        renderSettingsAdvanced();
+        return;
+      }
+      /* 不通：输入框退回已保存值，避免「以为改坏了」；当前通道仍按原设置工作 */
+      var saved = state.settings;
+      var hEl = $('setHost');
+      var pEl = $('setPort');
+      if (hEl) hEl.value = saved.host;
+      if (pEl) pEl.value = String(saved.port);
+      f.host = saved.host;
+      f.port = saved.port;
+      showTestResult('error', '未连上 ' + host + ':' + port + ' · ' + testReasonText(results) + '（已恢复 ' + saved.host + ':' + saved.port + '，当前通道不受影响）');
+      renderSettingsAdvanced();
+    }, function (err) {
+      showTestResult('error', '测试出错：' + errMsg(err) + '（已恢复原地址）');
+    });
+  }
+
+  function saveSettingsFromForm() {
+    var f = formState();
+    var host = String(($('setHost') || {}).value || '').trim();
+    var port = normPort(($('setPort') || {}).value);
+    var bad = validateEndpoint(host, port);
+    if (bad) {
+      showTestResult('error', bad);
+      return;
+    }
+    var next = {
+      host: normHost(host),
+      port: port,
+      channel: f.channel,
+      theme: f.theme,
+      refreshMs: f.refreshMs
+    };
+    var addrChanged = next.host !== state.settings.host || next.port !== state.settings.port || next.channel !== state.settings.channel;
+    var rateChanged = next.refreshMs !== state.settings.refreshMs;
+    saveSettings(next);
+    state.channelMode = next.channel;
+    state.refreshMs = next.refreshMs;
+    state.host = next.host;
+    state.port = next.port;
+    applyTheme(next.theme);
+    renderSettingsChrome();
+    if (rateChanged) startTimers();
+    if (addrChanged) {
+      /* 换地址/通道：清掉上一套地址的成功记录，用新设置重新连一次 */
+      state.channel = '';
+      state.lastAttempt = null;
+      state.conn = 'idle';
+      state.connSig = '';
+      state.transport = '';
+      state.discovery = null;
+      state.discoveryPromise = null;
+      state.httpProbe = null;
+      state.testProbe = null;
+      state.diag = null;
+      state.diagText = '';
+      renderConn();
+      refreshAll();
+    }
+    var saved = $('settingsSaved');
+    if (saved) saved.textContent = '已保存并生效，无需重启 Photoshop';
+    showNotice({ kind: 'info', text: '设置已保存并生效' });
+    renderSettingsAdvanced();
   }
 
   /* ================= 连接诊断（UXP 本地 http 限制排查） ================= */
@@ -3328,9 +3974,9 @@
   }
 
   function runDiagnostics() {
-    var fixedUrl = 'http://127.0.0.1:17321/plugin/ping';
     var host = state.host || '127.0.0.1';
-    var port = state.port || 17321;
+    var port = state.port || BRIDGE_PORTS[0];
+    var pingUrl = bridgeBase() + '/plugin/ping';
     var env = { ua: '', uxp: '', ps: '', features: featureProbe() };
     try {
       env.ua = (navigator && navigator.userAgent) || '';
@@ -3343,7 +3989,7 @@
       env.uxp = 'require("uxp").versions 不可用：' + errMsg(e);
     }
     return readManifestPermissions().then(function (perm) {
-      return diagProbe(fixedUrl).then(function (probes) {
+      return diagProbe(pingUrl).then(function (probes) {
         var diag = {
           at: new Date().toISOString(),
           version: PANEL_VERSION,
@@ -3388,9 +4034,9 @@
       });
     }
     lines.push('');
-    lines.push('① 对 http://127.0.0.1:17321/plugin/ping 的三种请求：');
+    lines.push('① 对 ' + d.bridge.base + '/plugin/ping 的三种请求：');
     (d.probes || []).forEach(function (p) {
-      lines.push('  ' + (p.transport === 'uxp' ? 'uxp.network' : p.transport) + '：' + (p.ok ? '成功 status=' + p.status : '失败 ' + p.errorName + '：' + p.errorMessage) + '（' + p.ms + 'ms）');
+      lines.push('  ' + (p.transport === 'uxp' ? 'uxp.network' : p.transport) + '：' + (p.ok ? '正常 status=' + p.status : '未通过 ' + p.errorName + '：' + p.errorMessage) + '（' + p.ms + 'ms）');
       if (p.ok && p.body) lines.push('    返回体：' + p.body.replace(/\s+/g, ' ').slice(0, 300));
     });
     lines.push('');
@@ -3415,34 +4061,14 @@
     return lines.join('\n');
   }
 
-  function openDiagnostics() {
-    var panel = $('diagPanel');
-    var pre = $('diagText');
-    if (!panel || !pre) return;
-    pre.textContent = '正在诊断：会依次尝试 fetch / XMLHttpRequest / require("uxp").network 三种请求，并尝试读回 manifest 权限…';
-    show(panel);
-    runDiagnostics().then(function (diag) {
-      pre.textContent = state.diagText || formatDiag(diag);
-      showNotice({ kind: 'info', text: '诊断完成：点「复制」把结果发给工作室。' });
-    }, function (err) {
-      pre.textContent = '诊断失败：' + errMsg(err);
-      showNotice({ kind: 'error', text: '诊断失败：' + errMsg(err) });
-    });
-  }
-
-  function closeDiagnostics() {
-    var panel = $('diagPanel');
-    if (panel) hide(panel);
-    state.diagText = '';
-    state.diag = null;
-  }
-
+  /* 复制诊断：按当前设置的地址现跑一次，把 ① 三路请求 / ② manifest / ③ 环境 / ④ 尝试 复制走 */
   function copyDiagnostics() {
-    if (!state.diagText) {
-      showNotice({ kind: 'info', text: '先点「诊」跑一次诊断，再复制。' });
-      return;
-    }
-    copyText(state.diagText, '诊断结果');
+    showNotice({ kind: 'info', text: '正在生成诊断…' });
+    runDiagnostics().then(function () {
+      copyText(state.diagText, '诊断结果');
+    }, function (err) {
+      copyText('诊断生成未完成：' + errMsg(err), '诊断结果');
+    });
   }
 
   /* ================= 轮询节律（可见性暂停 + 空闲探针） ================= */
@@ -3451,7 +4077,7 @@
 
   function startTimers() {
     stopTimers();
-    timers.doc = setInterval(pollDocument, POLL_MS);
+    timers.doc = setInterval(pollDocument, state.refreshMs || REFRESH_MS_DEFAULT);
     timers.conn = setInterval(pollConn, POLL_CONN_MS);
   }
 

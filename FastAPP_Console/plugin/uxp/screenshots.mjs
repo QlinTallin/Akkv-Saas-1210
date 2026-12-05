@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
 const only = args.indexOf('--only') >= 0 ? args[args.indexOf('--only') + 1] : '';
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.6-PS';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.7-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -188,7 +188,8 @@ const scenes = [
   { id: 'narrow', theme: 'light', title: '极端窄档 · 240×400（低于最小宽度的压力测试）', url: '/index.html?mock=1&theme=light', w: 240, h: 400, dsf: 2 },
   { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2 },
   { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 },
-  { id: 'diag', file: '06-诊断面板-320x900.png', theme: 'light', title: '连接诊断面板 · 320×900（真实探测本机 17321 桥）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, diag: true },
+  { id: 'settings', file: '06-设置浮层-320x900.png', theme: 'light', title: '设置浮层 · 320×900（地址/通道/主题/刷新间隔 + 高级信息展开）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, settings: true },
+  { id: 'settings-min', file: '06b-设置浮层-300x400.png', theme: 'dark', title: '设置浮层 · 300×400 深色（最小尺寸压力测试）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2, settings: true },
   { id: 'idle', file: '07-空闲10秒-无DOM变更.png', theme: 'light', title: '空闲 10 秒 · DOM 变更次数应 = 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, waitMs: 15600 },
   { id: 'hud', file: '08-HUD-抖不抖计数器.png', theme: 'light', title: 'HUD · 连续 10 秒 layoutRuns / domMut 应为 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, hud: true, waitMs: 17600 },
   { id: 'recent7', file: '09-近7天视图.png', theme: 'light', title: '近 7 天视图 · 区间 [今天-6, 今天]（含今天）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, view: 'recent7' },
@@ -227,11 +228,13 @@ async function capture(edgeCtx, scene, baseUrl) {
     await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("hudBtn").click()' }, S);
     await sleep(300); /* 先打开 HUD，再进入 10 秒空闲测量窗口 */
   }
-  await sleep(scene.waitMs || 4300); /* mock 自检 1200/2400/3400ms；idle 场景额外等 10s MutationObserver */
-  if (scene.diag) {
-    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("diagBtn").click()' }, S);
-    await sleep(3200); /* 让三种传输探测跑完 */
+  if (scene.settings) {
+    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("settingsBtn").click()' }, S);
+    await sleep(500); /* 等设置浮层打开、表单回填 */
+    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("advToggle").click()' }, S);
+    await sleep(300); /* 展开高级信息（默认折叠） */
   }
+  await sleep(scene.waitMs || 4300); /* mock 自检 1200/2400/3400ms；idle 场景额外等 10s MutationObserver */
 
   const expr =
     '(function(){' +
@@ -241,10 +244,10 @@ async function capture(edgeCtx, scene, baseUrl) {
     'var rects={};' +
     'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
     'var segs=document.querySelectorAll(".seg");var segRects=[];for(var s=0;s<segs.length;s++){var sr=segs[s].getBoundingClientRect();segRects.push({id:segs[s].id,left:Math.round(sr.left),right:Math.round(sr.right),width:Math.round(sr.width)});}' +
-    'var dp=document.getElementById("diagPanel"),dt=document.getElementById("diagText");var diag={visible:!!dp&&!dp.hidden&&dp.getBoundingClientRect().height>0,textLen:dt?String(dt.textContent).length:0,text:dt?String(dt.textContent).slice(0,6000):null};' +
+    'var sp=document.getElementById("settingsPanel"),sb=document.getElementById("settingsBody"),adv=document.getElementById("advBox"),rs=document.getElementById("testConnResult");var settings={visible:!!sp&&!sp.hidden&&sp.getBoundingClientRect().height>0,advOpen:!!(adv&&!adv.hidden),host:(document.getElementById("setHost")||{value:""}).value||"",port:(document.getElementById("setPort")||{value:""}).value||"",dir:(document.getElementById("setFileDir")||{value:""}).value||"",result:rs?String(rs.textContent||""):"",channel:(document.getElementById("advChannel")||{textContent:""}).textContent||"",lastOk:(document.getElementById("advLastOk")||{textContent:""}).textContent||"",trial:[document.getElementById("advTrialFetch"),document.getElementById("advTrialXhr"),document.getElementById("advTrialUxp")].map(function(x){return x?String(x.textContent||""):"";}),panelOverflow:sp?sp.scrollWidth-sp.clientWidth:-1,bodyOverflow:sb?sb.scrollWidth-sb.clientWidth:-1,setoptCount:document.querySelectorAll(".setopt").length};' +
     'var th=document.getElementById("docThumb"),ti=document.getElementById("thumbImg"),tn=document.getElementById("thumbNote");var thumbDom={h:th?Math.round(th.getBoundingClientRect().height):0,w:th?Math.round(th.getBoundingClientRect().width):0,imgSrc:ti?String(ti.getAttribute("src")||"").slice(0,60):"",imgDisplay:ti?String(ti.style.display||""):"",note:tn?String(tn.textContent||""):""};' +
-    'var hud=(typeof window.__qtnaHud==="function")?window.__qtnaHud():(window.__qtnaHud||null);var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={diagPanel:dp?{h:Math.round(dp.getBoundingClientRect().height),hidden:dp.hidden,mt:parseFloat(getComputedStyle(dp).marginTop)||0,styleMax:getComputedStyle(dp).maxHeight}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
-    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, diag: diag, dbg: dbg, thumbDom: thumbDom, idle: window.__qtnaIdle||null, hud: hud, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    'var hud=(typeof window.__qtnaHud==="function")?window.__qtnaHud():(window.__qtnaHud||null);var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={settingsPanel:sp?{h:Math.round(sp.getBoundingClientRect().height),hidden:sp.hidden,over:sp.scrollWidth-sp.clientWidth}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, settings: settings, dbg: dbg, thumbDom: thumbDom, idle: window.__qtnaIdle||null, hud: hud, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
     '})()';
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
   const payload = JSON.parse(evalRes.result.value);
@@ -262,7 +265,7 @@ async function capture(edgeCtx, scene, baseUrl) {
       selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
     }
   }
-  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, diag: payload.diag, dbg: payload.dbg, thumbDom: payload.thumbDom, idle: payload.idle, hud: payload.hud, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, settings: payload.settings, dbg: payload.dbg, thumbDom: payload.thumbDom, idle: payload.idle, hud: payload.hud, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
 }
 
 function pngSize(absPath) {
@@ -319,7 +322,7 @@ async function main() {
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
         minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
-        version: sc.version === '0.1.6',
+        version: sc.version === '0.1.7',
         thumb: scene.w >= 320 ? !!(sc.thumb && sc.thumb.visible) : !!(sc.thumb !== undefined),
         thumbImg: scene.w >= 320 ? !!(sc.thumb && sc.thumb.imgVisible && sc.thumb.srcLen > 20) : true,
         idleDone: scene.idle ? !!(sc.idle && sc.idle.done) : true,
@@ -336,12 +339,14 @@ async function main() {
         viewOk: scene.view ? sc.view === scene.view : true,
         dateFallback: scene.dateflow ? sc.view === 'today' : true
       };
-      if (scene.diag) {
-        entry.diag = r.diag;
-        entry.checks.diagVisible = !!(r.diag && r.diag.visible);
-        entry.checks.diagText = !!(r.diag && r.diag.textLen >= 120);
-        entry.checks.diagSections = !!(r.diag && r.diag.text && r.diag.text.indexOf('①') >= 0 && r.diag.text.indexOf('②') >= 0 && r.diag.text.indexOf('③') >= 0);
-        entry.checks.diagTransports = !!(r.diag && r.diag.text && /fetch[：:]/.test(r.diag.text) && /xhr[：:]/.test(r.diag.text) && /uxp\.network[：:]/.test(r.diag.text));
+      if (scene.settings) {
+        entry.settings = r.settings;
+        entry.checks.settingsVisible = !!(r.settings && r.settings.visible);
+        entry.checks.settingsAdvanced = !!(r.settings && r.settings.advOpen && r.settings.channel && r.settings.lastOk && r.settings.trial.every((t) => t.length > 4));
+        entry.checks.settingsForm = !!(r.settings && r.settings.host === '127.0.0.1' && r.settings.port === '17321' && r.settings.dir.length > 0);
+        entry.checks.settingsNoClip = !!(r.settings && r.settings.panelOverflow <= 1 && r.settings.bodyOverflow <= 1);
+        entry.checks.settingsChoices = !!(r.settings && r.settings.setoptCount === 9);
+        entry.checks.settingsSelfcheck = !!(sc.settings && sc.settings.panelOpen === true && sc.settings.advancedOpen === true);
       }
       entry.failedChecks = Object.keys(entry.checks).filter((k) => !entry.checks[k]);
       if (entry.failedChecks.length) failures++;
@@ -356,11 +361,10 @@ async function main() {
     console.log('  截图：' + r.file + '（' + (px ? px.width + '×' + px.height : '?') + '，' + (entry.bytes / 1024).toFixed(1) + ' KB）');
     console.log('  视口：' + r.viewport.width + '×' + r.viewport.height + '，横向溢出=' + r.overflowX + 'px');
     console.log('  卡片位置：' + ['docCard', 'needsCard', 'ordersCard'].map((k) => k + '=' + (r.rects[k] ? r.rects[k].top + '→' + r.rects[k].bottom : '?')).join('，'));
-    if (scene.diag && r.diag && r.diag.text) {
-      console.log('  诊断面板：visible=' + r.diag.visible + '，文本 ' + r.diag.textLen + ' 字符');
-      console.log('  ---- 诊断输出开头 ----');
-      console.log(r.diag.text.split('\n').slice(0, 18).map((l) => '  | ' + l).join('\n'));
-      console.log('  ---- 诊断输出结尾 ----');
+    if (scene.settings && r.settings) {
+      console.log('  设置浮层：visible=' + r.settings.visible + '，高级信息展开=' + r.settings.advOpen + '，通道=' + r.settings.channel);
+      console.log('  表单：host=' + r.settings.host + '，port=' + r.settings.port + '，目录=' + r.settings.dir + '，横向溢出=' + r.settings.panelOverflow + '/' + r.settings.bodyOverflow);
+      console.log('  高级信息：' + r.settings.lastOk + ' ｜ ' + r.settings.trial.join(' ｜ '));
       console.log('  [debug] ' + JSON.stringify(r.dbg));
     }
     if (sc && !sc.parseError) {

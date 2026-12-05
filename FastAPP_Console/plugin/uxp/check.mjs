@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.6', 'version = 0.1.6', String(m.version));
+  ok(m.version === '0.1.7', 'version = 0.1.7', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -217,12 +217,18 @@ if (!htmlRaw) {
   ok(!/<svg[\s>]/i.test(htmlRaw), '没有内联 SVG（UXP 支持不确定）');
 
   const requiredIds = [
-    'app', 'connDot', 'themeBtn', 'refreshBtn', 'diagBtn',
+    'app', 'connDot', 'themeBtn', 'refreshBtn', 'settingsBtn',
     'segToday', 'segAll', 'segRecent', 'segDate', 'dateRow', 'dateInput', 'dateGo',
     'docCard', 'docName', 'docDim', 'docMatch', 'docMeta', 'docThumb', 'thumbImg', 'thumbNote',
     'needsCard', 'needsList', 'needsMeta',
     'ordersCard', 'orderList', 'ordersMeta',
-    'notice', 'diagPanel', 'diagText', 'diagCopy', 'diagClose', 'hud', 'hudBtn',
+    'notice', 'diagCopy', 'hud', 'hudBtn',
+    'settingsPanel', 'settingsTitle', 'settingsBody', 'settingsClose',
+    'setHost', 'setPort', 'testConnBtn', 'testConnResult',
+    'chanAuto', 'chanFile', 'chanHttp', 'themeLight', 'themeDark', 'themeAuto',
+    'rate200', 'rate500', 'rate1000', 'setFileDir', 'copyFileDir', 'fileDirHint',
+    'advToggle', 'advBox', 'advChannel', 'advLastOk', 'advTrialFetch', 'advTrialXhr', 'advTrialUxp',
+    'settingsSave', 'settingsCancel', 'settingsSaved',
     'statusDot', 'statusText', 'openDesktopBtn', 'selfcheck'
   ];
   const missing = requiredIds.filter((id) => !new RegExp(`id="${id}"`).test(htmlRaw));
@@ -247,9 +253,26 @@ if (!htmlRaw) {
 
   /* 文案契约 */
   ok(/今天/.test(htmlRaw) && /全部/.test(htmlRaw) && /近 7 天/.test(htmlRaw) && /日期/.test(htmlRaw), '四个视图文案：今天 / 全部 / 近 7 天 / 日期（窄面板用短文案）');
-  ok(/id="diagBtn"[^>]*aria-label="[^"]+"/.test(htmlRaw), '诊断按钮有 aria-label（图标按钮契约）');
-  ok(/id="diagPanel"[^>]*hidden/.test(htmlRaw), '诊断面板默认收起');
-  ok(/id="diagText"[^>]*tabindex="0"/.test(htmlRaw), '诊断输出可键盘聚焦（便于复制）');
+  ok(/id="settingsBtn"[^>]*aria-label="[^"]+"/.test(htmlRaw), '设置按钮有 aria-label（图标按钮契约）');
+  ok(/id="settingsBtn"[^>]*>\s*设置\s*</.test(htmlRaw), '设置按钮可见文字为「设置」（32×32 内不截断）');
+  ok(/id="settingsPanel"[^>]*hidden/.test(htmlRaw), '设置浮层默认收起');
+  ok(/id="advBox"[^>]*hidden/.test(htmlRaw), '高级信息默认折叠');
+  ok(/id="advToggle"[^>]*aria-expanded="false"/.test(htmlRaw), '高级信息开关 aria-expanded=false（默认折叠）');
+  ok(/17321–17329/.test(htmlRaw), '端口范围提示 17321–17329');
+  ok(/id="setFileDir"[^>]*readonly/.test(htmlRaw), '文件桥目录只读（只显示 + 可复制，不可改）');
+  ok(/id="setHost"[^>]*value="127\.0\.0\.1"/.test(htmlRaw), '地址默认 127.0.0.1');
+  ok(/id="setPort"[^>]*value="17321"/.test(htmlRaw), '端口默认 17321');
+  ok(
+    (htmlRaw.match(/data-chan="/g) || []).length === 3 &&
+      (htmlRaw.match(/data-theme-opt="/g) || []).length === 3 &&
+      (htmlRaw.match(/data-ms="/g) || []).length === 3,
+    '连接通道 / 主题 / 刷新间隔各 3 个选项'
+  );
+  ok(/data-chan="auto"/.test(htmlRaw) && /data-chan="file"/.test(htmlRaw) && /data-chan="http"/.test(htmlRaw), '连接通道：自动 / 仅文件 / 仅 HTTP');
+  ok(/data-theme-opt="light"/.test(htmlRaw) && /data-theme-opt="dark"/.test(htmlRaw) && /data-theme-opt="auto"/.test(htmlRaw), '主题：浅色 / 深色 / 跟随 PS');
+  ok(/data-ms="200"/.test(htmlRaw) && /data-ms="500"/.test(htmlRaw) && /data-ms="1000"/.test(htmlRaw), '刷新间隔选项 200 / 500 / 1000ms');
+  ok(/id="testConnBtn"/.test(htmlRaw) && /测试连接/.test(htmlRaw), '一键「测试连接」按钮');
+  ok(/id="settingsSave"/.test(htmlRaw) && /保存并生效/.test(htmlRaw) && /id="settingsCancel"/.test(htmlRaw), '「保存并生效」/「取消」按钮');
   ok(/当前文档/.test(htmlRaw), '当前文档卡标题');
   ok(/客户需求/.test(htmlRaw), '客户需求卡标题');
   ok(/未打开文档/.test(htmlRaw), '无文档占位文案「未打开文档」');
@@ -410,7 +433,13 @@ if (!cssRaw) {
     '图标按钮写死 32×32 + flex-basis:32px（0.1.3：真机太小/截断）'
   );
   ok(/\.iconbtn\s*\{[^}]*border-radius:\s*6px/.test(css), '图标按钮圆角 6px（非 50%）');
-  ok(/\.main\s*\{[^}]*position:\s*relative/.test(css) && /\.diag\s*\{[^}]*position:\s*absolute/.test(css), '诊断浮层用 absolute 铺满 main（不挤压卡片，也不依赖 flex 高度）');
+  ok(/\.main\s*\{[^}]*position:\s*relative/.test(css) && /\.settings\s*\{[^}]*position:\s*absolute/.test(css), '设置浮层用 absolute 铺满 main（不挤压卡片，也不依赖 flex 高度）');
+  ok(/\.settings\s*\{[^}]*display:\s*flex/.test(css) && /\.settings\s*\{[^}]*flex-direction:\s*column/.test(css), '设置浮层纵向 flex（head / body / foot）');
+  ok(/\.setbody\s*\{[^}]*overflow-y:\s*auto/.test(css), '设置内容区可滚动（小面板不裁掉高级信息）');
+  ok(/\.setseg\s*\{[^}]*display:\s*flex/.test(css) && /\.setopt\s*\{[^}]*flex-grow:\s*1/.test(css), '设置分段选项等分（flex-grow:1 + flex-basis:0px 长写）');
+  ok(/\.setopt\[aria-pressed="true"\]/.test(css), '分段选项有选中态样式（aria-pressed=true）');
+  ok(/\.setresult\.is-ok/.test(css) && /\.setresult\.is-error/.test(css), '测试连接结果有成功/失败两种颜色');
+  ok(/\[data-theme="dark"\] \.settings/.test(css) && /\[data-theme="dark"\] \.setopt/.test(css), '设置浮层深色主题逐条覆盖');
   ok(!/\.seg[^{]*\{[^}]*width:\s*\d+px/.test(css), '分段按钮不写死宽度（等分 + min-width:0 + 省略号）');
 }
 
@@ -456,10 +485,12 @@ if (!jsRaw) {
   const missingCopy = requiredUiCopy.filter((c) => !jsRaw.includes(c));
   ok(missingCopy.length === 0, '状态/空态文案齐全', missingCopy.length ? '缺：' + missingCopy.join('；') : requiredUiCopy.length + ' 条');
   ok(/NEEDS_LIMIT\s*=\s*20/.test(jsRaw), '客户需求最多 20 条（NEEDS_LIMIT=20）');
-  ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
+  ok(/REFRESH_MS_DEFAULT\s*=\s*500/.test(jsRaw), '默认刷新间隔 500ms（REFRESH_MS_DEFAULT）');
+  ok(/REFRESH_MS_OPTIONS\s*=\s*\[200, 500, 1000\]/.test(jsRaw), '刷新间隔只允许 200 / 500 / 1000ms');
+  ok(!/POLL_MS\b/.test(jsRaw), '旧的固定 POLL_MS=1500 已移除（改用设置里的刷新间隔）');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.6'/.test(jsRaw), '面板版本 0.1.6');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.7'/.test(jsRaw), '面板版本 0.1.7');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -532,7 +563,7 @@ if (!jsRaw) {
   ok(/state\.layoutCache/.test(jsRaw) && /cacheKey/.test(jsRaw) && /state\.layoutCacheHits/.test(jsRaw), '卡片高度缓存（同一条件下复用分配结果，不重算）');
   ok(/\.style\.height = Math\.max\(16/.test(jsRaw) && (jsRaw.match(/\.style\.height = Math\.max\(16/g) || []).length === 2, '滚动容器高度写死为整数 px（滚动条出现/消失不顶布局）');
   ok(/function hudCount/.test(jsRaw) && /function hudWindow/.test(jsRaw) && /function hudText/.test(jsRaw) && /function hudSnapshot/.test(jsRaw), '抖不抖 HUD：layoutRuns / domMut / poll 计数与最近 10 秒窗口');
-  ok(/function toggleHud/.test(jsRaw) && /hudBtn/.test(jsRaw) && /aria-pressed/.test(jsRaw), 'HUD 默认隐藏、诊断浮层里开关、带 aria-pressed');
+  ok(/function toggleHud/.test(jsRaw) && /hudBtn/.test(jsRaw) && /aria-pressed/.test(jsRaw), 'HUD 默认隐藏、设置页「高级信息」里开关、带 aria-pressed');
   ok(/window\.__qtnaHud = hudSnapshot/.test(jsRaw) && /hud: hudSnapshot\(\)/.test(jsRaw), 'HUD 计数进入自检与 window 供真机读取');
   ok(/observer\.observe\(\$\('app'\) \|\| document\.body/.test(jsRaw), '空闲探针只观察主界面（HUD 每秒刷新不计入）');
   ok(/hud: hudSnapshot\(\)/.test(jsRaw), 'HUD 快照进入自检 JSON');
@@ -645,6 +676,39 @@ ok(!existsSync(join(panelDir, 'package.json')), '面板目录没有 package.json
 ok(!existsSync(join(panelDir, 'node_modules')), '面板目录没有 node_modules（可直接加载）');
 const totalBytes = files.reduce((sum, f) => (existsSync(join(panelDir, f)) ? sum + statSync(join(panelDir, f)).size : sum), 0);
 pass('面板主体体积', `${(totalBytes / 1024).toFixed(1)} KB（不含 zip 压缩）`);
+
+/* ---------------- 0.1.7：设置面板（替代诊断入口） ---------------- */
+section('0.1.7 设置面板');
+ok(/SETTINGS_KEY\s*=\s*'qtna\.ps\.settings'/.test(jsRaw), '设置持久化键 qtna.ps.settings（localStorage）');
+ok(/SETTINGS_DEFAULT\s*=\s*\{[^}]*host:\s*'127\.0\.0\.1'/.test(jsRaw) && /SETTINGS_DEFAULT\s*=\s*\{[^}]*port:\s*17321/.test(jsRaw), '默认地址 127.0.0.1 : 17321');
+ok(/SETTINGS_DEFAULT\s*=\s*\{[^}]*channel:\s*'auto'/.test(jsRaw) && /SETTINGS_DEFAULT\s*=\s*\{[^}]*refreshMs:\s*500/.test(jsRaw), '默认通道「自动」/ 默认刷新 500ms');
+ok(/PORT_MIN\s*=\s*17321/.test(jsRaw) && /PORT_MAX\s*=\s*17329/.test(jsRaw), '端口范围 17321–17329 有单一常量（PORT_MIN/PORT_MAX）');
+ok(/CHANNEL_MODES\s*=\s*\['auto', 'file', 'http'\]/.test(jsRaw), '连接通道三选一：自动 / 仅文件 / 仅 HTTP');
+ok(/THEME_PREFS\s*=\s*\['light', 'dark', 'auto'\]/.test(jsRaw), '主题三选一：浅色 / 深色 / 跟随 PS');
+ok(/function loadSettings/.test(jsRaw) && /function saveSettings/.test(jsRaw) && /function normSettings/.test(jsRaw), 'loadSettings / saveSettings / normSettings（非法值回落默认）');
+ok(/localStorage\.setItem\(SETTINGS_KEY/.test(jsRaw), '保存写入 localStorage(SETTINGS_KEY)');
+ok(/THEME_KEY/.test(jsRaw) && /0\.1\.6 只存过主题/.test(jsRaw), '老版本只存主题 → 升级时从 THEME_KEY 迁移');
+ok(/function normHost/.test(jsRaw) && /function normPort/.test(jsRaw), '地址/端口校验（主机名 + 端口 17321–17329）');
+ok(/function detectHostTheme/.test(jsRaw) && /getTheme\(\)/.test(jsRaw) && /prefers-color-scheme:\s*dark/.test(jsRaw), '「跟随 PS」优先 hostUI.getTheme()，其次 prefers-color-scheme');
+ok(/function resolveTheme/.test(jsRaw) && /state\.themePref/.test(jsRaw), '主题偏好（auto）与实际渲染主题分离');
+ok(/function renderSettingsChrome/.test(jsRaw) && /aria-pressed/.test(jsRaw), '设置页按钮选中态写 aria-pressed（三组分段）');
+ok(/function openSettings/.test(jsRaw) && /function closeSettings/.test(jsRaw), '设置浮层可打开/关闭');
+ok(/function saveSettingsFromForm/.test(jsRaw) && /已保存并生效，无需重启 Photoshop/.test(jsRaw), '保存即生效（不要求重启 PS）');
+ok(/function testConnection/.test(jsRaw) && /function probeEndpoint/.test(jsRaw), '一键「测试连接」（独立三路探测）');
+ok(jsRaw.includes('已恢复') && jsRaw.includes('当前通道不受影响'), '测试失败回退到原值，并说明不影响当前可用通道');
+ok(/function trialLine/.test(jsRaw) && jsRaw.includes('UXP 8.1.1 已知拒绝本地 http，已改用文件通道'), '高级信息：三路请求原因用准确措辞（去掉误导性「失败」）');
+ok(
+  /function renderSettingsAdvanced/.test(jsRaw) && /advChannel/.test(jsRaw) && /advLastOk/.test(jsRaw) && /advTrialFetch/.test(jsRaw) && /advTrialXhr/.test(jsRaw) && /advTrialUxp/.test(jsRaw),
+  '高级信息：当前通道 / 最近一次成功响应耗时 / 三种请求各一行原因'
+);
+ok(/function toggleAdvanced/.test(jsRaw) && /state\.advOn/.test(jsRaw), '高级信息默认折叠，可展开');
+ok(/function fileBridgeDisplay/.test(jsRaw) && /copyText\(fileBridgeDisplay\(\)/.test(jsRaw), '文件桥目录只显示 + 可复制（不可改）');
+ok(/function quickHttpProbe/.test(jsRaw) && /state\.httpProbe/.test(jsRaw), '三路探测结果写进 state.httpProbe（高级信息直接复用，不必再跑诊断）');
+ok(/function recordOk/.test(jsRaw) && /var ms = info && \(typeof info\.ms/.test(jsRaw) && /ms: ms,/.test(jsRaw), '最近一次成功响应记录耗时（lastAttempt.ms）');
+ok(/state\.channelMode === 'file'/.test(jsRaw) && /state\.channelMode === 'http'/.test(jsRaw), '连接通道模式生效：仅文件 / 仅 HTTP 明确分支');
+ok(/settings: settingsCheck/.test(jsRaw), '运行时自检覆盖设置项（持久化值 / 表单一致 / 不横向溢出）');
+ok(!/id="diagBtn"|diagPanel|function openDiagnostics|function closeDiagnostics/.test(jsRaw), '诊断入口已移除（右上角改为设置）');
+ok(/PANEL_VERSION\s*=\s*'0\.1\.7'/.test(jsRaw), '0.1.7 版本号写入代码（诊断复制文本同源）');
 
 /* ---------------- 0.1.6：近 7 天视图区间 ---------------- */
 section('0.1.6 近 7 天视图区间');
