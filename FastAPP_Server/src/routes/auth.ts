@@ -7,6 +7,7 @@ import { ApiError, h, ok } from '../http'
 import { newId, newSmsCode } from '../lib/id'
 import { jscode2session } from '../lib/wechat'
 import { toDateTimeStr, cnNow } from '../lib/time'
+import { FixedWindowLimiter, clientIp } from '../lib/rateLimit'
 
 export const authRouter = Router()
 
@@ -21,6 +22,7 @@ interface UserRow {
   role: 'admin' | 'photographer' | 'customer'
   photographer: string | null
   is_guest: number
+  disabled: number
 }
 
 function toUser(r: UserRow) {
@@ -36,13 +38,19 @@ function toUser(r: UserRow) {
 }
 
 function toAuth(user: UserRow) {
-  const auth: AuthUser = { id: user.id, role: user.role, photographer: user.photographer }
+  const auth: AuthUser = {
+    id: user.id,
+    role: user.role,
+    photographer: user.photographer,
+    phone: user.phone,
+    isGuest: Boolean(user.is_guest),
+  }
   return { token: signToken(auth), user: toUser(user) }
 }
 
 async function findById(id: string): Promise<UserRow | null> {
   return one<UserRow>(
-    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest FROM users WHERE id = ? LIMIT 1',
+    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE id = ? LIMIT 1',
     [id],
   )
 }
@@ -92,7 +100,7 @@ authRouter.post(
     }
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest FROM users WHERE openid = ? LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE openid = ? LIMIT 1',
       [openid],
     )
     if (!user) {
@@ -105,6 +113,8 @@ authRouter.post(
       user = await findById(id)
       if (!user) throw new ApiError(500, '创建用户失败', 'CREATE_USER_FAILED')
     }
+    // 停用账号不允许重新登录：否则 30 天令牌 + 重新登录等于停用无效
+    if (user.disabled) throw ApiError.forbidden('这个账号已停用，请联系店长', 'ACCOUNT_DISABLED')
     ok(res, toAuth(user))
   }),
 )
@@ -171,7 +181,7 @@ authRouter.post(
     await exec('DELETE FROM phone_codes WHERE phone = ?', [phone])
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
       [phone],
     )
     if (!user) {
@@ -185,17 +195,26 @@ authRouter.post(
       user = await findById(id)
       if (!user) throw new ApiError(500, '创建用户失败', 'CREATE_USER_FAILED')
     }
+    // 停用账号禁止登录（短信验证码是对的也不行）
+    if (user.disabled) throw ApiError.forbidden('这个账号已停用，请联系店长', 'ACCOUNT_DISABLED')
     ok(res, toAuth(user))
   }),
 )
 
 // ------------------------------------------------------------
 // 游客登录：POST /api/auth/guest
-// 游客可以下单，但换设备就找不回来了 —— 所以订单页会引导绑定手机号
+// 只用于"先看看"：游客能浏览套系/客片/排期，但下单、上传、看自己的
+// 订单都会被 requirePhoneBound 拦下（403 LOGIN_REQUIRED），引导绑手机号。
+// 同时按 IP 限流，避免被脚本无限建游客账号撑爆 users 表。
 // ------------------------------------------------------------
+const guestLoginLimiter = new FixedWindowLimiter(5, 60 * 60_000)
+
 authRouter.post(
   '/guest',
   h(async (req, res) => {
+    if (!guestLoginLimiter.take(`guest:${clientIp(req)}`)) {
+      throw new ApiError(429, '游客登录太频繁，请稍后再试', 'TOO_MANY_GUESTS')
+    }
     const nickname = String((req.body as { nickname?: string })?.nickname ?? '').slice(0, 20) || '游客'
     const id = newId()
     await exec('INSERT INTO users (id, nickname, role, is_guest) VALUES (?, ?, ?, 1)', [id, nickname, 'customer'])

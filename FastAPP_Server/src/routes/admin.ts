@@ -22,6 +22,9 @@ import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../serv
 import { addMinutes, isDate, isMonth } from '../lib/time'
 import { buildZip } from '../lib/zip'
 import { keyFromUrl, storage } from '../storage'
+import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
+import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
+import { manualOrderValues } from '../lib/manualOrder'
 
 async function loadPaymentRule(): Promise<DepositRule> {
   const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
@@ -65,15 +68,9 @@ async function log(orderId: string, action: string, actorId: string, payload?: u
 }
 
 /**
- * 商家只能改自己摄影师的单（admin 不限）。
- * 这条检查老系统没有 —— 结果是夏七能看到并改青麟的订单。
+ * 订单归属校验统一放在 lib/ownership（含摄影师为空时也不放行）。
+ * 老系统这条检查没有 —— 结果是夏七能看到并改青麟的订单。
  */
-function assertOwnOrder(row: OrderRow, actor: { role: string; photographer: string | null }): void {
-  if (actor.role === 'admin') return
-  if (actor.photographer && row.photographer !== actor.photographer) {
-    throw ApiError.forbidden('不是你负责的订单', 'NOT_YOUR_ORDER')
-  }
-}
 
 // ------------------------------------------------------------
 // GET /api/admin/orders?date=&status=&filter=today|all|recent7&limit=
@@ -692,6 +689,8 @@ adminRouter.post(
   '/orders',
   h(async (req, res) => {
     const input = MANUAL_BODY.parse(req.body ?? {})
+    // 摄影师只能给自己建单（店长可代任意摄影师建）；以前这里能替另一位摄影师开单
+    assertPhotographerScope(req.user!, input.photographer)
 
     const pkg = input.packageId
       ? await one<{ id: string; name: string; price: number; price_xiaqi: number | null; per_person: number; duration_min: number | null; buffer_min: number | null; service_type: string }>(
@@ -744,33 +743,38 @@ adminRouter.post(
           contact_name, contact_phone, note, is_backfill, backfill_by
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
-          orderId,
-          orderNo,
-          req.user!.id,
-          input.photographer,
-          // 补录历史单允许直接落在目标阶段（schema 里一直有这个字段，之前被写死忽略了）
-          input.status,
-          serviceType,
-          pkg?.id ?? null,
-          pkg?.name ?? (serviceType === 'changzhao' ? '场照' : '正片'),
-          pkg?.price ?? subtotal,
-          input.guestCount,
-          amounts.total,
-          amounts.deposit,
-          amounts.balance,
-          input.paidAmount,
-          input.date,
-          input.slotStart,
-          slotEnd,
-          durationMin,
-          bufferMin,
-          input.locationType,
-          input.locationDetail ?? '',
-          input.contactName ?? '到店客户',
-          input.contactPhone ?? '',
-          input.note ?? (target.created ? '补录（占位账号）' : '商家手工建单'),
-          target.created || Boolean(input.userId) ? 1 : 0,
-          req.user!.id,
+          // user_id 必须是客户（resolveOrderOwner 的 target.userId）。
+          // 生产事故：这里以前写 req.user!.id，补录单落到了商家账号名下，
+          // 客户在小程序「我的订单」里永远看不到；27 列对 27 个占位符不报错。
+          ...manualOrderValues({
+            orderId,
+            orderNo,
+            userId: target.userId,
+            photographer: input.photographer,
+            // 补录历史单允许直接落在目标阶段（schema 里一直有这个字段，之前被写死忽略了）
+            status: input.status,
+            serviceType,
+            packageId: pkg?.id ?? null,
+            packageName: pkg?.name ?? (serviceType === 'changzhao' ? '场照' : '正片'),
+            packagePrice: pkg?.price ?? subtotal,
+            guestCount: input.guestCount,
+            totalAmount: amounts.total,
+            depositAmount: amounts.deposit,
+            balanceAmount: amounts.balance,
+            paidAmount: input.paidAmount,
+            date: input.date,
+            slotStart: input.slotStart,
+            slotEnd,
+            durationMin,
+            bufferMin,
+            locationType: input.locationType,
+            locationDetail: input.locationDetail ?? '',
+            contactName: input.contactName ?? '到店客户',
+            contactPhone: input.contactPhone ?? '',
+            note: input.note ?? (target.created ? '补录（占位账号）' : '商家手工建单'),
+            backfill: target.created || Boolean(input.userId) ? 1 : 0,
+            backfillBy: req.user!.id,
+          }),
         ],
       )
       await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
@@ -829,6 +833,8 @@ adminRouter.put(
   '/windows',
   h(async (req, res) => {
     const input = WINDOWS_BODY.parse(req.body ?? {})
+    // 以前任何人都能改任意摄影师的排期：摄影师只能动自己的（店长不限）
+    assertPhotographerScope(req.user!, input.photographer)
     try {
       const windows = await replaceWindows(input.date, input.photographer, input.windows)
       ok(res, { date: input.date, photographer: input.photographer, windows })
@@ -1043,6 +1049,8 @@ adminRouter.post(
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
     const b = FILE_BODY.parse(req.body ?? {})
+    // 写入时就把 URL 限死在本服务 / 对象存储公开前缀，杜绝把内网地址存进订单
+    assertStoredFileUrl(b.url)
     const id = newId()
     await exec(
       'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -1173,9 +1181,37 @@ adminRouter.get(
     const entries = []
     const manifest: Record<string, unknown>[] = []
     for (const f of files) {
-      const res2 = await fetch(f.url)
-      if (!res2.ok) continue
-      const buf = Buffer.from(await res2.arrayBuffer())
+      // 优先用 storage 从本地盘直接读：不经过网络，天然没有 SSRF 面。
+      // 以前是直接 fetch(f.url)，任何写进 order_files.url 的内网地址都会被导出成 zip。
+      const key = keyFromUrl(f.url)
+      let buf: Buffer | null = null
+      if (key) {
+        try {
+          // 本地盘驱动实现了 read；S3 驱动没有 read，落到下面 fetch 兜底
+          buf = (await storage().read?.(key)) ?? null
+        } catch {
+          buf = null
+        }
+      }
+      if (!buf) {
+        try {
+          buf = await fetchExportBuffer(f.url)
+        } catch (e) {
+          // 解析到内网/非法地址必须让导出显式失败（这是安全信号），
+          // 单个文件 404/超时沿用老行为：跳过，不影响整单打包。
+          const err = e as ApiError
+          if (
+            err.code === 'EXPORT_BLOCKED' ||
+            err.code === 'BAD_EXPORT_URL' ||
+            err.code === 'EXPORT_DNS_FAILED' ||
+            err.code === 'EXPORT_BAD_REDIRECT' ||
+            err.code === 'EXPORT_TOO_LARGE'
+          ) {
+            throw e
+          }
+          continue
+        }
+      }
       const dir = dirOf[f.kind] ?? '04-其他'
       entries.push({ name: `${dir}/${f.name}`, data: buf })
       manifest.push({ kind: f.kind, name: f.name, size: buf.length, url: f.url })
@@ -1237,6 +1273,7 @@ adminRouter.put(
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
     const b = PLAN_BODY.parse(req.body ?? {})
+    if (b.pdfUrl) assertStoredFileUrl(b.pdfUrl)
     const exist = await one<{ id: string }>('SELECT id FROM order_plans WHERE order_id = ? AND kind = ? LIMIT 1', [
       order.id,
       b.kind,

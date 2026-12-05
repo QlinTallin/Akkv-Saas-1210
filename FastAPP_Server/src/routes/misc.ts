@@ -1,11 +1,13 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
-import { requireAuth } from '../auth'
+import { requireAuth, requirePhoneBound } from '../auth'
 import { config } from '../config'
 import { exec, one, query } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId } from '../lib/id'
+import { assertOwnOrder } from '../lib/ownership'
+import { extForFileType, mimeForFileType, sniffFileType } from '../lib/fileType'
 import { buildKey, extOf, storage } from '../storage'
 import type { StorageKind } from '../storage'
 
@@ -77,13 +79,24 @@ const upload = multer({
 miscRouter.post(
   '/upload',
   requireAuth,
+  // 游客只能浏览：上传（包括往订单里传文件）必须先绑手机号
+  requirePhoneBound,
   upload.single('file'),
   h(async (req, res) => {
     const file = req.file
     if (!file) throw ApiError.badRequest('没有收到文件（字段名用 file）', 'NO_FILE')
+
+    // 不看客户端声明的 mimetype / 扩展名，只认文件头：伪造 Content-Type 骗不过这里
+    const type = sniffFileType(file.buffer)
+    if (!type) {
+      throw ApiError.badRequest(
+        '文件内容不是支持的格式（jpg / png / webp / gif / pdf / zip）',
+        'BAD_FILE_CONTENT',
+      )
+    }
     const kind = parseKind(req.body?.kind)
-    const key = buildKey(kind, extOf(file.originalname, file.mimetype))
-    await storage().put({ key, body: file.buffer, contentType: file.mimetype })
+    const key = buildKey(kind, extForFileType(type))
+    await storage().put({ key, body: file.buffer, contentType: mimeForFileType(type) })
     const url = await storage().url(key)
     await exec('INSERT INTO uploads (id, user_id, path, url, size) VALUES (?,?,?,?,?)', [
       newId(),
@@ -99,12 +112,16 @@ miscRouter.post(
     const orderId = String(req.body?.orderId ?? '').trim()
     if (orderId) {
       if (orderId.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
-      const row = await one<{ id: string; user_id: string }>('SELECT id, user_id FROM orders WHERE id = ? LIMIT 1', [
-        orderId,
-      ])
+      const row = await one<{ id: string; user_id: string; photographer: string }>(
+        'SELECT id, user_id, photographer FROM orders WHERE id = ? LIMIT 1',
+        [orderId],
+      )
       if (!row) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
       const isMerchant = req.user!.role === 'admin' || req.user!.role === 'photographer'
-      if (!isMerchant && row.user_id !== req.user!.id) {
+      if (isMerchant) {
+        // 摄影师只能往自己负责的订单里传；以前这里商家直接放行，等于跨摄影师可写
+        assertOwnOrder(row, req.user!)
+      } else if (row.user_id !== req.user!.id) {
         throw ApiError.forbidden('不能往别人的订单里传文件', 'FORBIDDEN')
       }
       await exec(
@@ -136,19 +153,19 @@ miscRouter.post(
 miscRouter.post(
   '/upload/presign',
   requireAuth,
+  // 直传拿到的是对象存储写地址，属于写操作，游客/未绑手机号一律不给
+  requirePhoneBound,
   h(async (req, res) => {
     const input = z
       .object({
         filename: z.string().max(200).optional(),
         contentType: z.string().max(100).optional(),
         kind: z.string().max(20).optional(),
-        tenant: z.string().max(32).optional(),
       })
       .parse(req.body ?? {})
     const driver = storage()
-    const key = buildKey(parseKind(input.kind), extOf(input.filename, input.contentType), {
-      ...(input.tenant ? { tenant: input.tenant } : {}),
-    })
+    // tenant 不从请求里取：多租户隔离靠登录态，前端能把文件写进任意租户目录等于越权
+    const key = buildKey(parseKind(input.kind), extOf(input.filename, input.contentType))
     const putUrl = await driver.presignPut(key, input.contentType ?? 'application/octet-stream')
     if (!putUrl) {
       throw ApiError.badRequest(

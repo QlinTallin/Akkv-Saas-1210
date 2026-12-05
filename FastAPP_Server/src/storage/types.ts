@@ -40,4 +40,10 @@ export interface StorageDriver {
    * 返回 null 表示这个驱动不支持直传（本地盘），调用方应回退到服务端中转上传。
    */
   presignPut(key: string, contentType: string, expiresIn?: number): Promise<string | null>
+
+  /**
+   * 读回对象内容，仅供服务端兜底打包导出用（例如订单 ZIP）。
+   * 本地盘直接读盘；对象存储不实现（返回 undefined），调用方走 fetch 兜底。
+   */
+  read?(key: string): Promise<Buffer | null>
 }

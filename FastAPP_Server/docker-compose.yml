@@ -79,10 +79,10 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-0}
       S3_IMAGE_PROCESS: ${S3_IMAGE_PROCESS:-1}
       SEED_ON_START: ${SEED_ON_START:-1}
-      DEV_LOGIN: ${DEV_LOGIN:-1}
-      # 生产环境开着 DEV_LOGIN 等于"任何人用 1234 就能登任何手机号"，
-      # 所以必须再显式给 ALLOW_DEV_LOGIN=1 才放行，且启动日志会一直警告
-      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-1}
+      # 默认 0（关闭）：开着 DEV_LOGIN 等于"任何人用 1234 就能登任何手机号"。
+      # 本地开发在 .env 里显式写 DEV_LOGIN=1；非开发环境还要 ALLOW_DEV_LOGIN=1 才放行
+      DEV_LOGIN: ${DEV_LOGIN:-0}
+      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-0}
       WX_APPID: ${WX_APPID:-}
       WX_APPSECRET: ${WX_APPSECRET:-}
     volumes:

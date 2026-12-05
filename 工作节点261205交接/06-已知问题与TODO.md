@@ -23,7 +23,7 @@
 
 | # | 问题 | 依据 | 说明 |
 |---|---|---|---|
-| P1-1 | **无接口集成测试**：`tests/` 只有 5 个单元测试文件（money/plans/plugin/slots/storage），**没有路由级/HTTP 级测试**；未见 CI 配置（未确认是否有外部流水线） | 目录观察 + `package.json` 的 `test` 脚本只跑 `tests/*.test.ts` | 126 条路由无回归保护；本次交接用脚本做了"路由存在性"核对，但**不测行为** |
+| P1-1 | **无接口集成测试**：`tests/` 只有 5 个单元测试文件（money/plans/plugin/slots/storage），**没有路由级/HTTP 级测试**；未见 CI 配置（未确认是否有外部流水线） | 目录观察 + `package.json` 的 `test` 脚本只跑 `tests/*.test.ts` | 126 条路由无回归保护；本次交接用脚本做了"路由存在性"核对，但**不测行为**。2026-12-05 已补 `tests/security.test.ts`（安全回归：SSRF/devLogin 默认关/权限默认拒绝/越权/补录 `user_id`/上传魔数/游客拦截/预览码/限流），路由级 HTTP 测试仍无 |
 | P1-2 | `pending_balance` 语义双轨：状态是一套，金额字段（`balance_amount`/`paid_amount`/`payments.stage`）是另一套，**没有"尾款已付"独立标记** | `sql/001_schema.sql` + `orders.ts:308` + `admin.ts:148` 交叉读 | 判断尾款结清要靠 payments 或 `paid_amount>=total_amount`，两处实现不一致的风险真实存在 |
 | P1-3 | 配额只接了 **orders_per_month / 例图数** 等两项；**员工数、存储 GB 未接闸门** | 决策登记 O-08 原文"员工靠脚本创建、存储上限等 S3 再拦" | 超限不拦=套餐形同虚设；平台改额度只影响展示 |
 | P1-4 | 多租户**半套**：`tenants/tenant_plans/usage_counters` 有，但 `orders/users/packages/...` 普遍无 `tenant_id` | `sql/*.sql` 字段清单 | 现在只能"一套部署一个租户"；SaaS 售卖前必须补列+回填+所有查询加过滤（大改） |
@@ -31,7 +31,8 @@
 | P1-6 | H5 预览需**手动重建 + 拷贝**到 `FastAPP_Server/public/preview` 后 restart api | 07 启动命令 + 部署文档 | 忘记就预览旧版本；`public` 是挂载卷所以不用重建镜像，但流程没自动化 |
 | P1-7 | 文件桥只支持 **GET**、200ms 轮询、依赖 `LOCALAPPDATA` | `src-tauri/src/plugin_bridge.rs` | 插件无法通过桥做写操作（上传/确认只能回桌面端），无 `LOCALAPPDATA` 的机器桥不可用 |
 | P1-8 | 八态枚举/文案三端**手工同步**（后端 `order-status.ts`、console `ui.tsx`、merchant `lib/order-status.ts`、小程序 constants） | 各端文件 | 改状态必漏一处，类型不跨端共享 |
-| P1-9 | `.env` 已知在仓库根/后端目录存在（本次**未读取、未写入、未纳入快照**），部署靠手工复制 `.env.docker.example` | 交接硬约束 + 08 审计指南 | 泄露风险取决于仓库权限；生产默认 `JWT_SECRET` 会拒启动（`config.ts` 已防） |
+| P1-9 | `.env` 已知在仓库根/后端目录存在（本次**未读取、未写入、未纳入快照**），部署靠手工复制 `.env.docker.example` | 交接硬约束 + 08 审计指南 | 泄露风险取决于仓库权限；生产默认 `JWT_SECRET` 会拒启动（`config.ts` 已防）；2026-12-05 已把 `DEV_LOGIN`/`ALLOW_DEV_LOGIN` 默认改为 0（`.env.example`、`.env.docker.example`、`docker-compose.yml`），本地开发须在 `.env` 显式写 `DEV_LOGIN=1` |
+| P1-10 | **2026-12-05 安全审计修复（已修，留档）**：`order_files.url` 可写任意 URL 且 `/orders/:id/export` 直接 `fetch`（SSRF）；`devLogin` 默认开；`permGuard` 写了没挂、未登记写操作默认放行；补录订单 `INSERT` 把 `user_id` 写成操作人自己；上传只信 mimetype；presign 的 `tenant` 前端可传；`/auth/guest` 无 IP 限流；`optionalAuth`/预览 token 不校验 `disabled`；预览 token 长效可复用 | 2026-12-05 静态审计；修复见 `src/lib/net.ts`、`permGuard.ts`、`auth.ts`、`routes/admin.ts`、`routes/preview.ts`、`tests/security.test.ts` | **已修**：写入按同源/存储公开前缀白名单，拒 `file://`/`data:`/内网地址；导出优先 `storage().read()`，`fetch` 仅 S3 兜底且逐跳校验解析目标 IP（放行本服务自身 origin）；`devLogin` 默认 0，平台登录同 phone 5 次失败锁 5 分钟；`app.use('/api/admin', requireAuth, requireMerchant, permByPath)` 默认拒未登记写操作，补 `PUT /admin/windows`、`POST /admin/orders` 归属校验，`GET /admin/stats` 需 `finance:read`；补录 `user_id` 改用 `resolveOrderOwner().userId`；上传按文件头魔数识别、游客禁传；presign 的 `tenant` 由登录态决定；新增 `POST /api/preview/session` 发 5 分钟一次性 code、`/preview/page?code=` 用后即焚；游客禁止下单/上传/看自己订单（403 `LOGIN_REQUIRED`，先绑手机号），浏览接口保持开放。剩余：HTTPS 强制（产品暂缓）、小程序「游客直接下单」兜底与 Console 预览 `?token=` 旧参（后端已保留兼容） |
 
 ## 4. P2（体验/整洁，可排期）
 

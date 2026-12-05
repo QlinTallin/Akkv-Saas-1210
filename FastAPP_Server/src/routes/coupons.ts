@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireAuth } from '../auth'
+import { requireAuth, requirePhoneBound } from '../auth'
 import { one, query, tx, txQuery } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId } from '../lib/id'
@@ -53,6 +53,8 @@ couponsRouter.get(
 couponsRouter.post(
   '/:id/claim',
   requireAuth,
+  // 领券是写操作：游客（临时身份）先绑手机号，否则券跟着临时账号一起丢
+  requirePhoneBound,
   h(async (req, res) => {
     const userId = req.user!.id
     const couponId = req.params.id as string
@@ -96,6 +98,7 @@ couponsRouter.post(
 couponsRouter.post(
   '/redeem',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const { code } = z.object({ code: z.string().min(4).max(32) }).parse(req.body)
     const userId = req.user!.id

@@ -1,45 +1,72 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Router } from 'express'
-import { verifyToken } from '../auth'
+import { Router, type Response } from 'express'
+import { requireAuth, requireMerchant } from '../auth'
+import { h, ok } from '../http'
+import { merchantTokenOk } from '../lib/preview'
+import { consumePreviewCode, issuePreviewCode, issuePreviewSession } from '../lib/previewCode'
 
 export const previewRouter = Router()
 
-/** 令牌必须属于商家侧；客户令牌不能拿来看草稿 */
-function tokenOk(token: string): boolean {
-  try {
-    const p = verifyToken(token)
-    return p.role === 'admin' || p.role === 'photographer'
-  } catch {
-    return false
-  }
+function sendCodeError(res: Response, message: string): void {
+  res.status(401).json({ error: { code: 'BAD_TOKEN', message } })
 }
 
 /**
- * GET /api/preview/page?token=<admin jwt>
+ * POST /api/preview/session
+ *
+ * 后台（带 Authorization: Bearer <admin token>）先换一个 5 分钟、用一次
+ * 就作废的随机 code，再把 iframe 指向 `/api/preview/page?code=...`。
+ * 这样 URL / nginx 日志里只出现 code，不会出现 30 天的后台 JWT。
+ */
+previewRouter.post(
+  '/session',
+  requireAuth,
+  requireMerchant,
+  h(async (req, res) => {
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+    const code = issuePreviewCode(token)
+    ok(res, {
+      code,
+      expiresIn: 300,
+      url: `/api/preview/page?code=${encodeURIComponent(code)}`,
+    })
+  }),
+)
+
+/**
+ * GET /api/preview/page?code=<一次性 code>
  *
  * 把 H5 预览包原样吐出来，但在 </head> 前注入一小段脚本：
  * 给页面里所有 fetch/XHR 请求加上 `x-preview-token` 头。
  *
- * 这样做的原因：H5 包是小程序编译出来的，改不了它；而服务端 /api/site
- * 只要看到这个头，就用 content_drafts 覆盖线上内容 —— 预览才真的"改哪看哪"。
- * 不用 cookie 是因为 iframe 跨站时 SameSite=Lax 的 cookie 根本不会带上去。
+ * 注：注入的是从 code 换来的**页面会话码**（30 分钟、可重复用），不是
+ * 后台 JWT —— 页面源码被截图/分享也不会泄露长期令牌。
  */
 previewRouter.get('/page', (req, res) => {
-  const token = String(req.query.token ?? '')
   const file = path.join(process.cwd(), 'public', 'preview', 'index.html')
   if (!fs.existsSync(file)) {
     res.status(404).json({ error: { code: 'NO_PREVIEW', message: '服务端还没有 H5 预览包' } })
     return
   }
-  if (!tokenOk(token)) {
-    res.status(401).json({ error: { code: 'BAD_TOKEN', message: '预览令牌无效，请重新登录后台' } })
+
+  // 新流程：一次性 code 换令牌，用后即焚
+  const code = String(req.query.code ?? '')
+  let token = code ? consumePreviewCode(code) : null
+  // 兼容老 console：仍然接受 ?token=<JWT>（deprecated，等 console 改完就删）
+  if (!token) {
+    const legacy = String(req.query.token ?? '')
+    if (legacy && merchantTokenOk(legacy)) token = legacy
+  }
+  if (!token || !merchantTokenOk(token)) {
+    sendCodeError(res, '预览码无效或已过期，请回后台重新点「预览」')
     return
   }
 
+  const pageCredential = issuePreviewSession(token)
   let html = fs.readFileSync(file, 'utf8')
   const inject = `<script>(function(){
-var T=${JSON.stringify(token)};
+var T=${JSON.stringify(pageCredential)};
 var of=window.fetch;
 if(of){window.fetch=function(u,o){o=o||{};try{var h=new Headers(o.headers||{});h.set('x-preview-token',T);o.headers=h;}catch(e){}return of.call(this,u,o);};}
 var OX=XMLHttpRequest.prototype.open, OS=XMLHttpRequest.prototype.send;
@@ -53,14 +80,27 @@ XMLHttpRequest.prototype.send=function(){try{this.setRequestHeader('x-preview-to
   res.send(html)
 })
 
-/** 老入口：种 cookie 后跳转到 H5 首页（同源部署时仍可用） */
+/**
+ * 老入口：种 cookie 后跳转到 H5 首页（同源部署时仍可用）。
+ * cookie 里也换成 30 分钟会话码，不再是 30 天 JWT；支持 ?code= 与 ?token= 两种。
+ */
 previewRouter.get('/session', (req, res) => {
-  const token = String(req.query.token ?? '')
-  if (!tokenOk(token)) {
-    res.status(401).json({ error: { code: 'BAD_TOKEN', message: '预览令牌无效，请重新登录后台' } })
+  const code = String(req.query.code ?? '')
+  let token = code ? consumePreviewCode(code) : null
+  if (!token) {
+    const legacy = String(req.query.token ?? '')
+    if (legacy && merchantTokenOk(legacy)) token = legacy
+  }
+  if (!token || !merchantTokenOk(token)) {
+    sendCodeError(res, '预览码无效或已过期，请回后台重新点「预览」')
     return
   }
-  res.cookie('qtna_preview', token, { httpOnly: true, sameSite: 'lax', maxAge: 60 * 60 * 1000, path: '/' })
+  res.cookie('qtna_preview', issuePreviewSession(token), {
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 60 * 60 * 1000,
+    path: '/',
+  })
   res.setHeader('Cache-Control', 'no-store')
   res.redirect(302, `/static/preview/index.html?k=${Date.now()}`)
 })

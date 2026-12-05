@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { config } from '../config'
 import type { PutInput, StorageDriver, UrlOptions } from './types'
@@ -46,6 +46,15 @@ export function createLocalDriver(): StorageDriver {
 
     async presignPut(): Promise<string | null> {
       return null
+    },
+
+    async read(key: string): Promise<Buffer | null> {
+      const abs = absOf(key)
+      try {
+        return readFileSync(abs)
+      } catch {
+        return null
+      }
     },
   }
 }

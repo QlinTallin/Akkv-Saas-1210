@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireAuth } from '../auth'
+import { requireAuth, requirePhoneBound } from '../auth'
 import { exec, one, query, tx } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
@@ -43,6 +43,8 @@ function isMerchant(role: string): boolean {
 ordersRouter.get(
   '/',
   requireAuth,
+  // 游客只能浏览套系/排期；"我的订单"要绑手机号（否则换设备身份就丢）
+  requirePhoneBound,
   h(async (req, res) => {
     const status = String(req.query.status ?? '').trim()
     const params: unknown[] = [req.user!.id]
@@ -63,6 +65,7 @@ ordersRouter.get(
 ordersRouter.get(
   '/:id',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
@@ -97,6 +100,9 @@ const createSchema = z.object({
 ordersRouter.post(
   '/',
   requireAuth,
+  // 产品决策：禁止游客下单。游客下单会落到临时账号，换设备就查不到单，
+  // 必须先绑手机号升级成正式客户账号（403 LOGIN_REQUIRED）。
+  requirePhoneBound,
   h(async (req, res) => {
     const input = createSchema.parse(req.body)
     if (!isDate(input.scheduledDate)) throw ApiError.badRequest('拍摄日期格式不正确', 'BAD_DATE')
@@ -254,6 +260,7 @@ const patchSchema = z.object({
 ordersRouter.patch(
   '/:id',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const patch = patchSchema.parse(req.body ?? {})
     const id = req.params.id as string
@@ -308,6 +315,7 @@ ordersRouter.patch(
 ordersRouter.post(
   '/:id/pay',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const { stage } = z.object({ stage: z.enum(['deposit', 'balance']) }).parse(req.body)
     const id = req.params.id as string
@@ -370,6 +378,7 @@ ordersRouter.post(
 ordersRouter.post(
   '/:id/feedback',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const id = req.params.id as string
     const body = z
@@ -411,6 +420,7 @@ ordersRouter.post(
 ordersRouter.post(
   '/:id/retouch-confirm',
   requireAuth,
+  requirePhoneBound,
   h(async (req, res) => {
     const id = req.params.id as string
     const order = await loadOrder(id)

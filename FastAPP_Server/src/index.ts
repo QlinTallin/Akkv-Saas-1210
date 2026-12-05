@@ -22,6 +22,8 @@ import { adminStatsRouter } from './routes/adminStats'
 import { payRouter } from './routes/pay'
 import { miscRouter } from './routes/misc'
 import { platformRouter } from './routes/platform'
+import { requireAuth, requireMerchant } from './auth'
+import { permByPath } from './lib/permGuard'
 
 assertConfig()
 
@@ -87,6 +89,11 @@ app.use('/api/site', siteRouter)
 app.use('/api/schedules', schedulesRouter)
 app.use('/api/coupons', couponsRouter)
 app.use('/api/orders', ordersRouter)
+// 商家端统一守卫：先登录 + 商家身份，再按路径查权限点。
+// 以前 permGuard.ts 写好了但没人挂，等于没生效；挂在这里而不是每个
+// 子路由里，是为了以后新增 /api/admin/xxx 路由不会漏掉权限检查。
+// 未登记的写操作一律拒绝（fail closed），新增写接口必须先在 AREA 里登记。
+app.use('/api/admin', requireAuth, requireMerchant, permByPath)
 app.use('/api/admin/backup', backupRouter)
 app.use('/api/admin/staff', staffRouter)
 app.use('/api/admin/schedule-templates', adminTemplatesRouter)

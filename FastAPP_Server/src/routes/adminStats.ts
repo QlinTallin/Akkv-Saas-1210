@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireAuth, requireMerchant } from '../auth'
 import { query } from '../db'
 import { h, ok } from '../http'
+import { requirePermission } from '../lib/permGuard'
 import { addDays, todayStr } from '../lib/time'
 
 export const adminStatsRouter = Router()
@@ -15,9 +16,12 @@ adminStatsRouter.use(requireAuth, requireMerchant)
  * 先用订单表能算出来的真数据（单量、实收、客单价、按天/按人/按套系/按状态）。
  * 访问量、漏斗这类需要埋点的指标等前端埋点上线后再补 —— 宁可先空着，
  * 也不要摆一个"看起来有数"的假图。
+ *
+ * 权限：营业数据 = 钱，必须 finance:read（以前只要求"是商家"，摄影师也能看全店营收）。
  */
 adminStatsRouter.get(
   '/',
+  requirePermission('finance:read'),
   h(async (req, res) => {
     const q = z
       .object({

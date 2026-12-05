@@ -8,6 +8,10 @@ export interface AuthUser {
   id: string
   role: 'admin' | 'photographer' | 'customer'
   photographer: string | null
+  /** 绑定的手机号；游客 / 未绑手机号的账号为 null */
+  phone: string | null
+  /** true = 临时游客身份（只能浏览，不能下单/上传/看自己的订单） */
+  isGuest: boolean
 }
 
 export interface TokenPayload {
@@ -49,22 +53,38 @@ function readToken(req: Request): string {
 export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const payload = verifyToken(readToken(req))
-    const row = await one<{ id: string; role: AuthUser['role']; photographer: string | null; disabled: number }>(
-      'SELECT id, role, photographer, disabled FROM users WHERE id = ? LIMIT 1',
-      [payload.sub],
-    )
+    const row = await one<{
+      id: string
+      role: AuthUser['role']
+      photographer: string | null
+      phone: string | null
+      is_guest: number
+      disabled: number
+    }>('SELECT id, role, photographer, phone, is_guest, disabled FROM users WHERE id = ? LIMIT 1', [payload.sub])
     if (!row) throw ApiError.unauthorized('用户不存在', 'USER_NOT_FOUND')
     // 停用的账号即使令牌还没过期（JWT_TTL 30 天）也必须立刻失效，
     // 否则离职的摄影师还能继续看客户手机号、改订单状态。
     if (row.disabled) throw ApiError.forbidden('这个账号已停用', 'ACCOUNT_DISABLED')
-    req.user = { id: row.id, role: row.role, photographer: row.photographer }
+    req.user = {
+      id: row.id,
+      role: row.role,
+      photographer: row.photographer,
+      phone: row.phone,
+      isGuest: Boolean(row.is_guest),
+    }
     next()
   } catch (e) {
     next(e)
   }
 }
 
-/** 可选登录：有 token 就带上用户，没有也放行（站点内容、排期用） */
+/**
+ * 可选登录：有 token 就带上用户，没有也放行（站点内容、排期、客片用）。
+ *
+ * 必须查库：以前只看 JWT 里的 role，被停用的账号拿着旧令牌还能继续
+ * 走 publicRouter 里挂了 optionalAuth 的写接口（例如上传回调）。
+ * 现在 disabled / 已删除的用户一律按未登录处理。
+ */
 export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization ?? ''
   if (!/^Bearer\s+.+/i.test(header)) {
@@ -73,9 +93,49 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
   }
   try {
     const payload = verifyToken(readToken(req))
-    req.user = { id: payload.sub, role: payload.role, photographer: payload.photographer }
+    const row = await one<{
+      id: string
+      role: AuthUser['role']
+      photographer: string | null
+      phone: string | null
+      is_guest: number
+      disabled: number
+    }>('SELECT id, role, photographer, phone, is_guest, disabled FROM users WHERE id = ? LIMIT 1', [payload.sub])
+    if (row && !row.disabled) {
+      req.user = {
+        id: row.id,
+        role: row.role,
+        photographer: row.photographer,
+        phone: row.phone,
+        isGuest: Boolean(row.is_guest),
+      }
+    }
   } catch {
-    // 令牌无效按未登录处理，不让公开接口因为一个坏 token 直接 401
+    // 令牌无效 / 用户停用都按未登录处理，不让公开接口因为一个坏 token 直接 401
+  }
+  next()
+}
+
+/**
+ * 写操作前的身份门槛：游客 / 未绑手机号的账号必须先绑手机号。
+ *
+ * 产品决策：游客只能"看"（套系/客片/排期可用性）；下单、上传、看自己的
+ * 订单都必须先绑定手机号升级成正式客户账号，否则订单归属无从谈起。
+ * 商家（admin/photographer）不在此列。
+ */
+export function requirePhoneBound(req: Request, _res: Response, next: NextFunction): void {
+  const user = req.user
+  if (!user) {
+    next(ApiError.unauthorized())
+    return
+  }
+  if (user.role !== 'customer') {
+    next()
+    return
+  }
+  if (user.isGuest || !user.phone) {
+    next(ApiError.forbidden('先绑定手机号再预约', 'LOGIN_REQUIRED'))
+    return
   }
   next()
 }

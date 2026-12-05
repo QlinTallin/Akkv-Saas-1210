@@ -75,11 +75,23 @@ export const config = {
     },
   },
 
-  /** 对外可访问的根地址，用于拼图片绝对地址 */
+  /**
+   * 对外可访问的根地址，用于拼图片绝对地址
+   */
   publicBase: str(process.env.PUBLIC_BASE, `http://127.0.0.1:${num(process.env.PORT, 3000)}`),
 
-  /** 1 = 开发登录：游客可登录、验证码固定 1234 并回显 */
-  devLogin: (process.env.DEV_LOGIN ?? '1') === '1',
+  /**
+   * 1 = 开发登录：验证码固定 1234 并回显（**默认关闭**）。
+   *
+   * 以前默认 '1'：部署时忘了写 DEV_LOGIN=0，任何人用 1234 就能登录任意手机号。
+   * 现在本地联调必须在 `.env` 里显式写 DEV_LOGIN=1，生产不写就是关。
+   */
+  devLogin: devLoginEnabled(),
+}
+
+/** 独立出来便于测试：不依赖进程环境也能验默认值 */
+export function devLoginEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.DEV_LOGIN ?? '0') === '1'
 }
 
 /** 启动时检查明显有问题的配置，早失败好过线上 500 */

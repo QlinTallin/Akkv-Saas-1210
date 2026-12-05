@@ -19,6 +19,7 @@ import { newId } from '../lib/id'
 import { PLAN_IDS, PLAN_LABELS, PLAN_PRESETS, isPlanId, limitsOf } from '../lib/plans'
 import { allTenants, getTenant, quotaReport, refreshCounters } from '../lib/quota'
 import { requirePlatform, requirePlatformOwner, signPlatformToken, type PlatformRole } from '../platformAuth'
+import { FailureLock } from '../lib/rateLimit'
 
 export const platformRouter = Router()
 
@@ -30,6 +31,14 @@ const LOGIN_BODY = z.object({
   code: z.string().min(4).max(8),
 })
 
+/**
+ * 同一手机号连续 5 次登录失败锁 5 分钟。
+ * 固定验证码 1234 只在 devLogin 开启时生效；默认关闭后，暴力猜码这条路
+ * 本来就断了，但内网开着 DEV_LOGIN 时仍需要计数，防止有人拿固定码一直试
+ * 不同手机号（枚举平台账号 / 撞库）。
+ */
+const loginLock = new FailureLock(5, 5 * 60_000)
+
 platformRouter.post(
   '/login',
   h(async (req, res) => {
@@ -39,16 +48,30 @@ platformRouter.post(
     if (!config.devLogin) {
       throw new ApiError(501, '平台短信登录尚未接通（需要先接入短信服务商）', 'SMS_NOT_CONFIGURED')
     }
+
+    const lockedMs = loginLock.lockedFor(b.phone)
+    if (lockedMs > 0) {
+      const minutes = Math.ceil(lockedMs / 60_000)
+      throw new ApiError(429, `验证码错误次数过多，请 ${minutes} 分钟后再试`, 'LOGIN_LOCKED')
+    }
+
     const expect = process.env.DEV_SMS_CODE ?? '1234'
-    if (b.code !== expect) throw ApiError.badRequest('验证码不对', 'CODE_INVALID')
+    if (b.code !== expect) {
+      loginLock.fail(b.phone)
+      throw ApiError.badRequest('验证码不对', 'CODE_INVALID')
+    }
 
     const row = await one<{ id: string; phone: string; name: string; role: PlatformRole; status: string }>(
       'SELECT id, phone, name, role, status FROM platform_users WHERE phone = ? LIMIT 1',
       [b.phone],
     )
-    if (!row) throw ApiError.forbidden('这个手机号不是平台账号', 'NOT_PLATFORM_USER')
+    if (!row) {
+      loginLock.fail(b.phone)
+      throw ApiError.forbidden('这个手机号不是平台账号', 'NOT_PLATFORM_USER')
+    }
     if (row.status !== 'active') throw ApiError.forbidden('该平台账号已停用', 'PLATFORM_USER_DISABLED')
 
+    loginLock.reset(b.phone)
     await exec('UPDATE platform_users SET last_login_at = NOW() WHERE id = ?', [row.id])
     const user = { id: row.id, phone: row.phone, name: row.name, role: row.role }
     ok(res, { token: signPlatformToken(user), user })
