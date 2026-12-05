@@ -864,6 +864,26 @@ button:focus, input:focus, [tabindex]:focus {
   word-wrap: break-word;
 }
 
+/* ── 抖不抖 HUD（0.1.5 开发用，默认隐藏；诊断浮层里开关） ── */
+.hud {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  margin: 0;
+  padding: 4px 8px;
+  border-top: 1px solid #B8436A;
+  background-color: #1F2329;
+  color: #E8E8E8;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
 /* ── 底部状态行 ───────────────────────────────────── */
 .statusbar {
   display: flex;
@@ -1032,4 +1052,6 @@ html[data-theme="dark"] body {
   background-color: #333333;
 }
 [data-theme="dark"] .thumbnote { color: #B4B4B4; }
+
+[data-theme="dark"] .hud { border-top-color: #E46A90; background-color: #2A2A2A; color: #E8E8E8; }
 

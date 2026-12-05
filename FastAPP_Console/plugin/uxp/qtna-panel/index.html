@@ -75,6 +75,7 @@
       <div class="diag" id="diagPanel" hidden>
         <div class="diaghead">
           <span class="diagtitle">连接诊断（可复制发给工作室）</span>
+          <button class="btn btn-sm" id="hudBtn" type="button" aria-pressed="false">抖不抖 HUD</button>
           <button class="btn btn-sm" id="diagCopy" type="button">复制</button>
           <button class="btn btn-sm" id="diagClose" type="button">关闭</button>
         </div>
@@ -90,6 +91,8 @@
     </footer>
 
   </div>
+
+  <div class="hud" id="hud" hidden></div>
 
   <pre id="selfcheck" class="selfcheck" hidden></pre>
   <script src="main.js"></script>

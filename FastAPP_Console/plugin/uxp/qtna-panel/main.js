@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.4';
+  var PANEL_VERSION = '0.1.5';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
@@ -55,6 +55,20 @@
     thumbBusy: false,
     thumbTimer: 0,
     connSig: '',
+    layoutSig: '',
+    layoutRuns: 0,
+    layoutSkips: 0,
+    layoutReason: '',
+    layoutLastReason: '',
+    layoutCache: {},
+    layoutCacheHits: 0,
+    layoutReasons: [],
+    layoutCounts: '',
+    needsCount: 0,
+    matchOn: false,
+    hudOn: false,
+    domMut: 0,
+    pollCount: 0,
     lastOrdersText: '',
     ordersUnchanged: false,
     docMatchOrder: null,
@@ -877,6 +891,8 @@
   /* 状态轮询：只更新状态行文本/圆点，不碰任何布局与列表 */
   function pollConn() {
     if (state.pollingConn) return;
+    hudCount('poll');
+    state.pollCount = (state.pollCount || 0) + 1;
     state.pollingConn = true;
     var p;
     if (useMock) {
@@ -1175,6 +1191,8 @@
   }
 
   function pollDocument() {
+    hudCount('poll');
+    state.pollCount = (state.pollCount || 0) + 1;
     var doc = readActiveDocument();
     var key = doc && doc.name
       ? doc.name + '|' + doc.width + '|' + doc.height + '|' + doc.resolution + '|' + (doc.saved ? '1' : '0')
@@ -1191,6 +1209,7 @@
     state.thumbError = '';
     state.thumbKey = '';
     renderDoc();
+    applyLayout('doc');
     scheduleThumbnail();
     if (doc && doc.name) {
       applyDocMatch();
@@ -1338,7 +1357,90 @@
     return true;
   }
 
-  /* ================= 渲染：连接状态 / 底部状态行 ================= */
+  /* ================= 抖不抖 HUD（0.1.5，开发用；诊断浮层里的开关打开） ================= */
+
+  var hudEvents = { layout: [], dom: [], poll: [] };
+
+  function hudCount(kind) {
+    var arr = hudEvents[kind] || (hudEvents[kind] = []);
+    arr.push(Date.now());
+    if (arr.length > 400) arr.splice(0, arr.length - 400);
+  }
+
+  function hudWindow(kind, ms) {
+    var arr = hudEvents[kind] || [];
+    var from = Date.now() - ms;
+    var n = 0;
+    for (var hw = arr.length - 1; hw >= 0; hw--) {
+      if (arr[hw] >= from) n++;
+      else break;
+    }
+    return n;
+  }
+
+  function hudText() {
+    return 'layoutRuns ' + (state.layoutRuns || 0) + '（10s ' + hudWindow('layout', 10000) + '）' +
+      '\ndomMut ' + (state.domMut || 0) + '（10s ' + hudWindow('dom', 10000) + '）' +
+      '\npoll ' + (state.pollCount || 0) + '（10s ' + hudWindow('poll', 10000) + '）' +
+      '\nreason ' + (state.layoutLastReason || '-');
+  }
+
+  function renderHud() {
+    var el = $('hud');
+    if (!el) return;
+    if (!state.hudOn) {
+      hide(el);
+      return;
+    }
+    var txt = hudText();
+    if (el.textContent !== txt) el.textContent = txt;
+    show(el);
+  }
+
+  function toggleHud() {
+    state.hudOn = !state.hudOn;
+    var btn = $('hudBtn');
+    if (btn) {
+      btn.setAttribute('aria-pressed', state.hudOn ? 'true' : 'false');
+      var label = state.hudOn ? 'HUD 已开' : '抖不抖 HUD';
+      if (btn.textContent !== label) btn.textContent = label;
+    }
+    renderHud();
+  }
+
+  function startHudObservers() {
+    if (typeof MutationObserver === 'undefined') return;
+    var appEl = $('app');
+    if (!appEl) return;
+    try {
+      var mo = new MutationObserver(function (list) {
+        state.domMut = (state.domMut || 0) + list.length;
+        hudCount('dom');
+      });
+      mo.observe(appEl, { childList: true, subtree: true, attributes: true, characterData: true });
+    } catch (e) {}
+    setInterval(function () {
+      if (state.hudOn) renderHud();
+    }, 1000);
+  }
+
+  function hudSnapshot() {
+    return {
+      layoutRuns: state.layoutRuns || 0,
+      domMut: state.domMut || 0,
+      poll: state.pollCount || 0,
+      layout10s: hudWindow('layout', 10000),
+      domMut10s: hudWindow('dom', 10000),
+      poll10s: hudWindow('poll', 10000),
+      layoutSkips: state.layoutSkips || 0,
+      layoutCacheHits: state.layoutCacheHits || 0,
+      lastReason: state.layoutLastReason || '',
+      hudOn: !!state.hudOn,
+      at: Date.now()
+    };
+  }
+
+  /* ================= 渲染：连接状态 ================= */
 
   function renderConn() {
     /* 只读 lastAttempt：没有「最近一次成功响应」就绝不显示已连接（真机误报修复） */
@@ -1356,7 +1458,7 @@
     } else if (state.lastAttempt && !state.lastAttempt.ok) {
       dotCls = state.lastAttempt.kind === 'not_logged_in' ? 'dot dot-warn' : 'dot dot-danger';
       text = '未连上：' + connReasonText(state.lastAttempt.kind);
-      title = state.lastAttempt.detail || text;
+      title = '连接问题：' + connReasonText(state.lastAttempt.kind);
     } else if (state.lastAttempt && state.lastAttempt.ok) {
       dotCls = 'dot dot-warn';
       text = '未连上：上次成功响应已超过 10 秒';
@@ -1387,6 +1489,12 @@
     if (!box || !img || !note) return;
     var showImg = !!state.thumbUrl;
     img.style.display = showImg ? 'block' : 'none';
+    if (!img.__qtnaOnload) {
+      img.__qtnaOnload = true;
+      img.addEventListener('load', function () {
+        applyLayout('thumb:load');
+      });
+    }
     if (showImg) {
       if (img.getAttribute('src') !== state.thumbUrl) img.setAttribute('src', state.thumbUrl);
       if (note.style.display !== 'none') note.style.display = 'none';
@@ -1426,11 +1534,12 @@
       }
       if (metaEl.textContent !== '无活动文档') metaEl.textContent = '无活动文档';
       hide(matchEl);
+      state.matchOn = false;
       state.thumbUrl = '';
       state.thumbError = '';
       state.thumbKey = '';
       renderThumb();
-      applyLayout();
+      applyLayout('doc:render');
       return;
     }
 
@@ -1463,8 +1572,9 @@
       var hintNode = h('div', 'matchhint', hint);
       patchChildren(matchEl, textSig(['hint', hint]), [hintNode]);
     }
+    state.matchOn = true;
     renderThumb();
-    applyLayout();
+    applyLayout('doc:render');
   }
 
   /* ================= 渲染：客户需求卡 ================= */
@@ -1554,6 +1664,9 @@
     var metaEl = $('needsMeta');
     if (!box || !metaEl) return;
     var data = collectNeeds();
+    state.needsCount = data.mode === 'order'
+      ? (data.messages ? data.messages.length : 0)
+      : (data.items ? data.items.length : 0);
     var nodes = [];
     var sig = [data.mode];
 
@@ -1752,21 +1865,28 @@
     var el = $('notice');
     if (!el) return;
     var msg = state.notice || state.error;
+    var text = '';
+    var isError = false;
+    if (msg) {
+      isError = msg === state.error ? true : msg.kind === 'error';
+      el.setAttribute('class', isError ? 'notice is-error' : 'notice');
+      text = msg.text || '';
+      /* 0.1.5：错误提示里不再拼 detail（detail 里可能带耗时/毫秒，会让文本每轮询变化）。
+         耗时只出现在「诊」浮层，且浮层不可见时不写 DOM。 */
+      if (msg === state.error && msg.hint) text = msg.text + ' · ' + msg.hint;
+    }
+    var sig = msg ? textSig([text, isError ? 'err' : 'info']) : 'none';
+    if (state.noticeSig === sig) return;
+    var wasVisible = !el.hasAttribute('hidden');
+    state.noticeSig = sig;
     if (!msg) {
       hide(el);
-      applyLayout();
+      if (wasVisible) applyLayout('notice:hide');
       return;
     }
-    var isError = msg === state.error ? true : msg.kind === 'error';
-    el.setAttribute('class', isError ? 'notice is-error' : 'notice');
-    var text = msg.text;
-    if (msg === state.error) {
-      if (msg.hint) text = msg.text + ' · ' + msg.hint;
-      if (msg.detail) text += '（' + msg.detail + '）';
-    }
-    el.textContent = text;
+    if (el.textContent !== text) el.textContent = text;
     show(el);
-    applyLayout();
+    if (!wasVisible) applyLayout('notice:show');
   }
 
   function renderAll() {
@@ -1776,11 +1896,50 @@
     renderOrders();
     renderNotice();
     renderSegments();
-    applyLayout();
   }
 
-  /* 把两张滚动卡的高度按整数像素分配（避免 1.25/1.5 缩放下半像素边缘发虚） */
-  function applyLayout() {
+  /* 把两张滚动卡的高度按整数像素分配（避免 1.25/1.5 缩放下半像素边缘发虚）。
+     0.1.5：加签名守卫 + 触发原因，数据刷新路径不再调用；同一尺寸/内容只算一次。 */
+  function applyLayout(reason) {
+    reason = reason || 'manual';
+    var mainEl = $('main');
+    if (!mainEl) return;
+    var docEl = $('docCard');
+    var layoutDocSig = state.doc
+      ? [state.doc.name, state.doc.width, state.doc.height, state.doc.resolution, state.doc.saved ? 1 : 0].join('|')
+      : 'none';
+    var layoutOrderSig = [];
+    var stateOrders = state.orders || [];
+    for (var lo = 0; lo < stateOrders.length; lo++) {
+      var loo = stateOrders[lo] || {};
+      layoutOrderSig.push([loo.id, loo.statusLabel, (loo.files && loo.files.length) || 0, (loo.picked && loo.picked.length) || 0].join(':'));
+    }
+    var layoutSig = [
+      window.innerWidth || 0,
+      window.innerHeight || 0,
+      layoutDocSig,
+      stateOrders.length,
+      layoutOrderSig.join(','),
+      state.needsCount || 0,
+      state.view,
+      state.date || '',
+      state.selectedId || '',
+      state.matchOn ? 1 : 0,
+      Math.ceil((docEl ? docEl.getBoundingClientRect().height : 0))
+    ].join('#');
+    state.layoutReason = reason;
+    if (state.layoutSig === layoutSig) {
+      state.layoutSkips = (state.layoutSkips || 0) + 1;
+      state.layoutLastReason = reason + ':skip';
+      return;
+    }
+    state.layoutSig = layoutSig;
+    state.layoutRuns = (state.layoutRuns || 0) + 1;
+    hudCount('layout');
+    state.layoutReasons = state.layoutReasons || [];
+    state.layoutReasons.push(reason);
+    if (state.layoutReasons.length > 20) state.layoutReasons.shift();
+    state.layoutLastReason = reason;
     var mainEl = $('main');
     if (!mainEl) return;
     var cs = null;
@@ -1844,23 +2003,39 @@
       } catch (err) {}
       extraH += Math.ceil(mt2 + el.getBoundingClientRect().height);
     }
-    var avail = contentH - docH - gap - gap - extraH;
     var minNeeds = compact ? 56 : 88;
     var minOrders = compact ? 48 : 72;
+    /* 0.1.5：卡片高度缓存——同一内容高度/文档卡高度/紧凑态/选中单下，分配结果直接复用，不重算。 */
+    var cacheKey = [contentH, docH, extraH, compact ? 1 : 0, tight ? 1 : 0, state.view, state.selectedId || '', state.matchOn ? 1 : 0].join('|');
+    state.layoutCache = state.layoutCache || {};
+    var cached = state.layoutCache[cacheKey];
     var needsH, ordersH;
-    if (avail < minNeeds + minOrders) {
-      /* 空间连最小值都不够：宁可两张卡各留一条可视行 + 内部滚动，也绝不让卡片越界。 */
-      needsH = Math.max(24, Math.round(avail * 0.55));
-      ordersH = Math.max(20, avail - needsH);
-      if (needsH + ordersH > avail) {
-        needsH = Math.max(20, Math.round(avail * 0.5));
-        ordersH = Math.max(20, avail - needsH);
-      }
+    if (cached) {
+      needsH = cached.needsH;
+      ordersH = cached.ordersH;
+      state.layoutCacheHits = (state.layoutCacheHits || 0) + 1;
     } else {
-      needsH = Math.round(avail * 0.55);
-      if (needsH < minNeeds) needsH = minNeeds;
-      if (needsH > avail - minOrders) needsH = avail - minOrders;
-      ordersH = avail - needsH;
+      var avail = contentH - docH - gap - gap - extraH;
+      if (avail < minNeeds + minOrders) {
+        /* 空间连最小值都不够：宁可两张卡各留一条可视行 + 内部滚动，也绝不让卡片越界。 */
+        needsH = Math.max(24, Math.round(avail * 0.55));
+        ordersH = Math.max(20, avail - needsH);
+        if (needsH + ordersH > avail) {
+          needsH = Math.max(20, Math.round(avail * 0.5));
+          ordersH = Math.max(20, avail - needsH);
+        }
+      } else {
+        needsH = Math.round(avail * 0.55);
+        if (needsH < minNeeds) needsH = minNeeds;
+        if (needsH > avail - minOrders) needsH = avail - minOrders;
+        ordersH = avail - needsH;
+      }
+      state.layoutCache[cacheKey] = { needsH: needsH, ordersH: ordersH };
+      var cacheKeys = [];
+      for (var ck in state.layoutCache) {
+        if (Object.prototype.hasOwnProperty.call(state.layoutCache, ck)) cacheKeys.push(ck);
+      }
+      while (cacheKeys.length > 30) delete state.layoutCache[cacheKeys.shift()];
     }
     needsEl.style.height = needsH + 'px';
     ordersEl.style.height = ordersH + 'px';
@@ -1870,6 +2045,33 @@
     ordersEl.style.flexGrow = '0';
     ordersEl.style.flexShrink = '0';
     ordersEl.style.flexBasis = 'auto';
+    /* 0.1.5：滚动容器高度也写死成整数 px，避免内容微变时滚动条出现/消失把布局顶来顶去 */
+    try {
+      var needsListEl = $('needsList');
+      var orderListEl = $('orderList');
+      var needsCardPad = (function (el) {
+        try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e4) { return 24; }
+      })(needsEl);
+      var ordersCardPad = (function (el) {
+        try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e5) { return 24; }
+      })(ordersEl);
+      var needsHeadEl = needsEl.firstElementChild;
+      var ordersHeadEl = ordersEl.firstElementChild;
+      var needsHeadH = needsHeadEl ? Math.ceil(needsHeadEl.getBoundingClientRect().height) : 20;
+      var ordersHeadH = ordersHeadEl ? Math.ceil(ordersHeadEl.getBoundingClientRect().height) : 20;
+      if (needsListEl) {
+        needsListEl.style.height = Math.max(16, needsH - needsHeadH - needsCardPad) + 'px';
+        needsListEl.style.flexGrow = '0';
+        needsListEl.style.flexShrink = '0';
+        needsListEl.style.flexBasis = 'auto';
+      }
+      if (orderListEl) {
+        orderListEl.style.height = Math.max(16, ordersH - ordersHeadH - ordersCardPad) + 'px';
+        orderListEl.style.flexGrow = '0';
+        orderListEl.style.flexShrink = '0';
+        orderListEl.style.flexBasis = 'auto';
+      }
+    } catch (e6) {}
 
     /* 第二遍：文档卡/提示条可能在本函数取过尺寸之后才变高（例如 #docMatch 刚显示），
        所以用真实边界再验一次，把溢出量从两张滚动卡里收回来，保证永不裁切。 */
@@ -2132,6 +2334,11 @@
       renderNeeds();
       renderDoc();
       applyDocMatch();
+      var countsSig = state.orders.length + '|' + (state.needsCount || 0) + '|' + state.view + '|' + (state.date || '') + '|' + (state.selectedId || '');
+      if (state.layoutCounts !== countsSig) {
+        state.layoutCounts = countsSig;
+        applyLayout('data:counts');
+      }
       if (!state.ordersUnchanged) warmDetails();
     }, function (err) {
       if (seq !== state.seq) return;
@@ -2240,6 +2447,12 @@
         copyDiagnostics();
       });
     }
+    var hudBtn = $('hudBtn');
+    if (hudBtn) {
+      hudBtn.addEventListener('click', function () {
+        toggleHud();
+      });
+    }
     var diagClose = $('diagClose');
     if (diagClose) {
       diagClose.addEventListener('click', function () {
@@ -2253,7 +2466,7 @@
         if (layoutTimer) clearTimeout(layoutTimer);
         layoutTimer = setTimeout(function () {
           layoutTimer = null;
-          applyLayout();
+          applyLayout('resize');
         }, 120);
       });
     }
@@ -2698,6 +2911,12 @@
     var mainRect = rect(mainEl);
 
     var layout = {
+      runs: state.layoutRuns || 0,
+      skips: state.layoutSkips || 0,
+      cacheHits: state.layoutCacheHits || 0,
+      lastReason: state.layoutLastReason || '',
+      recentReasons: (state.layoutReasons || []).slice(-10),
+      cacheSize: Object.keys(state.layoutCache || {}).length,
       viewport: { width: vw, height: vh },
       page: { scrollWidth: pageScrollW, clientWidth: vw },
       app: appRect ? { height: Math.round(appRect.height), width: Math.round(appRect.width) } : null,
@@ -2896,6 +3115,7 @@
         minButtonHeight: minBtn == null ? null : Math.round(minBtn * 10) / 10,
         minFontSize: minFont
       },
+      hud: hudSnapshot(),
       compat: compat,
       thumb: (function () {
         var box = $('docThumb');
@@ -3091,14 +3311,11 @@
     if (!panel || !pre) return;
     pre.textContent = '正在诊断：会依次尝试 fetch / XMLHttpRequest / require("uxp").network 三种请求，并尝试读回 manifest 权限…';
     show(panel);
-    applyLayout();
     runDiagnostics().then(function (diag) {
       pre.textContent = state.diagText || formatDiag(diag);
-      applyLayout();
       showNotice({ kind: 'info', text: '诊断完成：点「复制」把结果发给工作室。' });
     }, function (err) {
       pre.textContent = '诊断失败：' + errMsg(err);
-      applyLayout();
       showNotice({ kind: 'error', text: '诊断失败：' + errMsg(err) });
     });
   }
@@ -3108,7 +3325,6 @@
     if (panel) hide(panel);
     state.diagText = '';
     state.diag = null;
-    applyLayout();
   }
 
   function copyDiagnostics() {
@@ -3156,12 +3372,13 @@
     if (!useMock || typeof MutationObserver === 'undefined') return;
     var probe = { startedAt: 0, count: 0, elapsedMs: 0, done: false };
     window.__qtnaIdle = probe;
+    window.__qtnaHud = hudSnapshot;
     setTimeout(function () {
       probe.startedAt = Date.now();
       var observer = new MutationObserver(function (list) {
         probe.count += list.length;
       });
-      observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      observer.observe($('app') || document.body, { childList: true, subtree: true, attributes: true, characterData: true });
       setTimeout(function () {
         observer.disconnect();
         probe.elapsedMs = Date.now() - probe.startedAt;
@@ -3184,11 +3401,13 @@
     renderNeeds();
     renderNotice();
 
-    applyLayout();
+    applyLayout('boot');
     pollDocument();
     refreshAll();
     startTimers();
     document.addEventListener('visibilitychange', onVisibilityChange);
+
+    startHudObservers();
 
     if (useMock) {
       setTimeout(runSelfCheck, 1200);

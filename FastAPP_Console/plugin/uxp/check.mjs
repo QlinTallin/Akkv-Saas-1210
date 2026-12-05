@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.4', 'version = 0.1.4', String(m.version));
+  ok(m.version === '0.1.5', 'version = 0.1.5', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -222,7 +222,7 @@ if (!htmlRaw) {
     'docCard', 'docName', 'docDim', 'docMatch', 'docMeta', 'docThumb', 'thumbImg', 'thumbNote',
     'needsCard', 'needsList', 'needsMeta',
     'ordersCard', 'orderList', 'ordersMeta',
-    'notice', 'diagPanel', 'diagText', 'diagCopy', 'diagClose',
+    'notice', 'diagPanel', 'diagText', 'diagCopy', 'diagClose', 'hud', 'hudBtn',
     'statusDot', 'statusText', 'openDesktopBtn', 'selfcheck'
   ];
   const missing = requiredIds.filter((id) => !new RegExp(`id="${id}"`).test(htmlRaw));
@@ -459,7 +459,7 @@ if (!jsRaw) {
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.4'/.test(jsRaw), '面板版本 0.1.4');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.5'/.test(jsRaw), '面板版本 0.1.5');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -523,6 +523,28 @@ if (!jsRaw) {
   ok(/function attemptSig/.test(jsRaw) && /attemptSig\(last\) === attemptSig\(rec\)/.test(jsRaw), '请求日志只在状态变化/出错时追加（同样的请求合并）');
   ok(/title = '最近一次成功响应在 10 秒内'/.test(jsRaw), '状态行标题不再带秒数（避免每秒改 DOM）');
   ok(/thumb: \(function/.test(jsRaw), '自检输出包含缩略图结果（thumb 字段）');
+
+  /* 0.1.5：布局签名守卫 / 高度缓存 / 抖不抖 HUD / 耗时不得进入渲染 */
+  ok(/function applyLayout\(reason\)/.test(jsRaw), 'applyLayout 带触发原因参数');
+  ok(/state\.layoutSig === layoutSig/.test(jsRaw) && /window\.innerWidth/.test(jsRaw) && /window\.innerHeight/.test(jsRaw), '布局签名守卫：尺寸/文档/订单数/需求数未变直接 return');
+  ok(!/applyLayout\(\)\s*;/.test(jsRaw), '禁止无原因裸调 applyLayout（数据刷新路径不再布局）');
+  ok(/applyLayout\('resize'\)/.test(jsRaw) && /applyLayout\('boot'\)/.test(jsRaw) && /applyLayout\('doc'\)/.test(jsRaw) && /applyLayout\('data:counts'\)/.test(jsRaw), '布局调用点都标注了触发原因');
+  ok(/state\.layoutCache/.test(jsRaw) && /cacheKey/.test(jsRaw) && /state\.layoutCacheHits/.test(jsRaw), '卡片高度缓存（同一条件下复用分配结果，不重算）');
+  ok(/\.style\.height = Math\.max\(16/.test(jsRaw) && (jsRaw.match(/\.style\.height = Math\.max\(16/g) || []).length === 2, '滚动容器高度写死为整数 px（滚动条出现/消失不顶布局）');
+  ok(/function hudCount/.test(jsRaw) && /function hudWindow/.test(jsRaw) && /function hudText/.test(jsRaw) && /function hudSnapshot/.test(jsRaw), '抖不抖 HUD：layoutRuns / domMut / poll 计数与最近 10 秒窗口');
+  ok(/function toggleHud/.test(jsRaw) && /hudBtn/.test(jsRaw) && /aria-pressed/.test(jsRaw), 'HUD 默认隐藏、诊断浮层里开关、带 aria-pressed');
+  ok(/window\.__qtnaHud = hudSnapshot/.test(jsRaw) && /hud: hudSnapshot\(\)/.test(jsRaw), 'HUD 计数进入自检与 window 供真机读取');
+  ok(/observer\.observe\(\$\('app'\) \|\| document\.body/.test(jsRaw), '空闲探针只观察主界面（HUD 每秒刷新不计入）');
+  ok(/hud: hudSnapshot\(\)/.test(jsRaw), 'HUD 快照进入自检 JSON');
+  ok(/var layout = \{\s*runs: state\.layoutRuns/.test(jsRaw), '布局计数进入自检 JSON');
+  ok(/getAttribute\('src'\) !== state\.thumbUrl/.test(jsRaw), '缩略图 src 相同绝不重设（避免每次轮询重新解码）');
+  const renderWindow = (jsRaw.match(/function renderConn[\s\S]*?function collectNeeds/) || [''])[0];
+  ok(renderWindow.length > 1000 && !/\.detail/.test(renderWindow), '连接/文档渲染不读 detail（毫秒/耗时不会进入界面）');
+  const noticeWindow = (jsRaw.match(/function renderNotice[\s\S]*?function renderAll/) || [''])[0];
+  ok(noticeWindow.length > 100 && !/\.detail/.test(noticeWindow), '提示条不拼 detail（错误详情只在诊断浮层）');
+  const css015 = readFileSync(join(panelDir, 'styles.css'), 'utf8');
+  ok(/\.hud\s*\{/.test(css015) && /\[data-theme="dark"\] \.hud/.test(css015), 'HUD 样式存在且深色有覆盖');
+  ok(/\.thumb\s*\{[\s\S]*?height:\s*64px/.test(css015), '缩略图容器高度写死 64px（图片解码不引发父容器高度变化）');
 
 }
 
