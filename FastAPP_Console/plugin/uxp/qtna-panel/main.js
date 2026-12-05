@@ -7,12 +7,15 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.2';
+  var PANEL_VERSION = '0.1.3';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
   var THEME_KEY = 'qtna.ps.theme';
   var POLL_MS = 1500;
+  var POLL_CONN_MS = 3000; /* 状态轮询：只改文本节点，绝不重排布局 */
+  var CONN_TTL_MS = 10000; /* 只有「最近一次成功响应」在 10s 内才显示已连接 */
+  var FILE_BRIDGE_REL = 'QTNA/bridge';
   var NEEDS_LIMIT = 20;
   var WARM_LIMIT = 12;
   var APP_DIR = 'D:\\Saas(DeepSeek)\\FastAPP_Console';
@@ -50,6 +53,13 @@
     docMatchDone: false,
     conn: 'idle',
     connDetail: '',
+    lastAttempt: null,
+    channel: '',
+    fileDir: null,
+    fileDirPath: '',
+    fileDirError: '',
+    fileDirPromise: null,
+    pollingConn: false,
     bridgeVersion: '',
     host: '127.0.0.1',
     port: 0,
@@ -399,12 +409,235 @@
     });
   }
 
+  /* ---------- 状态判定：只认「最近一次成功响应」 ----------
+   * 真机证据：UXP 把 fetch/xhr 全部拦掉（Manifest entry not found），
+   * 但旧代码把「端口发现成功 / HTTP 200 / 登录态」等旁路信号当成已连接，状态行误报。
+   * 现在只有 recordOk() 写入 lastAttempt={ok:true,...}，renderConn() 再叠加 10s TTL。
+   */
+  function recordOk(transport, info) {
+    var host = (info && info.host) || state.host || '127.0.0.1';
+    var port = (info && info.port) || state.port || BRIDGE_PORTS[0];
+    state.lastAttempt = {
+      ok: true,
+      at: Date.now(),
+      transport: transport || '',
+      host: host,
+      port: port,
+      kind: '',
+      detail: ''
+    };
+    state.conn = 'ok';
+    state.connDetail = '';
+    state.channel = transport === 'file' ? 'file' : 'http';
+    state.host = host;
+    state.port = port;
+    if (info && info.version) state.bridgeVersion = info.version;
+  }
+
+  function recordFail(kind, detail) {
+    kind = kind || 'error';
+    state.lastAttempt = {
+      ok: false,
+      at: Date.now(),
+      transport: '',
+      host: state.host || '127.0.0.1',
+      port: state.port || BRIDGE_PORTS[0],
+      kind: kind,
+      detail: detail || ''
+    };
+    state.conn = kind === 'desktop_off' || kind === 'http_blocked' || kind === 'timeout'
+      ? 'off'
+      : kind === 'not_logged_in'
+        ? 'unauth'
+        : 'error';
+    state.connDetail = detail || '';
+  }
+
+  function connReasonText(kind) {
+    if (kind === 'desktop_off') return '桌面端没开';
+    if (kind === 'http_blocked') return '当前 Photoshop 不允许本地 http';
+    if (kind === 'not_logged_in') return '桌面端还没登录';
+    if (kind === 'forbidden') return '桌面端来源校验没通过';
+    if (kind === 'backend_unreachable') return '桌面端连不上服务器';
+    if (kind === 'timeout') return '桌面端响应超时';
+    if (kind === 'bad_response') return '读不懂桌面端返回';
+    if (kind === 'file_unavailable') return '文件桥不可用';
+    return '桌面端连接异常';
+  }
+
+  /* ---------- 通道 B：文件桥（%LOCALAPPDATA%\QTNA\bridge\） ----------
+   * 真机 UXP 对本地 http 的 fetch/xhr 都返回 Permission denied，localFileSystem
+   * 是 manifest 已声明的 fullAccess，稳定可用：
+   *   面板写 req-<id>.json → 桌面端 200ms 轮询执行 → 写 res-<id>.json → 面板读回并删除。
+   */
+  function uxpLocalFS() {
+    try {
+      if (typeof require !== 'function') return null;
+      var uxp = require('uxp');
+      return (uxp && uxp.storage && uxp.storage.localFileSystem) || null;
+    } catch (e) {
+      state.fileDirError = 'require("uxp").storage 不可用：' + errMsg(e);
+      return null;
+    }
+  }
+
+  function fileUrlOf(p) {
+    var q = String(p).replace(/\\/g, '/');
+    if (q.charAt(0) !== '/') q = '/' + q;
+    var segs = q.split('/');
+    for (var i = 1; i < segs.length; i++) segs[i] = encodeURIComponent(segs[i]);
+    return 'file://' + segs.join('/');
+  }
+
+  function fileBridgeCandidates() {
+    if (state.fileDirPromise) return state.fileDirPromise;
+    var fs = uxpLocalFS();
+    if (!fs) return Promise.resolve([]);
+    state.fileDirPromise = new Promise(function (resolve) {
+      var done = function (list) {
+        state.fileDirPaths = list;
+        resolve(list);
+      };
+      fs.getDataFolder().then(function (folder) {
+        var candidates = [];
+        var np = (folder && (folder.nativePath || folder.nativePathStr)) || '';
+        if (np) {
+          var norm = String(np).replace(/\\/g, '/');
+          var m = norm.match(/^(.*?)\/AppData\//i);
+          if (m) {
+            candidates.push(m[1] + '/AppData/Local/' + FILE_BRIDGE_REL.replace(/\//g, '\\'));
+          }
+          candidates.push(String(np).replace(/[\\\/]+$/, '') + '\\bridge');
+        }
+        done(candidates);
+      }, function (err) {
+        state.fileDirError = 'getDataFolder 失败：' + errMsg(err);
+        done([]);
+      });
+    });
+    return state.fileDirPromise;
+  }
+
+  function openFolderSafe(fs, path) {
+    var url = fileUrlOf(path);
+    function attempt(fn) {
+      return new Promise(function (resolve) {
+        try {
+          fn(url).then(function (f) { resolve(f || null); }, function () { resolve(null); });
+        } catch (e) { resolve(null); }
+      });
+    }
+    var p1 = typeof fs.createEntryWithUrl === 'function'
+      ? attempt(function (u) { return fs.createEntryWithUrl(u, { create: true, type: 'folder' }); })
+      : Promise.resolve(null);
+    return p1.then(function (folder) {
+      if (folder) return folder;
+      return attempt(function (u) { return fs.getEntryWithUrl(u, { create: true }); }).then(function (f2) {
+        return f2 || attempt(function (u) { return fs.getEntryWithUrl(u); });
+      });
+    });
+  }
+
+  function fileBridgeDir() {
+    if (state.fileDir) return Promise.resolve(state.fileDir);
+    return fileBridgeCandidates().then(function (candidates) {
+      if (!candidates.length) {
+        throw new BridgeError('file_unavailable', state.fileDirError || 'require("uxp").storage 不可用，文件桥不可用');
+      }
+      var fs = uxpLocalFS();
+      var i = 0;
+      function tryNext() {
+        if (i >= candidates.length) {
+          throw new BridgeError('file_unavailable', '无法创建文件桥目录：' + candidates.join(' | ') + (state.fileDirError ? '（' + state.fileDirError + '）' : ''));
+        }
+        var path = candidates[i++];
+        return openFolderSafe(fs, path).then(function (folder) {
+          if (!folder) return tryNext();
+          state.fileDir = folder;
+          state.fileDirPath = path;
+          return folder;
+        }, function () { return tryNext(); });
+      }
+      return Promise.resolve().then(tryNext);
+    });
+  }
+
+  function bridgeSleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function fileBridgeGet(path, timeoutMs) {
+    var timeout = timeoutMs || 5000;
+    return fileBridgeDir().then(function (dir) {
+      var id = 'ps-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+      var reqName = 'req-' + id + '.json';
+      var resName = 'res-' + id + '.json';
+      var t0 = Date.now();
+      var reqText = JSON.stringify({ id: id, at: Date.now(), action: 'get', client: 'ps', url: path });
+      function cleanup() {
+        return dir.getEntry(reqName).then(function (f) { return f ? f.delete() : null; }, function () { return null; });
+      }
+      function poll() {
+        if (Date.now() - t0 > timeout) {
+          throw new BridgeError('timeout', '文件桥 ' + timeout + 'ms 没等到桌面端响应（目录 ' + state.fileDirPath + '）');
+        }
+        return bridgeSleep(120).then(function () {
+          return dir.getEntry(resName).then(function (resFile) {
+            return resFile.read().then(function (txt) {
+              var del = resFile.delete();
+              return del.then(function () { return txt; }, function () { return txt; });
+            });
+          }, function () { return poll(); });
+        });
+      }
+      function afterRead(txt) {
+        var body = null;
+        try { body = JSON.parse(String(txt)); } catch (e) {
+          throw new BridgeError('bad_response', '文件桥返回不是 JSON');
+        }
+        var ms = Date.now() - t0;
+        recordAttempt({ transport: 'file', url: path, ok: !!body.ok, status: body.status || 0, ms: ms, errorName: '', errorMessage: '' });
+        if (!body.ok) throw new BridgeError(classifyStatus(body.status || 500), '文件桥 HTTP ' + (body.status || 0));
+        return { status: body.status || 200, ok: true, text: String(body.body || ''), transport: 'file' };
+      }
+      return dir.createFile(reqName, { overwrite: true }).then(function (file) {
+        return file.write(reqText);
+      }).then(function () {
+        return poll().then(function (txt) {
+          return cleanup().then(function () { return afterRead(txt); });
+        }, function (err) {
+          return cleanup().then(function () { throw err; });
+        });
+      }, function (err) {
+        throw new BridgeError('file_unavailable', '写文件桥请求失败：' + errMsg(err) + '（目录 ' + state.fileDirPath + '）');
+      });
+    });
+  }
+
   function bridgeGet(path, timeoutMs) {
     if (useMock) return Promise.reject(new BridgeError('mock', 'mock 模式不发真实请求'));
+    if (state.channel === 'file') {
+      return fileBridgeGet(path, timeoutMs || 5000).then(function (r) {
+        state.transport = 'file';
+        return r;
+      });
+    }
     var url = bridgeBase() + path;
     return requestChain(url, timeoutMs || 6000).then(function (r) {
       if (!r.ok) throw new BridgeError(classifyStatus(r.status), 'HTTP ' + r.status + ' ' + path);
+      recordOk(r.transport, { host: state.host, port: state.port, version: state.bridgeVersion });
       return { status: r.status, ok: r.ok, text: r.text, transport: r.transport };
+    }, function (err) {
+      /* 通道 A 失败：自动降级到文件桥；文件桥成功就切通道并记住成功响应 */
+      return fileBridgeGet(path, 4000).then(function (r) {
+        state.transport = 'file';
+        recordOk('file', { host: state.host, port: state.port, version: state.bridgeVersion });
+        return r;
+      }, function (fileErr) {
+        recordFail(err && err.kind ? err.kind : 'desktop_off', attemptSummary(err) + ' / file:' + errName(fileErr) + ' ' + errMsg(fileErr));
+        renderConn();
+        throw err;
+      });
     });
   }
 
@@ -518,16 +751,141 @@
     return { kind: kind, text: '桌面端连接异常', hint: '重启桌面端后点刷新；还不行就来问工作室。' };
   }
 
-  function pingBridge() {
-    if (useMock) {
-      return Promise.resolve({ ok: true, version: 'mock', host: '127.0.0.1', port: 17321, transport: 'mock' });
+  function probeTransport(name, host, port, timeoutMs) {
+    var url = 'http://' + host + ':' + port + '/plugin/ping';
+    return TRANSPORTS[name](url, timeoutMs).then(function (res) {
+      if (!res.ok) throw new BridgeError(classifyStatus(res.status), 'HTTP ' + res.status);
+      var json = null;
+      try {
+        json = JSON.parse(String(res.text || '').replace(/^\\uFEFF/, ''));
+      } catch (e) {
+        throw new BridgeError('bad_response', 'ping 返回不是 JSON');
+      }
+      if (!json || json.ok !== true) throw new BridgeError('bad_response', 'ping 返回 ok!==true');
+      recordOk(name, { host: host, port: port, version: json.version || '' });
+      return { host: host, port: port, version: json.version || '', transport: name, totalMs: 0 };
+    });
+  }
+
+  /* 启动探测通道 A 的预算：三种 transport 合计 ≤1.5s，失败立即降级到文件桥 */
+  function quickHttpProbe() {
+    var order = ['fetch', 'xhr', 'uxp'];
+    var t0 = Date.now();
+    function attempt(i) {
+      if (i >= order.length || Date.now() - t0 > 1500) {
+        var err = new BridgeError('http_blocked', 'http 三路探测 1.5s 内均失败');
+        err.attempts = state.attempts.slice(-3);
+        return Promise.reject(err);
+      }
+      var host = state.host || '127.0.0.1';
+      var port = state.port || BRIDGE_PORTS[0];
+      return probeTransport(order[i], host, port, 700).then(function (r) {
+        r.totalMs = Date.now() - t0;
+        return r;
+      }, function () { return attempt(i + 1); });
     }
-    return discoverBridge().then(function (r) {
-      state.host = r.host || '127.0.0.1';
-      state.port = r.port || BRIDGE_PORTS[0];
-      state.transport = r.transport || '';
-      if (r.version) state.bridgeVersion = r.version;
-      return { ok: true, version: r.version || '', host: state.host, port: state.port, transport: state.transport };
+    return attempt(0);
+  }
+
+  function fileBridgePing(timeoutMs) {
+    return fileBridgeGet('/plugin/ping', timeoutMs || 2000).then(function (res) {
+      var json = null;
+      try { json = JSON.parse(String(res.text || '')); } catch (e) {
+        throw new BridgeError('bad_response', '文件桥 ping 返回不是 JSON');
+      }
+      if (!json || json.ok !== true) throw new BridgeError('bad_response', '文件桥 ping 返回 ok!==true');
+      return { port: Number(json.port) || state.port || BRIDGE_PORTS[0], version: json.version || '' };
+    });
+  }
+
+  function initChannel() {
+    if (useMock) {
+      state.transport = 'mock';
+      recordOk('http', { host: '127.0.0.1', port: 17321, version: 'mock' });
+      return Promise.resolve('http');
+    }
+    if (state.channel === 'http' && state.lastAttempt && state.lastAttempt.ok && Date.now() - state.lastAttempt.at <= CONN_TTL_MS) {
+      return Promise.resolve('http');
+    }
+    if (state.channel === 'file') {
+      return fileBridgePing(2000).then(function (r) {
+        recordOk('file', { host: state.host, port: r.port, version: r.version });
+        return 'file';
+      }, function () {
+        state.channel = '';
+        return initChannel();
+      });
+    }
+    var errs = [];
+    return quickHttpProbe().then(function (r) {
+      state.transport = r.transport;
+      recordOk(r.transport, r);
+      renderConn();
+      return 'http';
+    }, function (err) {
+      errs.push('http：' + errName(err) + ' ' + errMsg(err));
+      return fileBridgePing(2200).then(function (r) {
+        state.transport = 'file';
+        recordOk('file', { host: state.host || '127.0.0.1', port: r.port, version: r.version });
+        renderConn();
+        return 'file';
+      }, function (fileErr) {
+        errs.push('file：' + errName(fileErr) + ' ' + errMsg(fileErr));
+        var e = new BridgeError('desktop_off', 'http 与文件桥都连不上：' + errs.join(' / '));
+        e.attempts = state.attempts.slice(-6);
+        recordFail('desktop_off', 'http 与文件桥都连不上（点右上角「诊」复制诊断结果）');
+        renderConn();
+        throw e;
+      });
+    });
+  }
+
+  function pingBridge() {
+    return initChannel().then(function (channel) {
+      return {
+        ok: true,
+        version: state.bridgeVersion || '',
+        host: state.host,
+        port: state.port,
+        transport: channel === 'file' ? 'file' : state.transport,
+        channel: channel
+      };
+    });
+  }
+
+  /* 状态轮询：只更新状态行文本/圆点，不碰任何布局与列表 */
+  function pollConn() {
+    if (state.pollingConn) return;
+    state.pollingConn = true;
+    var p;
+    if (useMock) {
+      recordOk('http', { host: '127.0.0.1', port: 17321, version: 'mock' });
+      p = Promise.resolve();
+    } else if (state.channel === 'file') {
+      p = fileBridgePing(1500).then(function (r) {
+        recordOk('file', { host: state.host, port: r.port, version: r.version });
+      }, function (err) {
+        recordFail('desktop_off', '文件桥 ping 失败：' + errName(err) + ' ' + errMsg(err));
+      });
+    } else {
+      p = quickHttpProbe().then(function (r) {
+        state.transport = r.transport;
+        recordOk(r.transport, r);
+      }, function (err) {
+        return fileBridgePing(1500).then(function (r) {
+          state.transport = 'file';
+          recordOk('file', { host: state.host, port: r.port, version: r.version });
+        }, function (fileErr) {
+          recordFail(err && err.kind ? err.kind : 'desktop_off', attemptSummary(err) + ' / file:' + errName(fileErr));
+        });
+      });
+    }
+    p.then(function () {
+      state.pollingConn = false;
+      renderConn();
+    }, function () {
+      state.pollingConn = false;
+      renderConn();
     });
   }
 
@@ -909,20 +1267,25 @@
   /* ================= 渲染：连接状态 / 底部状态行 ================= */
 
   function renderConn() {
+    /* 只读 lastAttempt：没有「最近一次成功响应」就绝不显示已连接（真机误报修复） */
+    var fresh = state.lastAttempt && state.lastAttempt.ok && Date.now() - state.lastAttempt.at <= CONN_TTL_MS;
     var dotCls = 'dot dot-idle';
     var text = '正在连接桌面端…';
-    if (state.conn === 'ok') {
+    var title = '';
+    if (fresh) {
       dotCls = 'dot dot-ok';
-      text = '已连接 ' + (state.host || '127.0.0.1') + ':' + (state.port || 17321);
-    } else if (state.conn === 'off') {
-      dotCls = 'dot dot-danger';
-      text = '桌面端没开';
-    } else if (state.conn === 'unauth') {
+      var chLabel = state.channel === 'file' ? 'file' : 'http';
+      text = '已连接 ' + (state.lastAttempt.host || state.host || '127.0.0.1') + ':' +
+        (state.lastAttempt.port || state.port || 17321) + ' · ' + chLabel;
+      title = '最近一次成功响应 ' + Math.round((Date.now() - state.lastAttempt.at) / 1000) + ' 秒前';
+    } else if (state.lastAttempt && !state.lastAttempt.ok) {
+      dotCls = state.lastAttempt.kind === 'not_logged_in' ? 'dot dot-warn' : 'dot dot-danger';
+      text = '未连上：' + connReasonText(state.lastAttempt.kind);
+      title = state.lastAttempt.detail || text;
+    } else if (state.lastAttempt && state.lastAttempt.ok) {
       dotCls = 'dot dot-warn';
-      text = '桌面端还没登录';
-    } else if (state.conn === 'error') {
-      dotCls = 'dot dot-danger';
-      text = '桌面端连接异常';
+      text = '未连上：上次成功响应已超过 10 秒';
+      title = text;
     }
     var cd = $('connDot');
     var sd = $('statusDot');
@@ -932,7 +1295,7 @@
     if (st) {
       st.textContent = text;
       try {
-        st.title = state.connDetail ? state.connDetail : text;
+        st.title = title;
       } catch (e) {}
     }
   }
@@ -1439,8 +1802,7 @@
 
     pingBridge().then(function (ping) {
       if (seq !== state.seq) return null;
-      state.conn = 'ok';
-      state.bridgeVersion = (ping && ping.version) || '';
+      if (ping && ping.version) state.bridgeVersion = ping.version;
       renderConn();
       return fetchOrders();
     }).then(function (orders) {
@@ -1458,10 +1820,10 @@
       state.loading = false;
       var kind = err instanceof BridgeError ? err.kind : 'unknown';
       if (err && err.httpBlocked) kind = 'http_blocked';
-      state.conn = kind === 'desktop_off' || kind === 'http_blocked' ? 'off' : kind === 'not_logged_in' ? 'unauth' : 'error';
+      var detail = attemptSummary(err);
+      recordFail(kind, detail);
       state.error = errorCopy(kind);
-      state.error.detail = attemptSummary(err);
-      state.connDetail = state.error.detail;
+      state.error.detail = detail;
       state.docMatchOrder = null;
       state.docMatchDone = true;
       renderAll();
@@ -2137,8 +2499,12 @@
     if (!counts.expandedOrders) warnings.push('没有展开的订单行（文档匹配成功时应自动展开一单）');
 
     var statusText = $('statusText') ? $('statusText').textContent : '';
-    if (state.conn === 'ok' && statusText.indexOf('已连接 ') !== 0) {
-      issues.push('底部状态行文案不对：' + statusText);
+    var connFresh = state.lastAttempt && state.lastAttempt.ok && Date.now() - state.lastAttempt.at <= CONN_TTL_MS;
+    if (connFresh && statusText.indexOf('已连接 ') !== 0) {
+      issues.push('底部状态行文案不对（最近一次成功响应在 10s 内，却没显示已连接）：' + statusText);
+    }
+    if (!connFresh && statusText.indexOf('已连接 ') === 0) {
+      issues.push('状态误报：没有 10s 内的成功响应却显示已连接：' + statusText);
     }
 
     /* UXP 兼容性实测：真机若对 white-space/flex-basis/width 解析失败，
@@ -2161,8 +2527,11 @@
     for (var ic = 0; ic < icons.length; ic++) {
       var ir = icons[ic].getBoundingClientRect();
       compat.iconSizes.push(Math.round(ir.width) + 'x' + Math.round(ir.height));
-      if (Math.abs(ir.width - 24) > 1 || Math.abs(ir.height - 24) > 1) {
-        issues.push('图标按钮尺寸异常（UXP 未应用 width/flex-basis，或 flex 简写失效）：' + (icons[ic].id || 'iconbtn') + ' = ' + Math.round(ir.width) + 'x' + Math.round(ir.height));
+      if (Math.abs(ir.width - 32) > 1 || Math.abs(ir.height - 32) > 1) {
+        issues.push('图标按钮尺寸异常（应为 32×32，UXP 未应用 width/flex-basis，或 flex 简写失效）：' + (icons[ic].id || 'iconbtn') + ' = ' + Math.round(ir.width) + 'x' + Math.round(ir.height));
+      }
+      if (icons[ic].scrollWidth > ir.width + 1) {
+        issues.push('图标按钮文字被截断：' + (icons[ic].id || 'iconbtn') + ' scrollWidth=' + icons[ic].scrollWidth + ' > ' + Math.round(ir.width));
       }
     }
     var cardIds = ['docCard', 'needsCard', 'ordersCard'];
@@ -2190,6 +2559,11 @@
       warnings: warnings,
       version: PANEL_VERSION,
       transport: state.transport || '',
+      channel: state.channel || '',
+      lastAttempt: state.lastAttempt
+        ? { ok: state.lastAttempt.ok, ageMs: Date.now() - state.lastAttempt.at, kind: state.lastAttempt.kind, transport: state.lastAttempt.transport, host: state.lastAttempt.host, port: state.lastAttempt.port }
+        : null,
+      fileBridge: { dir: state.fileDirPath || '', error: state.fileDirError || '' },
       bridge: { host: state.host, port: state.port, base: bridgeBase() },
       theme: state.theme,
       mode: useMock ? 'mock' : 'live',
@@ -2318,6 +2692,8 @@
           probes: probes,
           manifest: perm,
           env: env,
+          channel: state.channel || '',
+          fileBridge: { dir: state.fileDirPath || '', error: state.fileDirError || '' },
           attempts: state.attempts.slice(-12)
         };
         state.diag = diag;
@@ -2334,6 +2710,9 @@
     lines.push('时间：' + d.at);
     lines.push('当前状态：' + (d.statusText || d.status));
     lines.push('当前桥：' + d.bridge.base + '（transport=' + (d.bridge.transport || '未确定') + '，桌面端版本=' + (d.bridge.bridgeVersion || '未知') + '）');
+    lines.push('当前通道：' + (d.channel === 'file' ? 'file（文件桥）' : d.channel === 'http' ? 'http（本地 127.0.0.1）' : '未确定') +
+      (d.fileBridge && d.fileBridge.dir ? '；文件桥目录=' + d.fileBridge.dir : '') +
+      (d.fileBridge && d.fileBridge.error ? '；文件桥错误=' + d.fileBridge.error : ''));
     if (d.discovery && d.discovery.length) {
       var okOnes = d.discovery.filter(function (x) {
         return x.ok;
@@ -2425,6 +2804,7 @@
     refreshAll();
 
     setInterval(pollDocument, POLL_MS);
+    setInterval(pollConn, POLL_CONN_MS);
 
     if (useMock) {
       setTimeout(runSelfCheck, 1200);
