@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { OrderStatus } from './api'
 
@@ -64,6 +65,11 @@ export function Card({
   desc,
   actions,
   nested,
+  collapsible = false,
+  open,
+  defaultOpen = true,
+  onToggle,
+  collapseKey,
 }: {
   children: ReactNode
   style?: CSSProperties
@@ -72,20 +78,95 @@ export function Card({
   desc?: ReactNode
   actions?: ReactNode
   nested?: boolean
+  /** 0.6.5：可折叠。收起时只留标题行，内容会在 200ms 动画结束后从 DOM 移除。 */
+  collapsible?: boolean
+  /** 受控展开状态（配合 onToggle 用；不传则在内部自管）。 */
+  open?: boolean
+  defaultOpen?: boolean
+  onToggle?: () => void
+  /** 写到 data-card-key，便于验收脚本与 localStorage 分键。 */
+  collapseKey?: string
 }) {
-  const cls = ['card', nested ? 'ui-card-nested' : '', className ?? ''].filter(Boolean).join(' ')
+  const controlled = typeof open === 'boolean'
+  const [innerOpen, setInnerOpen] = useState(defaultOpen)
+  const isOpen = collapsible ? (controlled ? Boolean(open) : innerOpen) : true
+  // mounted：内容是否在 DOM 里；expanded：是否处于展开动画终态。
+  const [mounted, setMounted] = useState(isOpen)
+  const [expanded, setExpanded] = useState(isOpen)
+  useEffect(() => {
+    if (!collapsible) return
+    if (isOpen) {
+      setMounted(true)
+      const timer = window.setTimeout(() => setExpanded(true), 20)
+      return () => window.clearTimeout(timer)
+    }
+    setExpanded(false)
+    if (!mounted) return
+    const timer = window.setTimeout(() => setMounted(false), 220)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, collapsible])
+
+  const toggle = () => {
+    if (!collapsible) return
+    if (controlled) onToggle?.()
+    else setInnerOpen((v) => !v)
+  }
+  const cls = ['card', nested ? 'ui-card-nested' : '', collapsible && !isOpen ? 'is-collapsed' : '', className ?? '']
+    .filter(Boolean)
+    .join(' ')
   return (
-    <section className={cls} style={style} data-ui="card">
+    <section
+      className={cls}
+      style={style}
+      data-ui="card"
+      data-card-key={collapseKey}
+      data-open={collapsible ? (isOpen ? '1' : '0') : undefined}
+    >
       {title || actions ? (
-        <header className="ui-card-head">
+        <header
+          className={collapsible ? 'ui-card-head ui-card-head--toggle' : 'ui-card-head'}
+          onClick={collapsible ? toggle : undefined}
+          onKeyDown={
+            collapsible
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    toggle()
+                  }
+                }
+              : undefined
+          }
+          role={collapsible ? 'button' : undefined}
+          tabIndex={collapsible ? 0 : undefined}
+          aria-expanded={collapsible ? isOpen : undefined}
+          data-ui={collapsible ? 'card-toggle' : 'card-head'}
+        >
           <div className="ui-card-heading">
             {title ? <h3 className="ui-card-title">{title}</h3> : null}
-            {desc ? <p className="ui-card-desc">{desc}</p> : null}
+            {desc && (!collapsible || isOpen) ? <p className="ui-card-desc">{desc}</p> : null}
           </div>
-          {actions ? <div className="ui-card-actions">{actions}</div> : null}
+          {actions ? (
+            <div className="ui-card-actions" onClick={(e) => { if (collapsible) e.stopPropagation() }}>
+              {actions}
+            </div>
+          ) : null}
+          {collapsible ? (
+            <span className="ui-card-caret" aria-hidden="true">
+              {isOpen ? '▾' : '▸'}
+            </span>
+          ) : null}
         </header>
       ) : null}
-      {children}
+      {collapsible ? (
+        mounted ? (
+          <div className={`ui-card-collapse${expanded ? ' is-open' : ''}`}>
+            <div className="ui-card-body">{children}</div>
+          </div>
+        ) : null
+      ) : (
+        children
+      )}
     </section>
   )
 }

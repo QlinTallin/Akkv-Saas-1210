@@ -384,3 +384,40 @@ body,
   .detail-page { max-width: none; }
   .widgets { grid-template-columns: minmax(0, 1fr) clamp(320px, 24vw, 420px); }
 }
+
+/* ============================================================
+   0.6.5 设置页折叠卡
+   Card 传 collapsible 时：标题行整行可点（role=button / aria-expanded），
+   收起只留标题行；内容用 grid-template-rows 0fr↔1fr 做 200ms 动画，
+   动画结束后内容会从 DOM 移除（见 ui.tsx 的 mounted 状态）。
+   ============================================================ */
+.settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.settings-head-text { min-width: 0; }
+.settings-head-actions { flex: 0 0 auto; padding-top: 2px; }
+.ui-card-head--toggle {
+  cursor: pointer;
+  border-radius: 10px;
+  margin: -4px -6px 10px;
+  padding: 4px 6px;
+  transition: background-color 0.15s ease;
+}
+.ui-card-head--toggle:hover { background: var(--surface-2); }
+.ui-card-head--toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ui-card-head--toggle .ui-card-title { display: flex; align-items: center; gap: 8px; }
+.ui-card-caret {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  padding-top: 2px;
+  user-select: none;
+}
+.card.is-collapsed .ui-card-head { margin-bottom: 0; }
+.ui-card-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.2s ease; }
+.ui-card-collapse.is-open { grid-template-rows: 1fr; }
+.ui-card-collapse > .ui-card-body { overflow: hidden; min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-card-collapse { transition: none; }
+  .ui-card-head--toggle { transition: none; }
+}

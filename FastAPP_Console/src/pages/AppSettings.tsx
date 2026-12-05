@@ -59,6 +59,37 @@ function tauriCore(): TauriCore | null {
  *
  * 所有控件来自 src/ui.tsx；页面内不再有内联样式与裸 button/checkbox。
  */
+const SETTINGS_CARD_KEYS = [
+  'studio-info',
+  'studio-rules',
+  'studio-schedule',
+  'studio-notice',
+  'studio-templates',
+  'studio-backup',
+  'me-appearance',
+  'me-particle',
+  'me-backdrop',
+  'me-window',
+  'me-data',
+  'plugins',
+] as const
+type SettingsCardKey = (typeof SETTINGS_CARD_KEYS)[number]
+const OPEN_STORAGE_PREFIX = 'qtna.settings.open.'
+
+/** 0.6.5：默认只展开工作室设置的「门店信息」；其余收起。localStorage 里存过的值优先。 */
+function loadOpenCards(): Record<SettingsCardKey, boolean> {
+  const out = Object.fromEntries(SETTINGS_CARD_KEYS.map((k) => [k, k === 'studio-info'])) as Record<SettingsCardKey, boolean>
+  try {
+    for (const k of SETTINGS_CARD_KEYS) {
+      const raw = localStorage.getItem(OPEN_STORAGE_PREFIX + k)
+      if (raw !== null) out[k] = raw === '1'
+    }
+  } catch {
+    /* localStorage 不可用时退回默认值 */
+  }
+  return out
+}
+
 export default function AppSettings() {
   const { theme, setTheme } = useTheme()
   const { user } = useAuth()
@@ -403,13 +434,43 @@ export default function AppSettings() {
   const minimalCards = Boolean(prefs.minimalCards ?? getPref('minimalCards', false))
   const autopublish = Boolean(prefs.autopublish ?? getPref('autopublish', false))
 
+  // 0.6.5：设置页卡片折叠（默认只开第一张；状态写 localStorage，刷新还原）
+  const [openCards, setOpenCards] = useState(loadOpenCards)
+  const allOpen = SETTINGS_CARD_KEYS.every((k) => openCards[k])
+  const setCardOpen = (key: SettingsCardKey, next: boolean) => {
+    setOpenCards((prev) => ({ ...prev, [key]: next }))
+    try {
+      localStorage.setItem(OPEN_STORAGE_PREFIX + key, next ? '1' : '0')
+    } catch {
+      /* 隐私模式下写不进去就算了 */
+    }
+  }
+  const toggleCard = (key: SettingsCardKey) => setCardOpen(key, !openCards[key])
+  const setAllCardsOpen = (next: boolean) => {
+    for (const k of SETTINGS_CARD_KEYS) {
+      try {
+        localStorage.setItem(OPEN_STORAGE_PREFIX + k, next ? '1' : '0')
+      } catch {
+        /* 同上 */
+      }
+    }
+    setOpenCards(Object.fromEntries(SETTINGS_CARD_KEYS.map((k) => [k, next])) as Record<SettingsCardKey, boolean>)
+  }
+
   return (
     <div className="settings-page">
-      <header>
-        <h1 className="page-title">设置</h1>
-        <p className="page-sub">
-          分三组：工作室设置影响全店；我的设置只影响这台电脑；PS / LR 插件装在本机。改了立刻生效的会写明，不需要保存。
-        </p>
+      <header className="settings-head">
+        <div className="settings-head-text">
+          <h1 className="page-title">设置</h1>
+          <p className="page-sub">
+            分三组：工作室设置影响全店；我的设置只影响这台电脑；PS / LR 插件装在本机。改了立刻生效的会写明，不需要保存。
+          </p>
+        </div>
+        <div className="settings-head-actions">
+          <Button variant="ghost" size="sm" onClick={() => setAllCardsOpen(!allOpen)}>
+            {allOpen ? '全部收起' : '全部展开'}
+          </Button>
+        </div>
       </header>
       {msg ? <div className="alert ok">{msg}</div> : null}
 
@@ -429,7 +490,7 @@ export default function AppSettings() {
 
           {/* 0.6.3 密度回收：宽屏把 6 张卡排成两列，1440 首屏能看完整段「工作室设置」 */}
           <div className="settings-cards">
-          <Card title="门店信息" desc="客户在小程序首页与页脚看到的名字、标语和联系方式。">
+          <Card collapsible open={openCards['studio-info']} onToggle={() => toggleCard('studio-info')} collapseKey="studio-info" title="门店信息" desc="客户在小程序首页与页脚看到的名字、标语和联系方式。">
             <div className="settings-fields">
               <Field layout="inline" label="门店名称" htmlFor="settings-studio-name">
                 <input
@@ -469,7 +530,7 @@ export default function AppSettings() {
             </div>
           </Card>
 
-          <Card title="营业规则">
+          <Card collapsible open={openCards['studio-rules']} onToggle={() => toggleCard('studio-rules')} collapseKey="studio-rules" title="营业规则">
             <div className="settings-fields">
               <Field layout="inline" label="营业时间" hint="格式 HH:MM-HH:MM">
                 <input
@@ -490,7 +551,7 @@ export default function AppSettings() {
             </div>
           </Card>
 
-          <Card title="排期规则" desc="时长决定客户能选哪些时段；闭店日不接单。">
+          <Card collapsible open={openCards['studio-schedule']} onToggle={() => toggleCard('studio-schedule')} collapseKey="studio-schedule" title="排期规则" desc="时长决定客户能选哪些时段；闭店日不接单。">
             <div className="settings-fields">
               <Field
                 layout="inline"
@@ -531,7 +592,7 @@ export default function AppSettings() {
             </div>
           </Card>
 
-          <Card title="通知" desc="给客户发订阅消息；内容由小程序模板决定。">
+          <Card collapsible open={openCards['studio-notice']} onToggle={() => toggleCard('studio-notice')} collapseKey="studio-notice" title="通知" desc="给客户发订阅消息；内容由小程序模板决定。">
             <div className="settings-fields">
               <div className="settings-check-line">
                 <Checkbox
@@ -560,7 +621,7 @@ export default function AppSettings() {
             </div>
           </Card>
 
-          <Card title="常用时间模板" desc="排期页「套用模板」从这里取；模板只规定时段起止，不影响哪天接单。">
+          <Card collapsible open={openCards['studio-templates']} onToggle={() => toggleCard('studio-templates')} collapseKey="studio-templates" title="常用时间模板" desc="排期页「套用模板」从这里取；模板只规定时段起止，不影响哪天接单。">
             {tpls.length === 0 ? (
               <Empty title="还没有模板" hint="按下面的规则存一个，之后排期时一键套用。" />
             ) : (
@@ -646,7 +707,7 @@ export default function AppSettings() {
             </div>
           </Card>
 
-          <Card title="数据备份" desc="备份/恢复的是服务器上的业务数据；本机设置另在「我的设置」里。">
+          <Card collapsible open={openCards['studio-backup']} onToggle={() => toggleCard('studio-backup')} collapseKey="studio-backup" title="数据备份" desc="备份/恢复的是服务器上的业务数据；本机设置另在「我的设置」里。">
             <div className="settings-fields">
               <Field
                 layout="inline"
@@ -699,7 +760,7 @@ export default function AppSettings() {
       <div className="settings-group">
         <SectionTitle title="我的设置" desc="只影响这台电脑与当前账号，换设备要重新设置。" />
 
-        <Card title="外观" desc="主题、字体与卡片形态；改了立刻生效，不需要保存。">
+        <Card collapsible open={openCards['me-appearance']} onToggle={() => toggleCard('me-appearance')} collapseKey="me-appearance" title="外观" desc="主题、字体与卡片形态；改了立刻生效，不需要保存。">
           <div className="settings-fields">
             <Field layout="inline" label="主题">
               <Segmented
@@ -743,7 +804,7 @@ export default function AppSettings() {
           </div>
         </Card>
 
-        <Card title="首页粒子" desc="工作台顶部「两小只摄影」的粒子字；改完立刻生效，不需要保存。">
+        <Card collapsible open={openCards['me-particle']} onToggle={() => toggleCard('me-particle')} collapseKey="me-particle" title="首页粒子" desc="工作台顶部「两小只摄影」的粒子字；改完立刻生效，不需要保存。">
           <div className="settings-fields">
             <Field
               layout="inline"
@@ -801,11 +862,11 @@ export default function AppSettings() {
           </div>
         </Card>
 
-        <Card title="背景与壁纸" desc="只影响你这台电脑的观感；壁纸文件只在本次打开期间有效，观感参数存到账号里。">
+        <Card collapsible open={openCards['me-backdrop']} onToggle={() => toggleCard('me-backdrop')} collapseKey="me-backdrop" title="背景与壁纸" desc="只影响你这台电脑的观感；壁纸文件只在本次打开期间有效，观感参数存到账号里。">
           <BackdropSettings />
         </Card>
 
-        <Card title="窗口与启动" desc="本机行为，换设备要重新设置。">
+        <Card collapsible open={openCards['me-window']} onToggle={() => toggleCard('me-window')} collapseKey="me-window" title="窗口与启动" desc="本机行为，换设备要重新设置。">
           <div className="settings-fields">
             <Field
               layout="inline"
@@ -854,7 +915,7 @@ export default function AppSettings() {
           </div>
         </Card>
 
-        <Card title="本机数据" desc="只在这台电脑上，换设备要自己带过去。">
+        <Card collapsible open={openCards['me-data']} onToggle={() => toggleCard('me-data')} collapseKey="me-data" title="本机数据" desc="只在这台电脑上，换设备要自己带过去。">
           <div className="settings-fields">
             <Field layout="inline" label="清除本机缓存" hint="只清本机登录态与设置，服务器上的订单/数据都不动（会退出登录）。">
               <Button size="md" variant="ghost" onClick={() => clearLocalCache()}>
@@ -896,7 +957,7 @@ export default function AppSettings() {
           title="PS / LR 插件"
           desc="Lightroom Classic 插件只和本机 127.0.0.1 的桥通信，由桌面端代它连服务器；插件本身不联网、不保存密码。"
         />
-        <Card title="插件与本地桥">
+        <Card collapsible open={openCards['plugins']} onToggle={() => toggleCard('plugins')} collapseKey="plugins" title="插件与本地桥">
           <div className="settings-fields">
             <Field
               layout="inline"
