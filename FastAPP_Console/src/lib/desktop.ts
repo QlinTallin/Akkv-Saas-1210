@@ -13,6 +13,16 @@ import {
 } from '@tauri-apps/plugin-autostart'
 import { getPref } from './prefs'
 
+/** 本机桥/插件的最近调用状态（Rust plugin_bridge::plugin_status 的返回）。 */
+export interface PluginStatus {
+  ok: boolean
+  port: number | null
+  lastSeenAgoSec: number | null
+  plugin: 'lr' | 'ps' | null
+  staleSec: number
+  fresh: boolean
+}
+
 /** 是否跑在 Tauri 桌面壳里（浏览器预览里没有 __TAURI_INTERNALS__）。 */
 export function isDesktopApp(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -47,4 +57,32 @@ export async function syncCloseToTray(closeToTray: boolean): Promise<void> {
  */
 export function syncCloseToTrayFromPrefs(): void {
   void syncCloseToTray(getPref('closeToTray', true)).catch(() => undefined)
+}
+
+/** 工作台徽标轮询：插件最近一次调用时间。非桌面端 / 命令缺失时返回 null。 */
+export async function getPluginStatus(): Promise<PluginStatus | null> {
+  if (!isDesktopApp()) return null
+  try {
+    const raw = await invoke<string>('plugin_status')
+    return JSON.parse(raw) as PluginStatus
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 把应用主题同步给 Windows 原生标题栏（Tauri 2 window.setTheme）。
+ *
+ * Windows 10 1809+ / 11 的标题栏跟着它变深浅；老系统上可能静默不生效，
+ * 此时退化为 tauri.conf.json 的静态 theme 配置，不该让切主题报错。
+ * 需要 capabilities 里的 core:window:allow-set-theme 权限。
+ */
+export async function setNativeWindowTheme(theme: 'light' | 'dark' | null): Promise<void> {
+  if (!isDesktopApp()) return
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    await getCurrentWindow().setTheme(theme)
+  } catch {
+    /* 老系统/无权限时忽略：界面主题已经切了，标题栏跟随是增强项 */
+  }
 }

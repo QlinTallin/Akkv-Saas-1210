@@ -616,6 +616,7 @@ fn main() {
             set_close_to_tray,
             plugin_bridge::set_bridge_session,
             plugin_bridge::bridge_status,
+            plugin_bridge::plugin_status,
             plugin_bridge::pick_plugin_install_dir,
             plugin_bridge::install_lr_plugin,
             plugin_bridge::install_lr_plugin_to_documents,

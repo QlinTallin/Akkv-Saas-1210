@@ -421,3 +421,160 @@ body,
   .ui-card-collapse { transition: none; }
   .ui-card-head--toggle { transition: none; }
 }
+
+/* ============ 0.6.6：侧栏折叠 + 工作台插件徽标 ============
+   技术债：`.shell` / `.sidebar` / `.nav-item` 的原始定义在 styles.css（别人的文件），
+   这里用后置 + 更高特异性覆盖，不改原文件。等统一整理时把这段并回 styles.css。 */
+
+/* -- 侧栏折叠：216px → 56px 图标条；内容区真正变宽（grid 列宽跟随） -- */
+.shell.is-collapsed {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+
+.sidebar-collapse {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar-collapse:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.shell.is-collapsed .sidebar {
+  padding: 14px 6px 12px;
+}
+.shell.is-collapsed .brand {
+  justify-content: center;
+  padding: 2px 0 14px;
+}
+.shell.is-collapsed .brand-text,
+.shell.is-collapsed .store-line,
+.shell.is-collapsed .nav-title,
+.shell.is-collapsed .nav-item span,
+.shell.is-collapsed .sidebar-foot .who div,
+.shell.is-collapsed .sidebar-foot .btn,
+.shell.is-collapsed .sidebar-collapse {
+  display: none;
+}
+/* 折叠态给一个"展开"小按钮放在侧栏底部（品牌行已隐藏文字，按钮单独一行更容易点） */
+.shell.is-collapsed .nav-item {
+  justify-content: center;
+  padding: 8px 0;
+  gap: 0;
+}
+.shell.is-collapsed .nav-group {
+  margin-bottom: 10px;
+}
+.shell.is-collapsed .sidebar-foot {
+  padding: 8px 0 0;
+}
+.shell.is-collapsed .sidebar-foot .who {
+  justify-content: center;
+  margin-bottom: 0;
+}
+.shell.is-collapsed .sidebar-expand {
+  display: grid;
+}
+
+.sidebar-expand {
+  display: none;
+  margin: 10px auto 0;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.sidebar-expand:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+/* -- 工作台右上角 PS / LR 连接徽标 -- */
+.plugin-badge-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.plugin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 140px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.plugin-badge:hover {
+  background: var(--surface-2);
+}
+.plugin-badge .dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.plugin-badge.ok {
+  color: var(--ink-2);
+  border-color: var(--border-strong);
+}
+.plugin-badge.ok .dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.plugin-badge .pb-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plugin-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 230px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink-2);
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+  line-height: 1.5;
+  z-index: 60;
+}
+
+/* 窄窗口只留圆点，不挤占 topbar 按钮（1360 最小窗口只显圆点，1440 及以上显示文字） */
+@media (max-width: 1399px) {
+  .plugin-badge .pb-text {
+    display: none;
+  }
+  .plugin-badge {
+    padding: 0 8px;
+    max-width: 34px;
+  }
+}

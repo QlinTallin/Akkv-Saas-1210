@@ -20,6 +20,7 @@ fn main() {
                 // 设置页显示桥状态、安装/打开插件目录。
                 "set_bridge_session",
                 "bridge_status",
+                "plugin_status",
                 "pick_plugin_install_dir",
                 "install_lr_plugin",
                 "install_lr_plugin_to_documents",

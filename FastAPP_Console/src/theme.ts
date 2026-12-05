@@ -24,6 +24,13 @@ function apply(theme: Theme) {
   else delete document.documentElement.dataset.theme
 }
 
+/** 原生标题栏跟随应用主题（Windows 标题栏在暗色下不再是白色）。 */
+function applyNative(theme: Theme) {
+  void import('./lib/desktop')
+    .then((m) => m.setNativeWindowTheme(theme))
+    .catch(() => undefined)
+}
+
 /**
  * 暗色模式。
  *
@@ -33,19 +40,39 @@ function apply(theme: Theme) {
  * 3. 首屏渲染前就把属性写上去（index.html 里那段内联脚本），否则会先闪一帧白。
  */
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => readStored() ?? systemPrefers())
+  const [theme, setThemeState] = useState<Theme>(() => readStored() ?? systemPrefers())
+  /** 用户是否手动选过主题：没选过时继续跟随系统变更。 */
+  const [explicit, setExplicit] = useState<boolean>(() => readStored() !== null)
 
   useEffect(() => {
     apply(theme)
+    applyNative(theme)
     try {
-      localStorage.setItem(KEY, theme)
+      if (explicit) localStorage.setItem(KEY, theme)
     } catch {
       /* 隐私模式下写不了 localStorage，不影响使用 */
     }
-  }, [theme])
+  }, [theme, explicit])
+
+  // 没手动选过时跟随系统深浅（用户选过就尊重用户）。
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (!mq) return
+    const onChange = () => {
+      if (!explicit) setThemeState(mq.matches ? 'dark' : 'light')
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [explicit])
+
+  const setTheme = useCallback((next: Theme) => {
+    setExplicit(true)
+    setThemeState(next)
+  }, [])
 
   const toggle = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+    setExplicit(true)
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'))
   }, [])
 
   return { theme, setTheme, toggle }

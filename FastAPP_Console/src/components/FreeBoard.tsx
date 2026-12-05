@@ -17,7 +17,12 @@ export interface FreeItem {
 }
 
 const COLS = 12
-const ROW = 44
+/** 最小行高：窗口太矮时退回它，页面改为滚动（旧行为） */
+const ROW_MIN = 44
+/** 行高上限：别让"只拖了 3 行"的板子把每行拉成一大块 */
+const ROW_MAX = 120
+/** 板子下方留白：主区 padding + 一点点呼吸 */
+const BOARD_BOTTOM_GAP = 24
 const MIN_W = 2
 /** 最小 2 行：1 行只有 44px，卡内必然出滚动条，也和"缩放后比格子小"的观感对不上 */
 const MIN_H = 2
@@ -153,6 +158,13 @@ export default function FreeBoard({
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
+  /**
+   * 行高跟着窗口算，而不是死 44px。
+   * 用户「编辑布局」保存的是行数（h），窗口一变大如果行高不变，
+   * 卡片还是那么高、表格却还能显示更多行 —— 观感就是"排版没跟着窗口缩放"。
+   * 这里按"板子顶边到视口底部"的可用高度反算行高，上下限兜住极端值。
+   */
+  const [rowH, setRowH] = useState(ROW_MIN)
   const [drag, setDrag] = useState<{ id: string; mode: 'move' | 'size'; sx: number; sy: number; it: FreeItem } | null>(null)
 
   useEffect(() => {
@@ -164,6 +176,33 @@ export default function FreeBoard({
     return () => ro.disconnect()
   }, [])
 
+  // 行高：板子顶边到视口底部的可用高度 ÷ 总行数，窗口 resize / 布局变化时重算
+  const maxY = items.reduce((m, it) => Math.max(m, it.y + it.h), 6)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let raf = 0
+    const measure = () => {
+      raf = 0
+      const rect = el.getBoundingClientRect()
+      // editing 时底部多一条操作提示，留出来免得出现双滚动条
+      const bottomGap = BOARD_BOTTOM_GAP + (editing ? 32 : 0)
+      const avail = window.innerHeight - rect.top - bottomGap
+      const next = Math.max(ROW_MIN, Math.min(ROW_MAX, Math.floor(avail / Math.max(1, maxY))))
+      setRowH((prev) => (prev === next ? prev : next))
+    }
+    const schedule = () => {
+      if (raf) return
+      raf = window.requestAnimationFrame(measure)
+    }
+    schedule()
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', schedule)
+    }
+  }, [maxY, editing])
+
   useEffect(() => {
     if (!drag) return
     const onMove = (e: PointerEvent) => {
@@ -174,12 +213,12 @@ export default function FreeBoard({
       if (drag.mode === 'move') {
         // 移动中就把位置钳在容器里：右边界 = 12 列 - 自身宽，上边界 = 0
         const x = Math.min(COLS - drag.it.w, Math.max(0, drag.it.x + dx / colW))
-        const y = Math.max(0, drag.it.y + dy / ROW)
+        const y = Math.max(0, drag.it.y + dy / rowH)
         onUpdate(drag.id, { x, y })
       } else {
         // 缩放中钳住最小 2×2、右边界不出容器；不能把卡缩成 0 再"弹回去"
         const w = Math.min(COLS - drag.it.x, Math.max(MIN_W, drag.it.w + dx / colW))
-        const h = Math.max(MIN_H, drag.it.h + dy / ROW)
+        const h = Math.max(MIN_H, drag.it.h + dy / rowH)
         onUpdate(drag.id, { w, h })
       }
     }
@@ -194,22 +233,21 @@ export default function FreeBoard({
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [drag, width, onUpdate, onCommit])
+  }, [drag, width, rowH, onUpdate, onCommit])
 
-  const maxY = items.reduce((m, it) => Math.max(m, it.y + it.h), 6)
   const colW = width / COLS
 
   return (
     <div
       className={`free${editing ? ' editing' : ''}`}
       ref={ref}
-      style={{ height: maxY * ROW + (editing ? 24 : 8) }}
+      style={{ height: maxY * rowH + (editing ? 24 : 8) }}
     >
       {items.map((it) => {
         const left = it.x * colW
-        const top = it.y * ROW
+        const top = it.y * rowH
         const w = it.w * colW
-        const h = it.h * ROW
+        const h = it.h * rowH
         return (
           <div
             key={it.id}
@@ -218,7 +256,7 @@ export default function FreeBoard({
               left,
               top,
               width: Math.max(120, w - 8),
-              height: Math.max(ROW * MIN_H, h - 8),
+              height: Math.max(ROW_MIN * MIN_H, h - 8),
             }}
           >
             <div className="free-inner">{render(it.id)}</div>

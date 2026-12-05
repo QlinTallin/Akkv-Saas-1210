@@ -51,11 +51,15 @@ local Bridge = {
   PORT_FIRST = 17321,
   PORT_LAST = 17329,
   -- 只用于日志/错误提示，真正版本以桌面端 /plugin/ping 返回的为准
-  PLUGIN_VERSION = '0.6.4',
+  PLUGIN_VERSION = '0.6.6',
   port = nil,
 }
 
 local TAB = '\t'
+
+-- 0.6.6：带上客户端标识，桌面端据此在工作台徽标上区分 PS / LR。
+-- 旧版桌面端不认这个头也不影响（只用来显示，不参与鉴权）。
+local CLIENT_HEADERS = { ['X-Qtna-Client'] = 'lr' }
 
 --- 行协议里空字段写成 '-'；展示层统一当空串（"-" 不是合法客户名/文件名）。
 local function nv(s)
@@ -92,7 +96,7 @@ end
 --- ping 一个端口。返回 true 表示桌面桥在。
 function Bridge.ping(port, timeout)
   local url = string.format('http://127.0.0.1:%d/plugin/ping', port)
-  local body, headers = LrHttp.get(url, nil, timeout or 0.6)
+  local body, headers = LrHttp.get(url, CLIENT_HEADERS, timeout or 0.6)
   if type(body) == 'string' and string.find(body, '"ok"%s*:%s*true') then
     return true
   end
@@ -122,7 +126,7 @@ function Bridge.request(path, timeout)
     return nil, 'desktop_off'
   end
   local url = string.format('http://127.0.0.1:%d%s', port, path)
-  local body, headers = LrHttp.get(url, nil, timeout or 10)
+  local body, headers = LrHttp.get(url, CLIENT_HEADERS, timeout or 10)
   if type(body) ~= 'string' then
     -- 端口在但请求失败：多半是桌面端刚重启/桥在换端口，清掉缓存下次重扫
     Bridge.port = nil

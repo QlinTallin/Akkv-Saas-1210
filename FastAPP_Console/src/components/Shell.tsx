@@ -5,6 +5,7 @@ import { isStaff, useAuth } from '../auth'
 import { clearLocalCache, exportPrefs, importPrefs, loadPrefs } from '../lib/prefs'
 import { syncCloseToTrayFromPrefs } from '../lib/desktop'
 import { useTheme } from '../theme'
+import { PluginBadge } from './PluginBadge'
 
 interface NavItem {
   to: string
@@ -68,6 +69,17 @@ const TITLES: Record<string, string> = {
 
 const ROLE_LABEL: Record<string, string> = { admin: '店长', photographer: '摄影师', customer: '客户' }
 
+const SIDEBAR_KEY = 'qtna.sidebar.collapsed'
+
+/** 侧栏折叠状态：只存本机（跟"这台电脑顺不顺手"有关，不是租户数据） */
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
@@ -83,7 +95,28 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [user?.id])
   const location = useLocation()
   const [navOpen, setNavOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const { theme, toggle } = useTheme()
+
+  // 折叠状态落盘；Ctrl+B 是参考桌面端编辑器的习惯键
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0')
+    } catch {
+      /* 隐私模式 */
+    }
+  }, [collapsed])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+      if (e.key.toLowerCase() !== 'b') return
+      e.preventDefault()
+      setCollapsed((v) => !v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const title = TITLES[location.pathname] ?? ''
   // 订单号/客户手机尾号现在还不能全站搜，所以顶栏不放搜索框 —— 放一个点了没反应的框比不放更差。
@@ -94,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const displaySub = displayName === roleLabel ? (user?.phone ?? '') : roleLabel
 
   return (
-    <div className="shell">
+    <div className={`shell${collapsed ? ' is-collapsed' : ''}`}>
       <aside className={`sidebar ${navOpen ? 'open' : ''}`}>
         <div className="brand">
           <span className="brand-mark">两</span>
@@ -102,6 +135,15 @@ export function Shell({ children }: { children: ReactNode }) {
             <b>两小只摄影</b>
             <small>工作室后台</small>
           </div>
+          <button
+            className="sidebar-collapse"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? '展开侧栏（Ctrl+B）' : '收起侧栏（Ctrl+B）'}
+            aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+            aria-expanded={!collapsed}
+          >
+            {collapsed ? '›' : '‹'}
+          </button>
         </div>
 
         <div className="store-line">当前门店 · 默认门店</div>
@@ -120,6 +162,8 @@ export function Shell({ children }: { children: ReactNode }) {
                     end={i.to === '/'}
                     className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                     onClick={() => setNavOpen(false)}
+                    title={collapsed ? i.label : undefined}
+                    aria-label={collapsed ? i.label : undefined}
                   >
                     <Icon name={i.icon} size={17} />
                     <span>{i.label}</span>
@@ -141,6 +185,17 @@ export function Shell({ children }: { children: ReactNode }) {
           <button className="btn ghost sm block" onClick={logout}>
             退出登录
           </button>
+          {collapsed ? (
+            <button
+              className="sidebar-expand"
+              onClick={() => setCollapsed(false)}
+              title="展开侧栏（Ctrl+B）"
+              aria-label="展开侧栏"
+              aria-expanded={false}
+            >
+              ›
+            </button>
+          ) : null}
         </div>
       </aside>
 
@@ -157,6 +212,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <b>{title}</b>
           </div>
           <div className="topbar-right">
+            <PluginBadge />
             <div className="menu-wrap">
               <button className="icon-btn" title={theme === 'dark' ? '切到浅色' : '切到深色'} onClick={toggle}>
                 {theme === 'dark' ? '☀' : '☾'}

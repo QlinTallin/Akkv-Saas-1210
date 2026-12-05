@@ -15,7 +15,7 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -34,6 +34,58 @@ const BACKEND_TIMEOUT: Duration = Duration::from_secs(15);
 static ACTUAL_PORT: OnceLock<u16> = OnceLock::new();
 static ADMIN_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static API_BASE: Mutex<Option<String>> = Mutex::new(None);
+
+/// 最近一次"插件来敲门"的时间 + 自报客户端（`X-Qtna-Client: lr|ps`）。
+/// 工作台右上角的连接徽标靠它判断"桌面端跟插件对过话没有"；
+/// 只放内存：进程重启就清零，这正是想要的语义（重启后插件得重新连）。
+static LAST_SEEN: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+
+/// 超过这么久没被插件调用，徽标就变灰（与前端徽标同一口径：5 分钟）。
+const PLUGIN_STALE_SECS: u64 = 300;
+
+/// 记录插件调用。`X-Qtna-Client` 缺省时 plugin 为 None（旧版插件没这个头）。
+fn note_plugin_call(headers: &[(String, String)]) {
+    let client = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-qtna-client"))
+        .map(|(_, v)| v.trim().to_ascii_lowercase())
+        .and_then(|v| match v.as_str() {
+            "lr" => Some("lr".to_string()),
+            "ps" => Some("ps".to_string()),
+            _ => None,
+        });
+    if let Ok(mut slot) = LAST_SEEN.lock() {
+        *slot = Some((Instant::now(), client));
+    }
+}
+
+/// 状态 JSON（HTTP 路由和 Tauri 命令共用一份，避免两边口径漂移）。
+fn plugin_status_json() -> String {
+    let port = ACTUAL_PORT.get().copied();
+    let (ago, plugin) = LAST_SEEN
+        .lock()
+        .ok()
+        .and_then(|s| s.as_ref().map(|(t, p)| (t.elapsed().as_secs(), p.clone())))
+        .unwrap_or((u64::MAX, None));
+    let ago_json = if ago == u64::MAX {
+        "null".to_string()
+    } else {
+        ago.to_string()
+    };
+    let plugin_json = match plugin.as_deref() {
+        Some(p) => format!("\"{p}\""),
+        None => "null".to_string(),
+    };
+    let fresh = ago != u64::MAX && ago <= PLUGIN_STALE_SECS;
+    format!(
+        "{{\"ok\":true,\"port\":{},\"lastSeenAgoSec\":{},\"plugin\":{},\"staleSec\":{},\"fresh\":{}}}",
+        port.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
+        ago_json,
+        plugin_json,
+        PLUGIN_STALE_SECS,
+        fresh
+    )
+}
 
 /// 随包内嵌的 LrC 插件源文件：编译进 exe，安装时整体写出去。
 /// 不依赖 tauri resources 路径，开发/生产行为一致。
@@ -155,7 +207,14 @@ fn route(
         None => (url, ""),
     };
 
+    // 任何 /plugin/orders* 调用都算"插件还活着"（放在鉴权/转发之前：
+    // 就算桌面端没登录、插件拿到 401，也说明插件在跑，徽标该亮）。
+    if path == "/plugin/orders" || path.starts_with("/plugin/orders/") {
+        note_plugin_call(headers);
+    }
+
     match path {
+        "/plugin/status" => json_response(200, plugin_status_json()),
         "/plugin/ping" => json_response(
             200,
             format!(
@@ -632,6 +691,12 @@ pub fn set_bridge_session(token: String, api_base: Option<String>) -> Result<(),
     }
     println!("[bridge] 会话已更新（token {}）", if ADMIN_TOKEN.lock().map(|t| t.is_some()).unwrap_or(false) { "已设置" } else { "为空" });
     Ok(())
+}
+
+/// 工作台徽标 / 设置页轮询：插件最近一次调用的时间（手工拼 JSON，前端 parse）。
+#[tauri::command]
+pub fn plugin_status() -> String {
+    plugin_status_json()
 }
 
 /// 设置页「PS / LR 插件」显示桥状态。返回手工拼的 JSON 字符串，前端 JSON.parse。
