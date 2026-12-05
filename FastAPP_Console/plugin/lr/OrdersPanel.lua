@@ -400,8 +400,8 @@ local Panel = {}
 
 --- 打开订单面板。view: 'today'（默认）| 'all' | 'recent7'
 function Panel.run(view)
-  if not LrDialogs.presentFloatingDialog then
-    -- 老版本 LrC 没有浮动面板 API：退回原来的一次性弹窗（今日订单）
+  if not LrDialogs.presentFloatingDialog or not _PLUGIN then
+    -- 老版本 LrC 没有浮动面板 API（或插件对象拿不到）：退回原来的一次性弹窗（今日订单）
     Dialog.runTodayOrders()
     return
   end

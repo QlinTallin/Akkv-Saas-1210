@@ -50,6 +50,10 @@ const PLUGIN_FILES: &[(&str, &str)] = &[
         include_str!("../../plugin/lr/OrdersDialog.lua"),
     ),
     (
+        "OrdersPanel.lua",
+        include_str!("../../plugin/lr/OrdersPanel.lua"),
+    ),
+    (
         "EntryTodayOrders.lua",
         include_str!("../../plugin/lr/EntryTodayOrders.lua"),
     ),
