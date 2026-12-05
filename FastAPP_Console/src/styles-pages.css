@@ -241,3 +241,104 @@ body,
   padding-top: 0;
   border-top: 0;
 }
+
+/* ==========================================================================
+   0.6.2 阶段 B：组件库（ui.tsx）与**设置页**校准
+   --------------------------------------------------------------------------
+   技术债：规范要求组件样式独立成 src/ui.css，本阶段限定"只动设置页"，因此先
+   落在本文件末尾；阶段 C 迁移其它页面时把这一整段搬到 ui.css 再删掉。
+   约定：本段只用 var(--token)，不出现任何颜色字面量（scripts/check-tokens.mjs 守门）。
+   ========================================================================== */
+
+/* ---------- 设置页骨架 ---------- */
+.settings-page { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.settings-page .page-title { font-size: 20px; }
+.settings-page .page-sub { font-size: 12px; }
+.settings-group { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.settings-fieldset-plain { display: flex; flex-direction: column; gap: 16px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.settings-fields { display: flex; flex-direction: column; }
+.settings-page .settings-actions { padding-top: 8px; }
+.settings-inline-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.settings-tpl-name { width: 220px; flex: 0 0 220px; }
+.settings-checks { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+
+/* ---------- 按钮尺寸 ---------- */
+.ui-btn--sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.ui-btn--md { height: 32px; padding: 0 12px; }
+.ui-btn--lg { height: 36px; padding: 0 16px; font-size: 14px; }
+
+/* ---------- 设置页输入：34 高 ---------- */
+.settings-page .input,
+.settings-page select.input,
+.settings-page textarea.input { height: 34px; }
+.settings-page textarea.input { height: auto; min-height: 78px; padding: 8px 10px; line-height: 1.5; }
+
+/* ---------- Field ---------- */
+.ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ui-field--inline { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.ui-field--inline:first-child { border-top: 0; padding-top: 0; }
+.ui-field-label { font-size: 12px; font-weight: 600; color: var(--ink-2); line-height: 1.45; }
+.ui-field--inline > .ui-field-label { padding-top: 8px; }
+.ui-field-req { color: var(--danger); margin-right: 2px; }
+.ui-field-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ui-field-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ui-field-control > .input { flex: 1 1 220px; min-width: 0; max-width: 560px; }
+.ui-field-hint { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
+.ui-field-error { margin: 0; font-size: 11px; color: var(--danger); line-height: 1.45; }
+.ui-field-static { font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+
+/* ---------- Checkbox ---------- */
+.ui-check { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; color: var(--ink); cursor: pointer; user-select: none; }
+.ui-check-input { width: 15px; height: 15px; margin: 0; flex: 0 0 auto; accent-color: var(--primary); cursor: pointer; }
+.ui-check.is-disabled { opacity: .55; cursor: not-allowed; }
+.ui-check-hint { font-size: 11px; color: var(--ink-3); }
+
+/* ---------- Segmented ---------- */
+.ui-seg { display: inline-flex; align-items: center; gap: 2px; height: 32px; box-sizing: border-box; padding: 2px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; max-width: 100%; overflow-x: auto; }
+.ui-seg > button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 12px; font-family: inherit; cursor: pointer; white-space: nowrap; }
+.ui-seg > button:hover { color: var(--ink); }
+.ui-seg > button.on { background: var(--surface); color: var(--ink); font-weight: 600; }
+
+/* ---------- Card 标题行 / 内嵌卡 ---------- */
+.ui-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ui-card-heading { min-width: 0; }
+.ui-card-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.4; }
+.ui-card-desc { margin: 4px 0 0; font-size: 11px; color: var(--ink-3); line-height: 1.5; }
+.ui-card-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.ui-card-nested { margin-top: 16px; }
+
+/* ---------- SectionTitle ---------- */
+.ui-section { display: flex; flex-direction: column; gap: 4px; }
+.ui-section-head { display: flex; align-items: center; gap: 8px; }
+.ui-section-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.4; }
+.ui-section-desc { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+/* ---------- 设置页内小结构适配（不改全局） ---------- */
+.settings-page .tpl-row { background: var(--surface-2); }
+.settings-page .tpl-row .btn { flex: 0 0 auto; }
+.settings-page .win-row .win-meta .btn { height: 32px; padding: 0 10px; font-size: 12px; }
+.settings-page .ui-field-control > .ui-seg { flex: 0 0 auto; }
+@media (max-width: 1399px) {
+  .ui-field--inline { grid-template-columns: 160px minmax(0, 1fr); }
+}
+
+/* 数字输入别拉满整行 */
+.settings-page .ui-field-control > .input.settings-num { flex: 0 0 120px; max-width: 120px; }
+.settings-page .ui-field-control > .input.settings-tpl-name { flex: 0 0 220px; max-width: 220px; }
+.settings-page .empty { margin: 2px 0 10px; }
+
+/* 设置页内的小输入也统一到 34 高（覆盖 styles.css 里 0,3,0 的紧凑规则） */
+.settings-page .win-row .input.sm { height: 34px; }
+.settings-page .win-cap .input.num { height: 34px; }
+.settings-page .win-row { min-height: 44px; }
+
+/* Checkbox 外层包一层：避免 label 直接成为 flex 项而被"块化"，保证 [data-ui=checkbox] 计算值是 inline-flex */
+.ui-check-wrap { display: inline-block; max-width: 100%; }
+
+/* 单勾选行：整行可点，标签只出现一次（不再用 Field 外层 label 造成重复文案） */
+.settings-check-line { padding: 2px 0; border-bottom: 1px dashed var(--line); }
+.settings-check-line:last-child { border-bottom: 0; }
+.settings-check-line .ui-check { width: 100%; padding: 9px 0; }
+.settings-check-line .ui-check-body { display: flex; flex-direction: column; gap: 2px; }
+.settings-check-line .ui-check-hint { display: block; }
+.settings-check-line > .ui-field-error { margin: 0 0 8px 23px; }

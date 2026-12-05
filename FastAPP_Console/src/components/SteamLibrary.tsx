@@ -106,10 +106,10 @@ export function SteamLibrary() {
                   : '没找到 Wallpaper Engine'
                 : '尚未扫描'}
         </div>
-        <Button variant="ghost" onClick={() => void refresh()} disabled={loading}>
+        <Button size="md" variant="ghost" onClick={() => void refresh()} disabled={loading}>
           {loading ? '扫描中…' : '重新扫描'}
         </Button>
-        <Button variant="ghost" onClick={() => setSelfTest((v) => !v)}>
+        <Button size="md" variant="ghost" onClick={() => setSelfTest((v) => !v)}>
           {selfTest ? '收起自检' : '渲染管线自检'}
         </Button>
       </div>
@@ -172,8 +172,9 @@ export function SteamLibrary() {
             const selected = cfg.kind === 'steam' && cfg.steam?.dir === it.dir
             const disabled = !playable || sceneBlocked
             return (
-              <button
-                type="button"
+              <Button
+                bare
+                dataUi="steam-item"
                 key={`${it.dir}|${it.file ?? ''}`}
                 className={`wp-steam-item ${selected ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
                 onClick={() => apply(it)}
@@ -196,7 +197,7 @@ export function SteamLibrary() {
                     </span>
                   ) : null}
                 </span>
-              </button>
+              </Button>
             )
           })}
         </div>

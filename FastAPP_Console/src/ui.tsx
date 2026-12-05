@@ -33,90 +33,286 @@ export function yuan(cents: number): string {
   return `¥${(cents / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
 }
 
-export function Badge({ tone = 'muted', children }: { tone?: string; children: ReactNode }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>
+export function Badge({
+  tone = 'muted',
+  children,
+  className,
+}: {
+  tone?: string
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <span className={className ? `badge badge-${tone} ${className}` : `badge badge-${tone}`} data-ui="badge">
+      {children}
+    </span>
+  )
 }
 
 /**
  * 卡片。className 用来挂 variant（.stat.sage 之类），style 留给一次性微调 ——
  * 两者共存是因为"这张卡属于哪一类"是设计语言，"多宽"是页面的事。
+ *
+ * 0.6.2：加 title/desc/actions/nested。只传 children 时 DOM 与旧版完全一致
+ * （多一个 data-ui 属性），保证其它 12 个页面视觉零变化。
  */
 export function Card({
   children,
   style,
   className,
+  title,
+  desc,
+  actions,
+  nested,
 }: {
   children: ReactNode
   style?: CSSProperties
   className?: string
+  title?: ReactNode
+  desc?: ReactNode
+  actions?: ReactNode
+  nested?: boolean
 }) {
+  const cls = ['card', nested ? 'ui-card-nested' : '', className ?? ''].filter(Boolean).join(' ')
   return (
-    <section className={className ? `card ${className}` : 'card'} style={style}>
+    <section className={cls} style={style} data-ui="card">
+      {title || actions ? (
+        <header className="ui-card-head">
+          <div className="ui-card-heading">
+            {title ? <h3 className="ui-card-title">{title}</h3> : null}
+            {desc ? <p className="ui-card-desc">{desc}</p> : null}
+          </div>
+          {actions ? <div className="ui-card-actions">{actions}</div> : null}
+        </header>
+      ) : null}
       {children}
     </section>
   )
 }
 
+const BTN_SIZE: Record<'sm' | 'md' | 'lg', string> = {
+  sm: 'ui-btn--sm',
+  md: 'ui-btn--md',
+  lg: 'ui-btn--lg',
+}
+
+/**
+ * 按钮。size 缺省时不输出尺寸 class —— 旧页面保持原来的 34px，只有设置页显式传
+ * size="md" 才变成规范里的 32px。bare 给"卡片形态的可选项"用（不加 .btn 外观）。
+ */
 export function Button({
   children,
   variant = 'default',
+  size,
   disabled,
   loading,
   onClick,
   type = 'button',
+  title,
+  ariaLabel,
+  className,
+  bare,
+  dataUi = 'button',
 }: {
   children: ReactNode
   variant?: 'primary' | 'default' | 'ghost' | 'danger'
+  size?: 'sm' | 'md' | 'lg'
   disabled?: boolean
   loading?: boolean
   onClick?: () => void
   type?: 'button' | 'submit'
+  title?: string
+  ariaLabel?: string
+  className?: string
+  bare?: boolean
+  dataUi?: string
 }) {
+  const cls = (bare
+    ? [size ? BTN_SIZE[size] : '', className ?? '']
+    : ['btn', `btn-${variant}`, size ? BTN_SIZE[size] : '', className ?? '']
+  )
+    .filter(Boolean)
+    .join(' ')
   return (
     <button
       type={type}
-      className={`btn btn-${variant}`}
+      className={cls}
       disabled={disabled || loading}
       onClick={onClick}
+      title={title}
+      aria-label={ariaLabel}
+      data-ui={dataUi}
     >
       {loading ? '处理中…' : children}
     </button>
   )
 }
 
-export function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  type = 'text',
-  hint,
-}: {
+type LegacyFieldProps = {
   label: string
   value: string
   onChange: (value: string) => void
   placeholder?: string
   type?: string
   hint?: string
+  children?: never
+}
+
+type BlockFieldProps = {
+  label: string
+  children?: ReactNode
+  hint?: ReactNode
+  error?: string
+  layout?: 'stack' | 'inline'
+  required?: boolean
+  htmlFor?: string
+  className?: string
+  value?: never
+  onChange?: never
+  placeholder?: never
+  type?: never
+}
+
+/**
+ * 表单行。两种用法：
+ *  - 旧用法 `{label, value, onChange}`：渲染原来的 label.input（其它页面在用，DOM 不变）；
+ *  - 新用法传 children：渲染 `.ui-field`（label → control → hint/error），layout="inline"
+ *    时是"左标签 / 右控件"的设置页行。
+ */
+export function Field(props: LegacyFieldProps | BlockFieldProps) {
+  if ('value' in props) {
+    const { label, value, onChange, placeholder, type = 'text', hint } = props as LegacyFieldProps
+    return (
+      <label className="field" data-ui="field">
+        <span className="field-label">{label}</span>
+        <input
+          className="input"
+          type={type}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {hint ? <span className="field-hint">{hint}</span> : null}
+      </label>
+    )
+  }
+
+  const { label, children, hint, error, layout = 'stack', required, htmlFor, className } =
+    props as BlockFieldProps
+  const cls = ['ui-field', `ui-field--${layout}`, className ?? ''].filter(Boolean).join(' ')
+  return (
+    <div className={cls} data-ui="field">
+      <label className="ui-field-label" htmlFor={htmlFor}>
+        {required ? <span className="ui-field-req" aria-hidden="true">*</span> : null}
+        {label}
+      </label>
+      <div className="ui-field-main">
+        {children ? <div className="ui-field-control">{children}</div> : null}
+        {error ? (
+          <p className="ui-field-error" role="alert">
+            {error}
+          </p>
+        ) : hint ? (
+          <p className="ui-field-hint">{hint}</p>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** 复选框：15×15、inline-flex + gap 8、整行可点，颜色跟随 --primary。 */
+export function Checkbox({
+  checked,
+  disabled,
+  onChange,
+  label,
+  hint,
+  ariaLabel,
+  className,
+}: {
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+  label: ReactNode
+  hint?: ReactNode
+  ariaLabel?: string
+  className?: string
+}) {
+  const cls = ['ui-check', disabled ? 'is-disabled' : '', className ?? ''].filter(Boolean).join(' ')
+  return (
+    <span className="ui-check-wrap">
+      <label className={cls} data-ui="checkbox">
+      <input
+        type="checkbox"
+        className="ui-check-input"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        aria-label={ariaLabel ?? (typeof label === 'string' ? label : undefined)}
+      />
+        <span className="ui-check-body">
+          <span className="ui-check-label">{label}</span>
+          {hint ? <span className="ui-check-hint">{hint}</span> : null}
+        </span>
+      </label>
+    </span>
+  )
+}
+
+/** 分段选择器：高 32，值变化立刻回调（设置页走 prefs 防抖同步）。 */
+export function Segmented<T extends string | number | null>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+  ariaLabel?: string
 }) {
   return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      <input
-        className="input"
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {hint ? <span className="field-hint">{hint}</span> : null}
-    </label>
+    <div className="ui-seg" role="group" aria-label={ariaLabel} data-ui="segmented">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          className={o.value === value ? 'on' : ''}
+          aria-pressed={o.value === value}
+          data-ui="segmented-option"
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 页面内分组标题 + 一行说明。 */
+export function SectionTitle({
+  title,
+  desc,
+  badge,
+}: {
+  title: string
+  desc?: ReactNode
+  badge?: ReactNode
+}) {
+  return (
+    <div className="ui-section" data-ui="section-title">
+      <div className="ui-section-head">
+        <h2 className="ui-section-title">{title}</h2>
+        {badge}
+      </div>
+      {desc ? <p className="ui-section-desc">{desc}</p> : null}
+    </div>
   )
 }
 
 export function Empty({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="empty">
+    <div className="empty" data-ui="empty">
       <div className="empty-title">{title}</div>
       {hint ? <div className="empty-hint">{hint}</div> : null}
     </div>

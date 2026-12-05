@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth'
 import { ApiError, api, getToken, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
-import { Button } from '../ui'
+import { Badge, Button, Card, Checkbox, Empty, Field, Segmented, SectionTitle } from '../ui'
 import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
 import {
@@ -39,6 +39,8 @@ const COST_METHODS: [string, string][] = [
   ['duration', '按角色时长'],
 ]
 
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
+
 type TauriCore = { invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> }
 
 /** 桌面版才有 window.__TAURI__（withGlobalTauri 打开）；浏览器预览里返回 null */
@@ -47,108 +49,14 @@ function tauriCore(): TauriCore | null {
   return w.__TAURI__?.core ?? null
 }
 
-/** 设置页的一个分区：14px 粗体标题 + 12px 灰说明。 */
-function Section({
-  title,
-  desc,
-  readonly,
-  children,
-}: {
-  title: string
-  desc: string
-  readonly?: boolean
-  children: ReactNode
-}) {
-  return (
-    <section className={`settings-section${readonly ? ' is-readonly' : ''}`}>
-      <header className="settings-section-head">
-        <h2>{title}</h2>
-        <p>{desc}</p>
-      </header>
-      {children}
-    </section>
-  )
-}
-
-/** 一行两列：左边 label（可带 12px 说明），右边控件。 */
-function Row({
-  label,
-  hint,
-  block,
-  children,
-}: {
-  label: string
-  hint?: ReactNode
-  block?: boolean
-  children: ReactNode
-}) {
-  return (
-    <div className={`settings-row${block ? ' is-block' : ''}`}>
-      <dt>
-        {label}
-        {hint ? <small>{hint}</small> : null}
-      </dt>
-      <dd>{children}</dd>
-    </div>
-  )
-}
-
-/** 分段选择器：每行一个，值变化立即写 prefs（走 lib/prefs 的防抖同步）。 */
-function Segmented({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-}: {
-  value: string
-  options: { value: string; label: string }[]
-  onChange: (v: string) => void
-  ariaLabel: string
-}) {
-  return (
-    <div className="segmented" role="group" aria-label={ariaLabel}>
-      {options.map((o) => (
-        <button type="button" key={o.value} className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** 复选框：右侧单独一个 16px 方框，读屏用 aria-label。 */
-function Check({
-  checked,
-  disabled,
-  onChange,
-  ariaLabel,
-}: {
-  checked: boolean
-  disabled?: boolean
-  onChange: (v: boolean) => void
-  ariaLabel: string
-}) {
-  return (
-    <input
-      type="checkbox"
-      className="settings-checkbox"
-      checked={checked}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.checked)}
-      aria-label={ariaLabel}
-    />
-  )
-}
-
 /**
- * 设置页（0.5.1 重排）：四个分区 + 紧凑行，不再是一堆等宽大卡。
+ * 设置页（0.6.2 阶段 B 校准）：三组语义分区的组件化版本。
  *
- *   外观      —— 只影响观感（主题/字体/极简模式/订单列表怎么展示）
- *   背景与壁纸 —— 壁纸来源与玻璃参数（行内容来自 BackdropSettings）
- *   窗口与启动 —— 本机行为（关闭行为/开机自启/GPU 加速）
- *   数据      —— 导出/导入/清缓存/备份说明（店长）+ 本机设置导出导入（所有人）
- *   工作室    —— 店长专属（门店信息、营业规则、排期规则、通知、常用时间模板），
- *                非店长整区置灰只读（fieldset disabled + .is-readonly）。
+ *   工作室设置 —— 影响全店（门店信息/营业规则/排期规则/通知/常用时间模板/数据备份），店长专属；
+ *   我的设置   —— 只影响这台电脑与这个账号（外观/壁纸/窗口启动/本机数据）；
+ *   PS / LR 插件 —— 本机桥与插件安装。
+ *
+ * 所有控件来自 src/ui.tsx；页面内不再有内联样式与裸 button/checkbox。
  */
 export default function AppSettings() {
   const { theme, setTheme } = useTheme()
@@ -486,444 +394,482 @@ export default function AppSettings() {
   const autopublish = Boolean(prefs.autopublish ?? getPref('autopublish', false))
 
   return (
-    <div className="settings-stack">
+    <div className="settings-page">
       <header>
         <h1 className="page-title">设置</h1>
         <p className="page-sub">
-          前四组只影响你自己这台电脑/这个账号；最后一组「工作室」影响全店，只有店长能改。
+          分三组：工作室设置影响全店；我的设置只影响这台电脑；PS / LR 插件装在本机。改了立刻生效的会写明，不需要保存。
         </p>
       </header>
       {msg ? <div className="alert ok">{msg}</div> : null}
 
-      {/* ① 外观 */}
-      <Section title="外观" desc="主题、字体与卡片形态；改了立刻生效，不需要保存。">
-        <dl className="settings-rows">
-          <Row label="主题">
-            <Segmented
-              value={theme}
-              options={[
-                { value: 'light', label: '浅色' },
-                { value: 'dark', label: '深色' },
-              ]}
-              onChange={(v) => setTheme(v === 'dark' ? 'dark' : 'light')}
-              ariaLabel="主题"
-            />
-          </Row>
-          <Row
-            label="字体"
-            hint={FONT_OPTIONS.find((f) => f.value === appearance.font)?.sample}
-          >
-            <Segmented
-              value={appearance.font}
-              options={FONT_OPTIONS.map((f) => ({ value: f.value, label: f.label }))}
-              onChange={(v) => saveBackdrop({ font: v as FontChoice })}
-              ariaLabel="字体"
-            />
-          </Row>
-          <Row
-            label="极简模式"
-            hint="去掉卡片底色，只留 1px 分隔线，像一篇长文档；壁纸下正文仍落在纸面上，不会糊在壁纸里。"
-          >
-            <label className="settings-check">
-              <Check
-                checked={minimalCards}
-                onChange={(v) => patchLocalPref('minimalCards', v)}
-                ariaLabel="极简模式（去掉卡片底色，只留分隔线）"
-              />
-              极简模式（去掉卡片底色，只留分隔线）
-            </label>
-          </Row>
-          <Row label="订单列表怎么展示" hint="只影响列表页的排版，不改数据。">
-            <Segmented
-              value={viewMode}
-              options={VIEW_MODES.map(([value, label]) => ({ value, label }))}
-              onChange={(v) => void patchLocalPref('viewMode', { ...(prefs.viewMode ?? {}), orders: v })}
-              ariaLabel="订单列表怎么展示"
-            />
-          </Row>
-        </dl>
-      </Section>
-
-      {/* ② 背景与壁纸 */}
-      <Section
-        title="背景与壁纸"
-        desc="只影响你这台电脑的观感；壁纸文件只在本次打开期间有效，观感参数存到账号里。"
-      >
-        <BackdropSettings />
-      </Section>
-
-      {/* ③ 窗口与启动 */}
-      <Section title="窗口与启动" desc="本机行为，换设备要重新设置。">
-        <dl className="settings-rows">
-          <Row label="关闭主窗口时" hint="最小化到托盘后，点托盘图标可以再打开。">
-            <Segmented
-              value={closeToTray ? 'tray' : 'quit'}
-              options={[
-                { value: 'tray', label: '最小化到托盘' },
-                { value: 'quit', label: '直接退出' },
-              ]}
-              onChange={(v) => void chooseCloseBehavior(v === 'tray')}
-              ariaLabel="关闭主窗口时"
-            />
-          </Row>
-          {closeToTrayErr ? (
-            <Row label=" " block>
-              <span className="warn-hint">{closeToTrayErr}</span>
-            </Row>
-          ) : null}
-          <Row
-            label="开机自动启动"
-            hint={
-              autostart === null
-                ? '只在桌面版里可设置（浏览器预览没有这一项）。'
-                : '写进本机自启动项（Windows 注册表 Run），换设备要重新勾。'
-            }
-          >
-            <Check
-              checked={autostart ?? false}
-              disabled={autostart === null || autostartBusy}
-              onChange={(v) => void toggleAutostart(v)}
-              ariaLabel="开机自动启动"
-            />
-          </Row>
-          {autostartErr ? (
-            <Row label=" " block>
-              <span className="warn-hint">{autostartErr}</span>
-            </Row>
-          ) : null}
-          <Row
-            label="GPU 加速"
-            hint={
-              gpu === null
-                ? '只在桌面版里可设置（浏览器预览没有这一项）。'
-                : '用于动态壁纸；关掉可兼容老显卡 / 排查画面问题。改动写入本机 gpu.json，重启软件后生效。'
-            }
-          >
-            <Check
-              checked={gpu ?? false}
-              disabled={gpu === null}
-              onChange={(v) => void toggleGpu(v)}
-              ariaLabel="GPU 加速"
-            />
-          </Row>
-          {gpuMsg ? (
-            <Row label=" " block>
-              <span className="gpu-hint">{gpuMsg}</span>
-            </Row>
-          ) : null}
-        </dl>
-      </Section>
-
-      {/* ④ 数据 */}
-      <Section title="数据" desc="备份/恢复的是服务器上的业务数据；本机设置只在这台电脑上。">
-        <dl className="settings-rows">
-          <Row
-            label="导出全部数据"
-            hint={
-              isOwner
-                ? '一份 JSON（表结构 + 数据），不含照片本体。'
-                : '只有店长能导出整店数据。'
-            }
-          >
-            <Button onClick={() => void exportBackup()} disabled={!isOwner}>
-              导出全部数据
-            </Button>
-          </Row>
-          <Row label="导入备份" hint="按主键覆盖，不合并；导入前会再确认一次。">
-            <input
-              ref={backupInputRef}
-              type="file"
-              accept="application/json"
-              className="wp-file-input"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void importBackup(f)
-                e.target.value = ''
-              }}
-            />
-            <Button onClick={() => backupInputRef.current?.click()} disabled={!isOwner}>
-              选择备份文件…
-            </Button>
-          </Row>
-          <Row label="清除本机缓存" hint="只清本机登录态与设置，服务器上的订单/数据都不动（会退出登录）。">
-            <Button variant="ghost" onClick={() => clearLocalCache()}>
-              清除本机缓存
-            </Button>
-          </Row>
-          <Row label="备份说明">
-            <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
-              备份 JSON 含表结构与数据，不含照片文件；恢复按主键覆盖。本机设置（壁纸/字体/桌面行为）不走这份备份，
-              用下面的「导出本机设置」单独带走。
-            </span>
-          </Row>
-          <Row label="本机设置" hint="只在这台电脑上，换设备要自己带过去。">
-            <Button onClick={() => exportPrefs()}>导出本机设置</Button>
-            <Button onClick={() => void importPrefs()}>导入本机设置</Button>
-          </Row>
-          <Row label="设备收益怎么算" hint="只影响统计页的口径，不改账目。">
-            <Segmented
-              value={costMethod}
-              options={COST_METHODS.map(([value, label]) => ({ value, label }))}
-              onChange={(v) => patchLocalPref('costMethod', v)}
-              ariaLabel="设备收益怎么算"
-            />
-          </Row>
-          <Row label="发布与预览" hint="不勾 = 先存草稿，手动点发布。">
-            <label className="settings-check">
-              <Check
-                checked={autopublish}
-                onChange={(v) => patchLocalPref('autopublish', v)}
-                ariaLabel="小程序内容改完自动发布"
-              />
-              小程序内容改完自动发布
-            </label>
-          </Row>
-        </dl>
-        {dataMsg ? <div className="alert ok" style={{ marginTop: 10 }}>{dataMsg}</div> : null}
-      </Section>
-
-      {/* ⑤ PS / LR 插件（本机桥 + 安装） */}
-      <Section
-        title="PS / LR 插件"
-        desc="Lightroom Classic 插件只和本机 127.0.0.1 的桥通信，由桌面端代它连服务器；插件本身不联网、不保存密码。"
-      >
-        <dl className="settings-rows">
-          <Row label="本地桥" hint="桌面端开着就自动在 17321~17329 里挑一个空闲端口。" block>
-            <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
-              {bridge
-                ? bridge.running
-                  ? `运行中：127.0.0.1:${bridge.port ?? '?'}${bridge.hasToken ? '' : '（还没拿到登录凭证，重新登录一次即可）'}`
-                  : `没有运行：17321~17329 可能都被占用，重启桌面端试试。${bridge.hasToken ? '' : '当前也没有登录凭证。'}`
-                : bridgeErr
-                  ? `读取失败：${bridgeErr}`
-                  : isDesktopApp()
-                    ? '正在读取…'
-                    : '浏览器预览里没有本地桥，请在桌面端查看。'}
-            </span>
-            <Button variant="ghost" onClick={() => void refreshBridge()}>
-              刷新状态
-            </Button>
-          </Row>
-          <Row label="插件目录" hint="「文档」下这一份是安装源；LrC 里要把它添加进插件管理器。" block>
-            <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
-              {bridge?.pluginDir || '文档/qtna-bridge.lrplugin'}
-            </span>
-            <Button variant="ghost" onClick={() => void openPluginFolder()} disabled={!isDesktopApp()}>
-              打开插件目录
-            </Button>
-          </Row>
-          <Row label="安装 LrC 插件" hint="选一个目录复制一份 .lrplugin；乱选目录不影响，删掉即可。" block>
-            <Button onClick={() => void installToPickedDir()} disabled={!isDesktopApp() || pluginBusy}>
-              选择目录并安装
-            </Button>
-            <Button variant="ghost" onClick={() => void installToDocuments()} disabled={!isDesktopApp() || pluginBusy}>
-              装到「文档」
-            </Button>
-          </Row>
-          {pluginMsg ? (
-            <Row label=" " block>
-              <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
-                {pluginMsg}
-              </span>
-            </Row>
-          ) : null}
-        </dl>
-      </Section>
-
-      {/* ⑤ 工作室（店长专属） */}
-      <Section
-        title="工作室"
-        desc={isOwner ? '这些设置影响全店客户看到的内容。' : '只有店长能改；这里整区置灰只读。'}
-        readonly={!isOwner}
-      >
-        <fieldset className="settings-fieldset" disabled={!isOwner}>
+      {/* ① 工作室设置（影响全店，店长专属） */}
+      <div className="settings-group">
+        <SectionTitle
+          title="工作室设置"
+          desc={
+            isOwner
+              ? '影响全店：门店信息、营业规则、排期规则、通知、常用时间模板与数据备份；改完点最下面的「保存工作室设置」。'
+              : '只有店长能改；这一组现在是只读。'
+          }
+          badge={isOwner ? null : <Badge tone="muted">只读</Badge>}
+        />
+        <fieldset className="settings-fieldset-plain" disabled={!isOwner}>
           {studioErr ? <div className="alert ok">{studioErr}</div> : null}
 
-          <h3 className="settings-sub-title">门店信息</h3>
-          <dl className="settings-rows">
-            <Row label="门店名称">
-              <input className="input" value={studioName} onChange={(e) => setStudioName(e.target.value)} placeholder="两小只摄影" />
-            </Row>
-            <Row label="一句话标语">
-              <input className="input" value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="记录两个人的样子" />
-            </Row>
-            <Row label="联系电话">
-              <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="用于小程序页脚展示" />
-            </Row>
-            <Row label="门店简介" block>
-              <textarea
-                className="input"
-                value={intro}
-                onChange={(e) => setIntro(e.target.value)}
-                placeholder="小程序首页展示的一段话，可换行"
-              />
-            </Row>
-          </dl>
+          <Card title="门店信息" desc="客户在小程序首页与页脚看到的名字、标语和联系方式。">
+            <div className="settings-fields">
+              <Field layout="inline" label="门店名称" htmlFor="settings-studio-name">
+                <input
+                  id="settings-studio-name"
+                  className="input"
+                  value={studioName}
+                  onChange={(e) => setStudioName(e.target.value)}
+                  placeholder="两小只摄影"
+                />
+              </Field>
+              <Field layout="inline" label="一句话标语" htmlFor="settings-studio-tagline">
+                <input
+                  id="settings-studio-tagline"
+                  className="input"
+                  value={tagline}
+                  onChange={(e) => setTagline(e.target.value)}
+                  placeholder="记录两个人的样子"
+                />
+              </Field>
+              <Field layout="inline" label="联系电话" htmlFor="settings-studio-phone" hint="显示在小程序页脚。">
+                <input
+                  id="settings-studio-phone"
+                  className="input"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="17333537970"
+                />
+              </Field>
+              <Field layout="inline" label="门店简介" hint="小程序首页展示的一段话，可换行。">
+                <textarea
+                  className="input"
+                  value={intro}
+                  onChange={(e) => setIntro(e.target.value)}
+                  
+                />
+              </Field>
+            </div>
+          </Card>
 
-          <h3 className="settings-sub-title">营业规则</h3>
-          <dl className="settings-rows">
-            <Row label="营业时间" hint="格式 HH:MM-HH:MM">
-              <input className="input" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="09:00-19:00" />
-            </Row>
-            <Row label="定金比例（%）" hint="下单时先付的比例">
-              <input
-                className="input"
-                type="number"
-                value={String(deposit)}
-                onChange={(e) => setDeposit(Number(e.target.value))}
-              />
-            </Row>
-          </dl>
+          <Card title="营业规则">
+            <div className="settings-fields">
+              <Field layout="inline" label="营业时间" hint="格式 HH:MM-HH:MM">
+                <input
+                  className="input"
+                  value={hours}
+                  onChange={(e) => setHours(e.target.value)}
+                  placeholder="09:00-19:00"
+                />
+              </Field>
+              <Field layout="inline" label="定金比例（%）" hint="下单时先付的比例。">
+                <input
+                  className="input settings-num"
+                  type="number"
+                  value={String(deposit)}
+                  onChange={(e) => setDeposit(Number(e.target.value))}
+                />
+              </Field>
+            </div>
+          </Card>
 
-          <h3 className="settings-sub-title">排期规则</h3>
-          <dl className="settings-rows">
-            <Row label="默认拍摄时长（分钟）" hint="时长决定客户能选哪些时段：一档 120 分钟，一天 9 小时就只放得下 3 档。">
-              <input
-                className="input"
-                type="number"
-                value={String(duration)}
-                onChange={(e) => setDuration(Number(e.target.value))}
-              />
-            </Row>
-            <Row label="最短可售时长（分钟）">
-              <input
-                className="input"
-                type="number"
-                value={String(minSellable)}
-                onChange={(e) => setMinSellable(Number(e.target.value))}
-              />
-            </Row>
-            <Row label="固定闭店日" block>
-              <div className="perm-grid">
-                {['日', '一', '二', '三', '四', '五', '六'].map((d, i) => (
-                  <label key={d} className="perm-item">
-                    <input
-                      type="checkbox"
+          <Card title="排期规则" desc="时长决定客户能选哪些时段；闭店日不接单。">
+            <div className="settings-fields">
+              <Field
+                layout="inline"
+                label="默认拍摄时长（分钟）"
+                hint="一档 120 分钟时，一天 9 小时只放得下 3 档。"
+              >
+                <input
+                  className="input settings-num"
+                  type="number"
+                  value={String(duration)}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                />
+              </Field>
+              <Field layout="inline" label="最短可售时长（分钟）">
+                <input
+                  className="input settings-num"
+                  type="number"
+                  value={String(minSellable)}
+                  onChange={(e) => setMinSellable(Number(e.target.value))}
+                />
+              </Field>
+              <Field layout="inline" label="固定闭店日" hint="勾选的星期不接单，客户看不到可约时段。">
+                <div className="settings-checks">
+                  {WEEKDAYS.map((d, i) => (
+                    <Checkbox
+                      key={d}
                       checked={closedDays.includes(i)}
-                      onChange={(e) =>
-                        setClosedDays((prev) => (e.target.checked ? [...prev, i] : prev.filter((x) => x !== i)))
+                      label={`周${d}`}
+                      onChange={(checked) =>
+                        setClosedDays((prev) =>
+                          checked ? [...prev, i] : prev.filter((x) => x !== i),
+                        )
                       }
                     />
-                    周{d}
-                  </label>
+                  ))}
+                </div>
+              </Field>
+            </div>
+          </Card>
+
+          <Card title="通知" desc="给客户发订阅消息；内容由小程序模板决定。">
+            <div className="settings-fields">
+              <div className="settings-check-line">
+                <Checkbox
+                  checked={notifyRetouch}
+                  onChange={setNotifyRetouch}
+                  label="试修图上传后通知客户"
+                  hint="上传试修图后给客户发一条订阅消息。"
+                />
+              </div>
+              <div className="settings-check-line">
+                <Checkbox
+                  checked={notifyDeliver}
+                  onChange={setNotifyDeliver}
+                  label="完单交付后通知客户"
+                  hint="订单标记交付后给客户发一条订阅消息。"
+                />
+              </div>
+              <Field layout="inline" label="给客户的须知" hint="下单须知 / 改期规则等，展示给客户。">
+                <textarea
+                  className="input"
+                  value={notice}
+                  onChange={(e) => setNotice(e.target.value)}
+                  
+                />
+              </Field>
+            </div>
+          </Card>
+
+          <Card title="常用时间模板" desc="排期页「套用模板」从这里取；模板只规定时段起止，不影响哪天接单。">
+            {tpls.length === 0 ? (
+              <Empty title="还没有模板" hint="按下面的规则存一个，之后排期时一键套用。" />
+            ) : (
+              <div className="tpl-list">
+                {tpls.map((t) => (
+                  <div className="tpl-row" key={t.id}>
+                    <div>
+                      <b>{t.name}</b>
+                      <small>{t.windows.map((w) => `${w.start}-${w.end}`).join(' / ')}</small>
+                    </div>
+                    <Button size="md" variant="ghost" onClick={() => void removeTemplate(t.id)}>
+                      移除模板
+                    </Button>
+                  </div>
                 ))}
               </div>
-            </Row>
-          </dl>
-
-          <h3 className="settings-sub-title">通知</h3>
-          <dl className="settings-rows">
-            <Row label="试修图上传后通知客户" hint="给客户发订阅消息。">
-              <Check checked={notifyRetouch} onChange={setNotifyRetouch} ariaLabel="试修图上传后通知客户" />
-            </Row>
-            <Row label="完单交付后通知客户" hint="给客户发订阅消息。">
-              <Check checked={notifyDeliver} onChange={setNotifyDeliver} ariaLabel="完单交付后通知客户" />
-            </Row>
-            <Row label="给客户的须知" block>
-              <textarea
-                className="input"
-                value={notice}
-                onChange={(e) => setNotice(e.target.value)}
-                placeholder="下单须知/改期规则等，展示给客户"
-              />
-            </Row>
-          </dl>
-
-          <h3 className="settings-sub-title">常用时间模板</h3>
-          <p className="field-hint" style={{ margin: '0 0 8px' }}>
-            排期页里"套用模板"就是从这里取的。模板只规定时段的起点终点，不影响哪天接单。
-          </p>
-          {tpls.length === 0 ? (
-            <p className="field-hint">还没有模板。按下面的规则存一个，之后排期时一键套用。</p>
-          ) : (
-            <div className="tpl-list">
-              {tpls.map((t) => (
-                <div className="tpl-row" key={t.id}>
-                  <div>
-                    <b>{t.name}</b>
-                    <small>{t.windows.map((w) => `${w.start}-${w.end}`).join(' / ')}</small>
+            )}
+            <div className="win-list">
+              {tplRows.map((r, i) => (
+                <div className="win-row" key={i}>
+                  <input
+                    className="input sm"
+                    type="time"
+                    value={r.start}
+                    onChange={(e) => patchTplRow(i, { start: e.target.value })}
+                  />
+                  <span className="win-dash">–</span>
+                  <input
+                    className="input sm"
+                    type="time"
+                    value={r.end}
+                    onChange={(e) => patchTplRow(i, { end: e.target.value })}
+                  />
+                  <div className="win-meta">
+                    <label className="win-cap">
+                      可接
+                      <input
+                        className="input sm num"
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={r.capacity}
+                        onChange={(e) => patchTplRow(i, { capacity: Number(e.target.value) || 0 })}
+                      />
+                      单
+                    </label>
+                    <Button
+                      size="md"
+                      variant="ghost"
+                      ariaLabel="移除这段时段"
+                      onClick={() => setTplRows((rows) => rows.filter((_, j) => j !== i))}
+                    >
+                      移除时段
+                    </Button>
                   </div>
-                  <button className="link-btn" onClick={() => void removeTemplate(t.id)}>
-                    删除
-                  </button>
                 </div>
               ))}
             </div>
-          )}
-          <div className="win-list">
-            {tplRows.map((r, i) => (
-              <div className="win-row" key={i}>
-                <input
-                  className="input sm"
-                  type="time"
-                  value={r.start}
-                  onChange={(e) => patchTplRow(i, { start: e.target.value })}
-                />
-                <span className="win-dash">–</span>
-                <input
-                  className="input sm"
-                  type="time"
-                  value={r.end}
-                  onChange={(e) => patchTplRow(i, { end: e.target.value })}
-                />
-                <div className="win-meta">
-                  <label className="win-cap">
-                    可接
-                    <input
-                      className="input sm num"
-                      type="number"
-                      min={0}
-                      max={20}
-                      value={r.capacity}
-                      onChange={(e) => patchTplRow(i, { capacity: Number(e.target.value) || 0 })}
-                    />
-                    单
-                  </label>
-                  <button
-                    className="win-del"
-                    onClick={() => setTplRows((rows) => rows.filter((_, j) => j !== i))}
-                    aria-label="删除这段"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="row wrap" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
-            <Button
-              onClick={() =>
-                setTplRows((rows) => {
-                  const last = rows[rows.length - 1]
-                  const start = last ? last.end : '10:00'
-                  const [h, m] = start.split(':').map(Number)
-                  const endH = String((h + 2) % 24).padStart(2, '0')
-                  return [...rows, { start, end: `${endH}:${String(m).padStart(2, '0')}`, capacity: 1 }]
-                })
-              }
-            >
-              + 时段
-            </Button>
-            <input
-              className="input"
-              style={{ width: 220, flex: '0 0 220px' }}
-              value={tplName}
-              onChange={(e) => setTplName(e.target.value)}
-              placeholder="模板名称，如：漫展默认三段"
-            />
-            <Button variant="primary" onClick={() => void addTemplate()} disabled={!tplName.trim() || tplBusy}>
-              保存为模板
-            </Button>
-          </div>
+            <div className="settings-inline-actions">
+              <Button
+                size="md"
+                onClick={() =>
+                  setTplRows((rows) => {
+                    const last = rows[rows.length - 1]
+                    const start = last ? last.end : '10:00'
+                    const [h, m] = start.split(':').map(Number)
+                    const endH = String((h + 2) % 24).padStart(2, '0')
+                    return [...rows, { start, end: `${endH}:${String(m).padStart(2, '0')}`, capacity: 1 }]
+                  })
+                }
+              >
+                添加时段
+              </Button>
+              <input
+                className="input settings-tpl-name"
+                value={tplName}
+                onChange={(e) => setTplName(e.target.value)}
+                placeholder="模板名称，如：漫展默认三段"
+              />
+              <Button size="md" onClick={() => void addTemplate()} disabled={!tplName.trim() || tplBusy}>
+                保存为模板
+              </Button>
+            </div>
+          </Card>
 
-          <div className="settings-actions">
-            <Button onClick={() => void saveStudio()} disabled={busy || !isOwner}>
-              保存工作室设置
-            </Button>
-            {!isOwner ? <span className="field-hint">只有店长能改这一组</span> : null}
-          </div>
+          <Card title="数据备份" desc="备份/恢复的是服务器上的业务数据；本机设置另在「我的设置」里。">
+            <div className="settings-fields">
+              <Field
+                layout="inline"
+                label="导出全部数据"
+                hint={isOwner ? '一份 JSON（表结构 + 数据），不含照片本体。' : '只有店长能导出整店数据。'}
+              >
+                <Button size="md" onClick={() => void exportBackup()} disabled={!isOwner}>
+                  导出全部数据
+                </Button>
+              </Field>
+              <Field layout="inline" label="导入备份" hint="按主键覆盖，不合并；导入前会再确认一次。">
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept="application/json"
+                  className="wp-file-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) void importBackup(f)
+                    e.target.value = ''
+                  }}
+                />
+                <Button size="md" onClick={() => backupInputRef.current?.click()} disabled={!isOwner}>
+                  选择备份文件…
+                </Button>
+              </Field>
+              <Field
+                layout="inline"
+                label="备份说明"
+              >
+                <p className="ui-field-static">
+                  备份 JSON 含表结构与数据，不含照片文件；恢复按主键覆盖。本机设置（壁纸/字体/桌面行为）不走这份备份，用「我的设置 → 本机数据」里的导出单独带走。
+                </p>
+              </Field>
+            </div>
+            {dataMsg ? <div className="alert ok">{dataMsg}</div> : null}
+          </Card>
         </fieldset>
-      </Section>
+
+        <div className="settings-actions">
+          <Button size="md" variant="primary" onClick={() => void saveStudio()} disabled={busy || !isOwner}>
+            保存工作室设置
+          </Button>
+          {!isOwner ? <span className="field-hint">只有店长能改这一组</span> : null}
+        </div>
+      </div>
+
+      {/* ② 我的设置（只影响本机/本账号） */}
+      <div className="settings-group">
+        <SectionTitle title="我的设置" desc="只影响这台电脑与当前账号，换设备要重新设置。" />
+
+        <Card title="外观" desc="主题、字体与卡片形态；改了立刻生效，不需要保存。">
+          <div className="settings-fields">
+            <Field layout="inline" label="主题">
+              <Segmented
+                value={theme}
+                options={[
+                  { value: 'light', label: '浅色' },
+                  { value: 'dark', label: '深色' },
+                ]}
+                onChange={(v) => setTheme(v === 'dark' ? 'dark' : 'light')}
+                ariaLabel="主题"
+              />
+            </Field>
+            <Field
+              layout="inline"
+              label="字体"
+              hint={FONT_OPTIONS.find((f) => f.value === appearance.font)?.sample}
+            >
+              <Segmented
+                value={appearance.font}
+                options={FONT_OPTIONS.map((f) => ({ value: f.value, label: f.label }))}
+                onChange={(v) => saveBackdrop({ font: v as FontChoice })}
+                ariaLabel="字体"
+              />
+            </Field>
+            <Field layout="inline" label="订单列表怎么展示" hint="只影响列表页的排版，不改数据。">
+              <Segmented
+                value={viewMode}
+                options={VIEW_MODES.map(([value, label]) => ({ value, label }))}
+                onChange={(v) => void patchLocalPref('viewMode', { ...(prefs.viewMode ?? {}), orders: v })}
+                ariaLabel="订单列表怎么展示"
+              />
+            </Field>
+            <div className="settings-check-line">
+              <Checkbox
+                checked={minimalCards}
+                onChange={(v) => patchLocalPref('minimalCards', v)}
+                label="极简模式"
+                hint="去掉卡片底色，只留 1px 分隔线与圆角，像一篇长文档。"
+              />
+            </div>
+          </div>
+        </Card>
+
+        <Card title="背景与壁纸" desc="只影响你这台电脑的观感；壁纸文件只在本次打开期间有效，观感参数存到账号里。">
+          <BackdropSettings />
+        </Card>
+
+        <Card title="窗口与启动" desc="本机行为，换设备要重新设置。">
+          <div className="settings-fields">
+            <Field
+              layout="inline"
+              label="关闭主窗口时"
+              hint="最小化到托盘后，点托盘图标可以再打开。"
+              error={closeToTrayErr || undefined}
+            >
+              <Segmented
+                value={closeToTray ? 'tray' : 'quit'}
+                options={[
+                  { value: 'tray', label: '最小化到托盘' },
+                  { value: 'quit', label: '直接退出' },
+                ]}
+                onChange={(v) => void chooseCloseBehavior(v === 'tray')}
+                ariaLabel="关闭主窗口时"
+              />
+            </Field>
+            <div className="settings-check-line">
+              <Checkbox
+                checked={autostart ?? false}
+                disabled={autostart === null || autostartBusy}
+                onChange={(v) => void toggleAutostart(v)}
+                label="开机自动启动"
+                hint={
+                  autostart === null
+                    ? '只在桌面版里可设置（浏览器预览没有这一项）。'
+                    : '写进本机自启动项（Windows 注册表 Run），换设备要重新勾。'
+                }
+              />
+              {autostartErr ? <div className="ui-field-error">{autostartErr}</div> : null}
+            </div>
+            <div className="settings-check-line">
+              <Checkbox
+                checked={gpu ?? false}
+                disabled={gpu === null}
+                onChange={(v) => void toggleGpu(v)}
+                label="GPU 加速"
+                hint={
+                  gpu === null
+                    ? '只在桌面版里可设置（浏览器预览没有这一项）。'
+                    : '用于动态壁纸；关掉可兼容老显卡 / 排查画面问题。改动写入本机 gpu.json，重启软件后生效。'
+                }
+              />
+              {gpuMsg ? <div className="ui-field-error">{gpuMsg}</div> : null}
+            </div>
+          </div>
+        </Card>
+
+        <Card title="本机数据" desc="只在这台电脑上，换设备要自己带过去。">
+          <div className="settings-fields">
+            <Field layout="inline" label="清除本机缓存" hint="只清本机登录态与设置，服务器上的订单/数据都不动（会退出登录）。">
+              <Button size="md" variant="ghost" onClick={() => clearLocalCache()}>
+                清除本机缓存
+              </Button>
+            </Field>
+            <Field layout="inline" label="本机设置" hint="壁纸/字体/桌面行为等；换设备要自己带过去。">
+              <Button size="md" onClick={() => exportPrefs()}>
+                导出本机设置
+              </Button>
+              <Button size="md" onClick={() => void importPrefs()}>
+                导入本机设置
+              </Button>
+            </Field>
+            <Field layout="inline" label="设备收益怎么算" hint="只影响统计页的口径，不改账目。">
+              <Segmented
+                value={costMethod}
+                options={COST_METHODS.map(([value, label]) => ({ value, label }))}
+                onChange={(v) => patchLocalPref('costMethod', v)}
+                ariaLabel="设备收益怎么算"
+              />
+            </Field>
+            <div className="settings-check-line">
+              <Checkbox
+                checked={autopublish}
+                onChange={(v) => patchLocalPref('autopublish', v)}
+                label="小程序内容改完自动发布"
+                hint="不勾 = 先存草稿，手动点发布。"
+              />
+            </div>
+          </div>
+          {dataMsg ? <div className="alert ok">{dataMsg}</div> : null}
+        </Card>
+      </div>
+
+      {/* ③ PS / LR 插件（本机桥 + 安装） */}
+      <div className="settings-group">
+        <SectionTitle
+          title="PS / LR 插件"
+          desc="Lightroom Classic 插件只和本机 127.0.0.1 的桥通信，由桌面端代它连服务器；插件本身不联网、不保存密码。"
+        />
+        <Card title="插件与本地桥">
+          <div className="settings-fields">
+            <Field
+              layout="inline"
+              label="本地桥"
+              hint="桌面端开着就自动在 17321~17329 里挑一个空闲端口。"
+            >
+              <p className="ui-field-static">
+                {bridge
+                  ? bridge.running
+                    ? `运行中：127.0.0.1:${bridge.port ?? '?'}${bridge.hasToken ? '' : '（还没拿到登录凭证，重新登录一次即可）'}`
+                    : `没有运行：17321~17329 可能都被占用，重启桌面端试试。${bridge.hasToken ? '' : '当前也没有登录凭证。'}`
+                  : bridgeErr
+                    ? `读取失败：${bridgeErr}`
+                    : isDesktopApp()
+                      ? '正在读取…'
+                      : '浏览器预览里没有本地桥，请在桌面端查看。'}
+              </p>
+              <Button size="md" variant="ghost" onClick={() => void refreshBridge()}>
+                刷新状态
+              </Button>
+            </Field>
+            <Field layout="inline" label="插件目录" hint="「文档」下这一份是安装源；LrC 里要把它添加进插件管理器。">
+              <p className="ui-field-static">{bridge?.pluginDir || '文档/qtna-bridge.lrplugin'}</p>
+              <Button size="md" variant="ghost" onClick={() => void openPluginFolder()} disabled={!isDesktopApp()}>
+                打开插件目录
+              </Button>
+            </Field>
+            <Field layout="inline" label="安装 LrC 插件" hint="选一个目录复制一份 .lrplugin；乱选目录不影响，删掉即可。">
+              <Button size="md" onClick={() => void installToPickedDir()} disabled={!isDesktopApp() || pluginBusy}>
+                选择目录并安装
+              </Button>
+              <Button
+                size="md"
+                variant="ghost"
+                onClick={() => void installToDocuments()}
+                disabled={!isDesktopApp() || pluginBusy}
+              >
+                装到「文档」
+              </Button>
+            </Field>
+          </div>
+          {pluginMsg ? <p className="ui-field-hint">{pluginMsg}</p> : null}
+        </Card>
+      </div>
     </div>
   )
 }
