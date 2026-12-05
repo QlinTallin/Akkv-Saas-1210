@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.1', 'version = 0.1.1', String(m.version));
+  ok(m.version === '0.1.2', 'version = 0.1.2', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -255,51 +255,29 @@ if (!htmlRaw) {
 section('styles.css');
 const cssRaw = readText('styles.css');
 let css = '';
-let lightTokens = {};
-let darkTokens = {};
 if (!cssRaw) {
   fail('styles.css 存在', '文件缺失');
 } else {
   pass('styles.css 存在', `${Buffer.byteLength(cssRaw)} 字节`);
   css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, '');
 
-  ok(/:root\s*,\s*\n?\s*\[data-theme="light"\]\s*\{/.test(css) || /:root\s*\{/.test(css), '存在浅色主题 token 块');
-  ok(/\[data-theme="dark"\]\s*\{/.test(css), '存在深色主题 token 块');
-  ok(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/.test(css), '[hidden] 强制 display:none');
+  ok(/html,\s*body\s*\{[^}]*height:\s*100%/.test(css), '根容器 html,body 高度 100%（UXP 面板标准写法，不用 vh）');
+  ok(/\[hidden\]\s*\{[^}]*display:\s*none\s*!important/.test(css), '[hidden] 必须 display:none !important（后置 .daterow/.diag 的 display:flex 会覆盖普通 [hidden]，真机上诊断浮层与日期行会一直展开）');
   ok(/body\s*\{[^}]*overflow:\s*hidden/.test(css), '面板 body 禁止整体滚动');
-  ok(/\.app\s*\{[^}]*height:\s*100vh/.test(css), '面板根容器高度 100vh（UXP 里比 100% 可靠）');
   ok(!/@font-face/.test(css), '没有自定义字体（§8 使用宿主字体）');
   ok(/font-family:\s*"Segoe UI",\s*"Microsoft YaHei"/.test(css), '字体使用系统栈 Segoe UI / Microsoft YaHei');
+  ok(/font-size:\s*12px/.test(css) && /line-height:\s*16px/.test(css), '显式根字号 12px / 行高 16px（不继承宿主字号）');
+  ok(/box-sizing:\s*border-box/.test(css), '全局 box-sizing: border-box（宽度不再被 padding 撑破）');
+  ok(/overflow-x:\s*hidden/.test(css), '横向溢出一律裁掉（overflow-x: hidden）');
+  ok(!/\btransform\s*:/.test(css), '没有 transform（避免非整数坐标/缩放发虚）');
+  ok(/\.seg\s*\{[^}]*flex-grow:\s*1/.test(css) && /\.seg\s*\{[^}]*flex-basis:\s*0px/.test(css), '分段控件等分（flex-grow:1 + flex-basis:0px 长写）');
+  ok(/\.seg\s*\{[^}]*min-width:\s*0/.test(css), '分段控件可被压缩（min-width: 0）');
+  ok(/\.card\s*\{[^}]*min-width:\s*0/.test(css), '卡片 min-width: 0（不许撑破容器）');
+  ok(!/\bline-height:\s*1(\.\d+)?\s*[;}]/.test(css), '行高全部用整数 px（不用无单位 1.x，避免半像素行盒）');
+  ok(/\.material|\.card-needs/.test(css), '需求卡样式存在');
 
-  /* token 提取 */
-  function blockAfter(startRegex) {
-    const idx = css.search(startRegex);
-    if (idx < 0) return '';
-    const open = css.indexOf('{', idx);
-    const close = css.indexOf('}', open);
-    if (open < 0 || close < 0) return '';
-    return css.slice(open + 1, close);
-  }
-  const lightBlock = blockAfter(/:root/);
-  const darkBlock = blockAfter(/\[data-theme="dark"\]/);
-
-  function parseTokens(block) {
-    const out = {};
-    const re = /--([a-z0-9-]+)\s*:\s*([^;]+);/g;
-    let m;
-    while ((m = re.exec(block))) out[m[1]] = m[2].trim();
-    return out;
-  }
-  lightTokens = parseTokens(lightBlock);
-  darkTokens = parseTokens(darkBlock);
-  const tokenNames = ['bg', 'surface', 'surface-2', 'line', 'ink', 'ink-2', 'ink-3', 'primary', 'primary-ink', 'primary-soft', 'secondary', 'ok', 'warn', 'danger', 'shadow'];
-  const missingLight = tokenNames.filter((t) => !lightTokens[t]);
-  const missingDark = tokenNames.filter((t) => !darkTokens[t]);
-  ok(missingLight.length === 0, `浅色 token 齐全（${tokenNames.length} 个）`, missingLight.join(', ') || 'ok');
-  ok(missingDark.length === 0, `深色 token 齐全（${tokenNames.length} 个）`, missingDark.join(', ') || 'ok');
-
-  /* token 值来自规范 §1 */
-  section('规范 §1 色值一致性');
+  /* ── 主题：字面色值，不依赖 CSS 自定义属性 ───────────────────── */
+  section('主题（字面色值，无 CSS 变量）');
   const specLight = {
     bg: '#F5F6F8', surface: '#FFFFFF', 'surface-2': '#EDEFF2', line: '#D8DCE3',
     ink: '#1F2329', 'ink-2': '#4A5159', 'ink-3': '#6B7280',
@@ -312,112 +290,116 @@ if (!cssRaw) {
     primary: '#E46A90', 'primary-ink': '#2A0E18', 'primary-soft': '#3A2029',
     secondary: '#8BA0E6', ok: '#50C898', warn: '#E5A63F', danger: '#F26D82'
   };
-  const mismatch = [];
-  for (const k of Object.keys(specLight)) {
-    if ((lightTokens[k] || '').toUpperCase() !== specLight[k].toUpperCase()) mismatch.push(`light.${k}=${lightTokens[k]} ≠ ${specLight[k]}`);
-    if ((darkTokens[k] || '').toUpperCase() !== specDark[k].toUpperCase()) mismatch.push(`dark.${k}=${darkTokens[k]} ≠ ${specDark[k]}`);
-  }
-  ok(mismatch.length === 0, '两套主题 14 个色值逐项等于设计规范 §1', mismatch.join('；') || '全部一致');
+  const hexIn = new Set((css.match(/#[0-9a-fA-F]{6}\b/g) || []).map((x) => x.toUpperCase()));
+  const usedTokenNames = ['bg', 'surface', 'surface-2', 'line', 'ink', 'ink-2', 'primary', 'primary-ink', 'primary-soft', 'ok', 'warn', 'danger'];
+  const knownColors = new Set(
+    Object.values(specLight).concat(Object.values(specDark)).map((x) => x.toUpperCase())
+  );
+  const requiredColors = usedTokenNames
+    .map((k) => specLight[k]).concat(usedTokenNames.map((k) => specDark[k]))
+    .map((x) => x.toUpperCase());
+  const missingColors = [...new Set(requiredColors)].filter((c) => !hexIn.has(c));
+  ok(missingColors.length === 0, `设计实际使用的 ${new Set(requiredColors).size} 个语义色在两套主题里都出现`, missingColors.length ? '缺：' + missingColors.join(', ') : '齐全');
+  warn('规范色板里未使用的 2 个颜色（有意为之）', 'ink-3 #6B7280 / secondary #44527F（深色 #8C8C8C / #8BA0E6）不参与正文与状态：ink-3 对 surface 仅 4.83:1、对 surface-2 4.20:1，按 §7 不作正文色');
+  const strayColors = [...hexIn].filter((c) => !knownColors.has(c));
+  ok(strayColors.length === 0, '没有规范外的硬编码颜色', strayColors.length ? strayColors.join(', ') : '0 处');
+  ok(!/var\(--/.test(css), '完全不使用 CSS 自定义属性（真机 var() 解析失败会让整条声明失效 → 卡片背景/描边消失）');
+  const darkOverrides = (css.match(/\[data-theme="dark"\]/g) || []).length;
+  ok(darkOverrides >= 30, `深色主题逐条覆盖（${darkOverrides} 处选择器）`, String(darkOverrides));
 
-  /* 颜色只用 token：token 块以外不许出现 hex */
-  section('styles.css · 颜色与变量');
-  function maskBlocks(text, blocks) {
-    let out = text;
-    for (const b of blocks) {
-      if (!b) continue;
-      const start = out.indexOf(b);
-      if (start >= 0) out = out.slice(0, start) + ' '.repeat(b.length) + out.slice(start + b.length);
-    }
-    return out;
-  }
-  const masked = maskBlocks(css, [lightBlock, darkBlock]);
-  const hexOutside = masked.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
-  ok(hexOutside.length === 0, 'token 块之外没有硬编码十六进制颜色', hexOutside.length ? hexOutside.join(', ') : '0 处');
-  const rgbOutside = masked.match(/\b(rgb|rgba|hsl|hsla)\s*\(/g) || [];
-  ok(rgbOutside.length === 0, 'token 块之外没有硬编码 rgb()/rgba()', rgbOutside.length ? rgbOutside.join(', ') : '0 处');
-
-  const defined = new Set(Object.keys(lightTokens).concat(Object.keys(darkTokens)));
-  const usedVars = new Set();
-  let vmMatch;
-  const varRe = /var\(--([a-z0-9-]+)\)/g;
-  while ((vmMatch = varRe.exec(css))) usedVars.add(vmMatch[1]);
-  const undefinedVars = [...usedVars].filter((v) => !defined.has(v));
-  ok(undefinedVars.length === 0, '所有 var() 引用都有定义', undefinedVars.length ? undefinedVars.join(', ') : `${usedVars.size} 个变量引用全部有定义`);
-  const unusedTokens = tokenNames.filter((t) => !usedVars.has(t));
-  if (unusedTokens.length) warn('定义了但未在样式中使用的 token', unusedTokens.join(', ') + '（规范色板完整性保留）');
-
-  /* 字号阶 §2 */
+  /* ── 字号 / 间距 / 圆角 ─────────────────────────────────────── */
   section('styles.css · 字号 / 间距 / 圆角');
   const fontSizes = [...css.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => parseFloat(m[1]));
   const fontAllowed = [11, 11.5, 12, 13, 15];
-  const badFonts = fontSizes.filter((s) => !fontAllowed.includes(s));
+  const badFonts = fontSizes.filter((x) => !fontAllowed.includes(x));
   ok(fontSizes.length > 0 && badFonts.length === 0, `字号只出现规范阶 11/11.5/12/13/15px（共 ${fontSizes.length} 处）`, badFonts.length ? '越界：' + badFonts.join(', ') : 'ok');
   ok(!/font-weight:\s*500/.test(css), '没有 500 字重（§2 只允许 400/600/700）');
 
-  /* 间距阶 §3 */
   const spacingAllowed = [0, 1, 2, 4, 8, 12, 16, 24, 32, 48];
   const spacingBad = [];
   for (const m of css.matchAll(/(margin|padding)(?:-(?:top|right|bottom|left))?:\s*([^;]+);/g)) {
     const nums = [...m[2].matchAll(/(-?[\d.]+)px/g)].map((x) => parseFloat(x[1]));
-    for (const n of nums) {
-      if (n === -1) continue; /* .sr-only 视觉隐藏 */
-      if (!spacingAllowed.includes(n)) spacingBad.push(`${m[1]}=${n}px`);
+    for (const x of nums) {
+      if (x === -1) continue; /* .sr-only 视觉隐藏 */
+      if (!spacingAllowed.includes(x)) spacingBad.push(`${m[1]}=${x}px`);
     }
   }
   ok(spacingBad.length === 0, 'margin/padding 使用 4 的倍数（含 1px 发丝线 / 2px 徽标内边距）', spacingBad.length ? spacingBad.join('；') : 'ok');
 
-  /* 圆角：只允许 sm4 / md8 / lg12 / full(9-999) */
   const radii = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((m) => m[1].trim());
   const badRadius = radii.filter((r) => {
     const n = parseFloat(r);
-    return !(n === 0 || n === 3 || n === 4 || n === 8 || n === 12 || n >= 9);
+    return !(n === 0 || n === 3 || n === 4 || n === 6 || n === 8 || n === 12 || n >= 9);
   });
-  ok(radii.length > 0, `圆角取 sm4 / md8 / lg12 / 胶囊（${radii.length} 处）`, badRadius.length ? '越界：' + badRadius.join(', ') : 'ok');
+  ok(radii.length > 0, `圆角取 0/3/4/6/8/12/胶囊（${radii.length} 处）`, badRadius.length ? '越界：' + badRadius.join(', ') : 'ok');
 
-  /* UXP 不支持的 CSS */
-  section('UXP 兼容性（静态）');
-  const hardUnsupported = [
-    { re: /display:\s*grid/, label: 'display: grid' },
-    { re: /(^|\s)gap:\s/, label: 'gap' },
-    { re: /grid-template/, label: 'grid-template' },
-    { re: /@keyframes/, label: '@keyframes' },
-    { re: /animation\s*:/, label: 'animation' },
-    { re: /transition\s*:/, label: 'transition' },
-    { re: /text-transform\s*:/, label: 'text-transform' },
-    { re: /(^|\s)font:\s/, label: 'font 简写' },
-    { re: /currentColor/, label: 'currentColor' },
-    { re: /position:\s*sticky/, label: 'position: sticky' },
-    { re: /backdrop-filter/, label: 'backdrop-filter' },
-    { re: /::before|::after/, label: '::before/::after 伪元素' }
+  /* ── uxp-css-lint：UXP 不支持写法（styles.css + inline style 全扫） ── */
+  section('uxp-css-lint（UXP 不支持写法静态断言）');
+  const lintTargets = [
+    { name: 'styles.css', text: css },
+    {
+      name: 'main.js inline style',
+      text: (jsRawForLint().match(/style\.[a-zA-Z]+\s*=\s*['"][^'"]*['"]/g) || []).join('\n') +
+        '\n' + (jsRawForLint().match(/style="[^"]*"/g) || []).join('\n')
+    },
+    { name: 'index.html inline style', text: (readText('index.html') || '').match(/style="[^"]*"/g) ? (readText('index.html').match(/style="[^"]*"/g) || []).join('\n') : '' }
   ];
-  const hitUnsupported = hardUnsupported.filter((u) => u.re.test(css)).map((u) => u.label);
-  ok(hitUnsupported.length === 0, '未使用 UXP 不支持的硬性 CSS 特性', hitUnsupported.length ? hitUnsupported.join(', ') : 'ok（gap 用 margin 代替、无动画/无 grid）');
-
-  /* 0.1.1：防溢出 / 整数行高 / 无 transform */
-  ok(/box-sizing:\s*border-box/.test(css), '全局 box-sizing: border-box（宽度不再被 padding 撑破）');
-  ok(/overflow-x:\s*hidden/.test(css), '横向溢出一律裁掉（overflow-x: hidden）');
-  ok(!/\btransform\s*:/.test(css), '没有 transform（避免非整数坐标/缩放发虚）');
-  const halfPx = [...css.matchAll(/([a-z-]+)\s*:\s*([^;]+);/g)]
-    .filter((m) => m[1] !== 'font-size' && /\d+\.5px/.test(m[2]))
-    .map((m) => `${m[1]}: ${m[2].trim()}`);
-  ok(halfPx.length === 0, '没有 0.5px 半整数尺寸（字号阶 11.5px 除外）', halfPx.length ? halfPx.join('；') : 'ok');
-  ok(/\.seg\s*\{[^}]*flex:\s*1 1 0/.test(css), '分段控件等分（.seg flex: 1 1 0）');
-  ok(/\.seg\s*\{[^}]*min-width:\s*0/.test(css), '分段控件可被压缩（min-width: 0）');
-  ok(/\.card\s*\{[^}]*min-width:\s*0/.test(css), '卡片 min-width: 0（不许撑破容器）');
-  ok(!/line-height:\s*1(\.\d+)?\s*[;}]/.test(css), '行高全部用整数 px（不用无单位 1.x，避免半像素行盒）');
-  ok(/@media \(max-width: 270px\)/.test(css), '240px 极窄面板有专门媒体查询');
-  ok(/\.diagpre\s*\{[^}]*white-space:\s*pre-wrap/.test(css), '诊断输出可换行（pre-wrap，不产生横向滚动）');
-
-  const softUnsupported = [];
-  if (/box-shadow\s*:/.test(css)) softUnsupported.push('box-shadow');
-  if (/outline-offset/.test(css)) softUnsupported.push('outline-offset');
-  if (softUnsupported.length) {
-    warn(
-      'UXP 不保证支持的增强属性（已做降级）',
-      softUnsupported.join(', ') + '：卡片同时有 1px 描边保证层次；焦点另有边框色变化兜底。桌面浏览器预览正常。'
-    );
+  /* jsRawForLint：main.js 在下面的 section 才读，这里独立读一次避免顺序耦合 */
+  function jsRawForLint() {
+    try { return readFileSync(join(panelDir, 'main.js'), 'utf8'); } catch (e) { return ''; }
   }
-  ok(!/box-shadow:\s*0 2px/.test(css), '不使用更重的拟物阴影（§8 面板克制）');
+  const UXP_LINT_RULES = [
+    { re: /\b(?:clamp|min|max)\s*\(/, label: 'clamp()/min()/max()', consequence: '函数值不受支持 → 整条声明被丢弃 → width/height 回 auto → 元素撑满或按钮变椭圆' },
+    { re: /\bcalc\s*\(/, label: 'calc()', consequence: '计算值被丢弃 → 高度回 auto → 卡片堆叠/越界' },
+    { re: /(^|\s)gap\s*:/, label: 'gap', consequence: '间距声明失效 → 子元素贴在一起（本实现全用 margin）' },
+    { re: /aspect-ratio\s*:/, label: 'aspect-ratio', consequence: '失效 → 高度由内容决定，比例丢失' },
+    { re: /:has\s*\(/, label: ':has()', consequence: '选择器整条无效 → 对应规则全部不生效' },
+    { re: /(^|\s)inset\s*:/, label: 'inset', consequence: '定位简写失效 → 浮层不会铺满' },
+    { re: /box-shadow\s*:/, label: 'box-shadow', consequence: '阴影不渲染（本实现改用 1px 描边分层）' },
+    { re: /backdrop-filter\s*:/, label: 'backdrop-filter', consequence: '不支持，毛玻璃效果丢失' },
+    { re: /\d+(?:\.\d+)?(?:rem|em)\b/, label: 'rem / em 相对单位', consequence: '相对单位按根字号或宿主字号解析 → 字号/尺寸被整体放大（真机字号过大的嫌疑来源之一）' },
+    { re: /\d+(?:\.\d+)?(?:vh|vw|vmin|vmax)\b/, label: 'vh / vw 视口单位', consequence: '视口单位失效 → 高度回 auto → 面板内容堆叠' },
+    { re: /var\s*\(\s*--/, label: 'CSS 自定义属性 var(--x)', consequence: '若真机不支持自定义属性，整条声明（含 background/border）失效 → 卡片"消失"' },
+    { re: /\btransform\s*:/, label: 'transform', consequence: '变换不生效或非整数坐标发虚/锯齿' },
+    { re: /position\s*:\s*sticky/, label: 'position: sticky', consequence: '失效 → 退化为 static' },
+    { re: /display\s*:\s*grid|grid-template/, label: 'CSS Grid', consequence: '不支持 → 布局退化为块级流' },
+    { re: /@keyframes|animation\s*:|transition\s*:/, label: '动画 / 过渡', consequence: '不生效（状态切换无动画）' },
+    { re: /border-radius\s*:\s*50%/, label: 'border-radius: 50%', consequence: '非正方形容器会变成椭圆（图标按钮变椭圆的经典原因）' },
+    { re: /(^|\s)flex\s*:/, label: 'flex 简写', consequence: '简写若解析失败则 flex-grow/shrink/basis 全部失效 → 图标按钮被容器拉伸变椭圆（本实现改长写）' },
+    { re: /(^|\s)font\s*:\s/, label: 'font 简写', consequence: '解析失败则字号/行高/字体全部丢失，回退宿主默认（字号变大）' },
+    { re: /text-transform\s*:|currentColor/, label: 'text-transform / currentColor', consequence: '不支持或解析不一致' },
+    { re: /::before|::after/, label: '::before / ::after 伪元素', consequence: '伪元素不支持 → 装饰内容不出现' },
+    { re: /height\s*:\s*(?!100%\s*[;}])[\d.]+%/, label: '百分比高度（100% 根高度除外）', consequence: 'UXP 面板里百分比高度不可靠 → 回 auto → 布局塌陷（改用 JS 分配整数 px）' },
+    { re: /@media/, label: '@media 媒体查询', consequence: '各 UXP 版本支持不一，面板尺寸变化不保证触发（本实现零媒体查询，靠 flex + JS）' }
+  ];
+  const lintHits = [];
+  for (const rule of UXP_LINT_RULES) {
+    for (const target of lintTargets) {
+      const m = target.text.match(rule.re);
+      if (m) {
+        lintHits.push({ where: target.name, label: rule.label, consequence: rule.consequence });
+        results.push({ section: 'uxp-css-lint', type: 'fail', name: `${target.name} 出现禁用写法：${rule.label}`, detail: rule.consequence });
+        break;
+      }
+    }
+  }
+  ok(lintHits.length === 0, `styles.css / inline style 无 UXP 不支持写法（禁用清单 ${UXP_LINT_RULES.length} 类）`, lintHits.length ? lintHits.map((h) => `${h.label}@${h.where}`).join('；') : `静态消除 ${UXP_LINT_RULES.length} 类不受支持的写法`);
+  results.push({
+    section: 'uxp-css-lint',
+    type: 'pass',
+    name: '「禁用写法 → UXP 后果」映射表（供真机复核对照）',
+    detail: UXP_LINT_RULES.map((r) => r.label + ' → ' + r.consequence).join(' ｜ ')
+  });
+
+  /* ── 品牌区 / 图标按钮 / 浮层的硬性结构断言 ─────────────────── */
+  section('UXP 关键结构断言（品牌行 / 图标按钮 / 诊断浮层）');
+  ok(/\.brandbar\s*\{[^}]*display:\s*flex/.test(css) && /\.brandbar\s*\{[^}]*align-items:\s*center/.test(css) && /\.brandbar\s*\{[^}]*white-space|\.brandname\s*\{[^}]*white-space:\s*nowrap/.test(css), '品牌行 flex + 居中，品牌名 nowrap（防竖排）');
+  ok(/\.brandtext\s*\{[^}]*flex-basis:\s*\d+px/.test(css), '品牌文字块给出显式 flex-basis（不靠内容撑开）');
+  ok(/\.brandmark\s*\{[^}]*flex-grow:\s*0/.test(css) && /\.brandmark\s*\{[^}]*flex-basis:\s*30px/.test(css), '品牌方块固定 30px（flex-grow:0 / flex-basis:30px）');
+  ok(/\.iconbtn\s*\{[^}]*width:\s*24px/.test(css) && /\.iconbtn\s*\{[^}]*height:\s*24px/.test(css) && /\.iconbtn\s*\{[^}]*flex-basis:\s*24px/.test(css), '图标按钮写死 24×24 + flex-basis:24px（防拉伸成椭圆）');
+  ok(/\.iconbtn\s*\{[^}]*border-radius:\s*6px/.test(css), '图标按钮圆角 6px（非 50%）');
+  ok(/\.main\s*\{[^}]*position:\s*relative/.test(css) && /\.diag\s*\{[^}]*position:\s*absolute/.test(css), '诊断浮层用 absolute 铺满 main（不挤压卡片，也不依赖 flex 高度）');
+  ok(!/\.seg[^{]*\{[^}]*width:\s*\d+px/.test(css), '分段按钮不写死宽度（等分 + min-width:0 + 省略号）');
 }
 
 /* ---------------- main.js ---------------- */
@@ -465,7 +447,7 @@ if (!jsRaw) {
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.1'/.test(jsRaw), '面板版本 0.1.1');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.2'/.test(jsRaw), '面板版本 0.1.2');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -479,6 +461,10 @@ if (!jsRaw) {
   ok(/http_blocked/.test(jsRaw), '三种请求都被 http 拦截时给出专门错误与说明');
   ok(/function applyLayout/.test(jsRaw) && /style\.height\s*=\s*\w+H\s*\+\s*'px'/.test(jsRaw), '滚动卡高度按整数像素分配（applyLayout）');
   ok(/fractionalRects/.test(jsRaw), '运行时自检统计非整数像素布局');
+  ok(!/\.style\.flex\s*=/.test(jsRaw), 'JS 不写 style.flex 简写（UXP 解析失败会拉伸图标按钮）');
+  ok(/style\.flexGrow\s*=/.test(jsRaw) && /style\.flexBasis\s*=/.test(jsRaw), 'JS 用 flexGrow/flexShrink/flexBasis 长写');
+  ok(/compat\.iconSizes/.test(jsRaw) && /品牌名被换行/.test(jsRaw), '运行时自检会量品牌名/图标按钮尺寸并报出真机兼容问题');
+  ok(/panelWidth|appWidth/.test(jsRaw), '运行时自检记录面板实测宽度（真机 320/240 复核）');
 }
 
 /* ---------------- 对比度 ---------------- */
@@ -525,11 +511,23 @@ const nonTextPairs = [
   ['secondary', 'surface', '次色（备用）']
 ];
 
+const PALETTE_HEX = {
+  light: {
+    ink: '#1F2329', 'ink-2': '#4A5159', 'primary-ink': '#FFFFFF', primary: '#B8436A',
+    surface: '#FFFFFF', 'surface-2': '#EDEFF2', 'primary-soft': '#F7E9EE',
+    ok: '#1F7A57', warn: '#A96A15', danger: '#C2354B', secondary: '#44527F', bg: '#F5F6F8'
+  },
+  dark: {
+    ink: '#E8E8E8', 'ink-2': '#B4B4B4', 'primary-ink': '#2A0E18', primary: '#E46A90',
+    surface: '#2A2A2A', 'surface-2': '#333333', 'primary-soft': '#3A2029',
+    ok: '#50C898', warn: '#E5A63F', danger: '#F26D82', secondary: '#8BA0E6', bg: '#232323'
+  }
+};
+
 const contrastRows = [];
 const contrastFailures = [];
 for (const theme of ['light', 'dark']) {
-  const t = theme === 'light' ? lightTokens : darkTokens;
-  if (!t.ink) continue;
+  const t = PALETTE_HEX[theme];
   for (const [fg, bg, use] of textPairs) {
     const r = contrast(t[fg], t[bg]);
     const passVal = r >= 4.5;
@@ -599,7 +597,7 @@ if (jsonOut) {
     generatedAt: new Date().toISOString(),
     summary: { pass: passes.length, fail: failures.length, warn: warnings.length },
     contrast: contrastRows,
-    tokens: { light: lightTokens, dark: darkTokens },
+    palette: PALETTE_HEX,
     results
   };
   writeFileSync(jsonOut, JSON.stringify(report, null, 2), 'utf8');

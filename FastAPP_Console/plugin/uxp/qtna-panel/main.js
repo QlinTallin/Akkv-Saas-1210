@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.1';
+  var PANEL_VERSION = '0.1.2';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
@@ -1052,6 +1052,21 @@
       '<div class="emptydesc">' + esc(text) + ' 点右上角刷新再试。</div></div>';
   }
 
+  /* 需求列表默认滚到最新一条，但把顶部对齐到消息边界，避免露出半行文字 */
+  function scrollToLatestBox(box) {
+    if (!box || !box.scrollHeight) return;
+    box.scrollTop = box.scrollHeight;
+    var boxRect = box.getBoundingClientRect();
+    var msgs = box.querySelectorAll('.msg');
+    for (var i = 0; i < msgs.length; i++) {
+      var r = msgs[i].getBoundingClientRect();
+      if (r.bottom > boxRect.top + 1) {
+        box.scrollTop = box.scrollTop + Math.round(r.top - boxRect.top);
+        break;
+      }
+    }
+  }
+
   function renderNeeds() {
     var box = $('needsList');
     var metaEl = $('needsMeta');
@@ -1078,7 +1093,7 @@
         html += renderMessage(data.messages[i], o);
       }
       box.innerHTML = html;
-      if (box.scrollHeight) box.scrollTop = box.scrollHeight;
+      scrollToLatestBox(box);
       return;
     }
 
@@ -1089,7 +1104,7 @@
         out += renderMessage(data.items[k].m, data.items[k].order);
       }
       box.innerHTML = out;
-      if (box.scrollHeight) box.scrollTop = box.scrollHeight;
+      scrollToLatestBox(box);
       return;
     }
 
@@ -1277,6 +1292,33 @@
       var mt = parseFloat(getComputedStyle(needsEl).marginTop);
       if (mt >= 0) gap = mt;
     } catch (e) {}
+    /* 0.1.2：不再用 @media（UXP 各版本媒体查询支持不一），改为 JS 按可用高度切紧凑态。
+       400px 高的最小面板下，隐藏文档尺寸/匹配副行，避免卡片被挤爆。 */
+    var compact = contentH <= 520;
+    var tight = contentH <= 340;
+    var dimEl = document.querySelector('.docdim');
+    var subEl = document.querySelector('.matchsub');
+    var hintEl = document.querySelector('.matchhint');
+    var matchEl = $('docMatch');
+    if (dimEl) dimEl.style.display = compact ? 'none' : '';
+    if (subEl) subEl.style.display = compact ? 'none' : '';
+    if (hintEl) hintEl.style.display = compact ? 'none' : '';
+    /* 极矮面板（240/300×400 档）再收起匹配明细，只保留文件名；
+       匹配结论仍写在 #docMeta（「已匹配」「未匹配」），信息不丢。 */
+    if (matchEl) matchEl.style.display = tight ? 'none' : '';
+    /* 400px 高的最小面板：卡片内边距 12→8、标题下间距 8→4，把空间让给两张滚动列表 */
+    var cardEls = [docEl, needsEl, ordersEl];
+    for (var ce = 0; ce < cardEls.length; ce++) {
+      if (cardEls[ce]) cardEls[ce].style.padding = tight ? '8px' : '';
+    }
+    var cardheads = document.querySelectorAll('.cardhead');
+    for (var ch = 0; ch < cardheads.length; ch++) {
+      cardheads[ch].style.marginBottom = tight ? '4px' : '';
+    }
+    /* 紧凑态要允许卡片高度小于设计稿的 min-height，否则内联 px 会被 min-height 顶住越界 */
+    needsEl.style.minHeight = compact ? '0px' : '';
+    ordersEl.style.minHeight = compact ? '0px' : '';
+
     var docH = Math.ceil(docEl.getBoundingClientRect().height);
     var extraH = 0;
     var extras = [$('notice')]; /* 诊断浮层绝对定位，不占布局 */
@@ -1290,21 +1332,31 @@
       extraH += Math.ceil(mt2 + el.getBoundingClientRect().height);
     }
     var avail = contentH - docH - gap - gap - extraH;
-    var minNeeds = contentH <= 520 ? 56 : 88;
-    var minOrders = contentH <= 520 ? 48 : 72;
+    var minNeeds = compact ? 56 : 88;
+    var minOrders = compact ? 48 : 72;
+    var needsH, ordersH;
     if (avail < minNeeds + minOrders) {
-      needsEl.style.height = '';
-      ordersEl.style.height = '';
-      return;
+      /* 空间连最小值都不够：宁可两张卡各留一条可视行 + 内部滚动，也绝不让卡片越界。 */
+      needsH = Math.max(24, Math.round(avail * 0.55));
+      ordersH = Math.max(20, avail - needsH);
+      if (needsH + ordersH > avail) {
+        needsH = Math.max(20, Math.round(avail * 0.5));
+        ordersH = Math.max(20, avail - needsH);
+      }
+    } else {
+      needsH = Math.round(avail * 0.55);
+      if (needsH < minNeeds) needsH = minNeeds;
+      if (needsH > avail - minOrders) needsH = avail - minOrders;
+      ordersH = avail - needsH;
     }
-    var needsH = Math.round(avail * 0.55);
-    if (needsH < minNeeds) needsH = minNeeds;
-    if (needsH > avail - minOrders) needsH = avail - minOrders;
-    var ordersH = avail - needsH;
     needsEl.style.height = needsH + 'px';
     ordersEl.style.height = ordersH + 'px';
-    needsEl.style.flex = '0 0 auto';
-    ordersEl.style.flex = '0 0 auto';
+    needsEl.style.flexGrow = '0';
+    needsEl.style.flexShrink = '0';
+    needsEl.style.flexBasis = 'auto';
+    ordersEl.style.flexGrow = '0';
+    ordersEl.style.flexShrink = '0';
+    ordersEl.style.flexBasis = 'auto';
 
     /* 第二遍：文档卡/提示条可能在本函数取过尺寸之后才变高（例如 #docMatch 刚显示），
        所以用真实边界再验一次，把溢出量从两张滚动卡里收回来，保证永不裁切。 */
@@ -1898,18 +1950,30 @@
   function runSelfCheck() {
     var issues = [];
     var warnings = [];
+    var i;
     var root = document.documentElement;
     var cs = null;
     try {
       cs = getComputedStyle(root);
     } catch (e) {}
 
-    var tokenNames = ['bg', 'surface', 'surface-2', 'line', 'ink', 'ink-2', 'ink-3', 'primary', 'primary-ink', 'primary-soft', 'secondary', 'ok', 'warn', 'danger'];
-    var tokens = {};
-    for (var i = 0; i < tokenNames.length; i++) {
-      if (!cs) break;
-      tokens[tokenNames[i]] = String(cs.getPropertyValue('--' + tokenNames[i]) || '').trim();
-    }
+    /* 0.1.2 起样式不再使用 CSS 自定义属性（真机 var() 解析失败会让声明整条失效），
+       对比度自检直接读与 styles.css 一致的语义色常量。 */
+    var PALETTE = {
+      light: {
+        bg: '#F5F6F8', surface: '#FFFFFF', 'surface-2': '#EDEFF2', line: '#D8DCE3',
+        ink: '#1F2329', 'ink-2': '#4A5159', 'ink-3': '#6B7280',
+        primary: '#B8436A', 'primary-ink': '#FFFFFF', 'primary-soft': '#F7E9EE',
+        secondary: '#44527F', ok: '#1F7A57', warn: '#A96A15', danger: '#C2354B'
+      },
+      dark: {
+        bg: '#232323', surface: '#2A2A2A', 'surface-2': '#333333', line: '#3A3A3A',
+        ink: '#E8E8E8', 'ink-2': '#B4B4B4', 'ink-3': '#8C8C8C',
+        primary: '#E46A90', 'primary-ink': '#2A0E18', 'primary-soft': '#3A2029',
+        secondary: '#8BA0E6', ok: '#50C898', warn: '#E5A63F', danger: '#F26D82'
+      }
+    };
+    var tokens = state.theme === 'dark' ? PALETTE.dark : PALETTE.light;
 
     var contrastPairs = [
       ['ink', 'surface', 4.5, '正文/卡片'],
@@ -1972,7 +2036,8 @@
         clientHeight: needsEl.clientHeight || 0
       };
       if (needsEl.scrollWidth > needsEl.clientWidth + 1) issues.push('需求区横向溢出');
-      if (needsEl.clientHeight < 40) issues.push('需求区可视高度不足 ' + needsEl.clientHeight + 'px');
+      var minNeedsH = vh < 520 ? 24 : 40;
+      if (needsEl.clientHeight < minNeedsH) issues.push('需求区可视高度不足 ' + needsEl.clientHeight + 'px（阈值 ' + minNeedsH + '）');
     }
     if (orderEl) {
       layout.orders = {
@@ -1982,6 +2047,8 @@
         clientHeight: orderEl.clientHeight || 0
       };
       if (orderEl.scrollWidth > orderEl.clientWidth + 1) issues.push('订单区横向溢出');
+      var minOrdersH = vh < 520 ? 16 : 24;
+      if (orderEl.clientHeight < minOrdersH) issues.push('订单区可视高度不足 ' + orderEl.clientHeight + 'px（阈值 ' + minOrdersH + '）');
     }
     var cards = ['docCard', 'needsCard', 'ordersCard'];
     var maxBottom = 0;
@@ -2074,6 +2141,49 @@
       issues.push('底部状态行文案不对：' + statusText);
     }
 
+    /* UXP 兼容性实测：真机若对 white-space/flex-basis/width 解析失败，
+       这里会直接量出「品牌名竖排」「图标按钮变椭圆」「卡片高度为 0」。 */
+    var compat = {
+      brandNameHeight: 0, brandNameWidth: 0,
+      iconSizes: [], cardHeights: [],
+      appWidth: 0, mainWidth: 0, bodyFontSize: 0
+    };
+    var bn = document.querySelector('.brandname');
+    if (bn) {
+      var bnr = bn.getBoundingClientRect();
+      compat.brandNameHeight = Math.round(bnr.height);
+      compat.brandNameWidth = Math.round(bnr.width);
+    }
+    if (compat.brandNameHeight > 20) {
+      issues.push('品牌名被换行/竖排（.brandname 高 ' + compat.brandNameHeight + 'px，应 ≤20px）：UXP 未应用 white-space:nowrap 或 flex-basis');
+    }
+    var icons = document.querySelectorAll('.iconbtn');
+    for (var ic = 0; ic < icons.length; ic++) {
+      var ir = icons[ic].getBoundingClientRect();
+      compat.iconSizes.push(Math.round(ir.width) + 'x' + Math.round(ir.height));
+      if (Math.abs(ir.width - 24) > 1 || Math.abs(ir.height - 24) > 1) {
+        issues.push('图标按钮尺寸异常（UXP 未应用 width/flex-basis，或 flex 简写失效）：' + (icons[ic].id || 'iconbtn') + ' = ' + Math.round(ir.width) + 'x' + Math.round(ir.height));
+      }
+    }
+    var cardIds = ['docCard', 'needsCard', 'ordersCard'];
+    for (var wc = 0; wc < cardIds.length; wc++) {
+      var cel = $(cardIds[wc]);
+      var cr = cel ? cel.getBoundingClientRect() : null;
+      var chh = cr ? Math.round(cr.height) : 0;
+      var cww = cr ? Math.round(cr.width) : 0;
+      compat.cardHeights.push(cww + 'x' + chh);
+      if (!cel || chh < 20) {
+        issues.push('卡片高度异常（UXP 未应用 display/flex）：' + cardIds[wc] + ' = ' + chh + 'px');
+      }
+    }
+    var appEl = $('app');
+    var mainEl2 = $('main');
+    compat.appWidth = appEl ? Math.round(appEl.getBoundingClientRect().width) : 0;
+    compat.mainWidth = mainEl2 ? Math.round(mainEl2.getBoundingClientRect().width) : 0;
+    try {
+      compat.bodyFontSize = Math.round((parseFloat(getComputedStyle(document.body).fontSize) || 0) * 10) / 10;
+    } catch (e3) {}
+
     state.selfcheck = {
       ok: issues.length === 0,
       issues: issues,
@@ -2094,6 +2204,7 @@
         minButtonHeight: minBtn == null ? null : Math.round(minBtn * 10) / 10,
         minFontSize: minFont
       },
+      compat: compat,
       generatedAt: new Date().toISOString()
     };
 

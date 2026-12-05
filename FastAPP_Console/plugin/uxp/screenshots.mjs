@@ -21,7 +21,7 @@ import os from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.1-PS';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.2-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -296,7 +296,11 @@ async function main() {
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
         minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
-        version: sc.version === '0.1.1',
+        version: sc.version === '0.1.2',
+        compatIcons: !!(sc.compat && Array.isArray(sc.compat.iconSizes) && sc.compat.iconSizes.length === 3 && sc.compat.iconSizes.every((x) => x === '24x24')),
+        compatBrand: !!(sc.compat && sc.compat.brandNameHeight > 0 && sc.compat.brandNameHeight <= 20 && sc.compat.brandNameWidth >= 40),
+        compatCards: !!(sc.compat && Array.isArray(sc.compat.cardHeights) && sc.compat.cardHeights.length === 3 && sc.compat.cardHeights.every((x) => parseInt(x.split('x')[1], 10) > 20)),
+        compatBodyFont: !!(sc.compat && sc.compat.bodyFontSize === 12),
         segFit: (r.segRects || []).length === 4 && (r.segRects || []).every((x) => x.width >= 20 && x.right <= scene.w + 0.5),
         integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0)
       };
