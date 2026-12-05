@@ -18,10 +18,17 @@
  *   - prefers-reduced-motion 时只画一次静态文字，不跑动画；
  *   - 深色主题由 CSS 变量 --primary 切换（静态降级文字直接用它）。
  *
+ * 0.6.3：标题文字、配色、粒子数量可以在「设置 → 我的设置 → 首页粒子」里改，
+ *   存 user_prefs.particle = { text, colors: 'rainbow' | 'primary' | 'mono', count }；
+ *   组件自己订阅 prefs（setPref 后立即重渲染），也允许用 props 覆盖（设置页实时预览）。
+ *
  * 实测入口（验收脚本用）：canvas 上挂着
- *   data-mode="particles" | "static"、data-particles="3000"、data-fps="59.8"、data-dpr="2"。
+ *   data-mode="particles" | "static"、data-particles="3000"、data-colors="35"、
+ *   data-fps="59.8"、data-dpr="2"、data-tone="rainbow|primary|mono"。
  */
 import { useEffect, useRef } from 'react'
+import type { ParticleMode, ParticlePrefs } from '../api'
+import { usePrefs } from '../lib/prefs'
 
 /** 粒子数上限：验收写死 ≤3000 */
 const MAX_PARTICLES = 3000
@@ -126,8 +133,8 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${to(rgb[0])}${to(rgb[1])}${to(rgb[2])}`
 }
 
-/** 生成 5×7 个颜色：每个基础色 ±6° 均匀漂移 */
-const COLOR_BUCKETS: string[] = (() => {
+/** 全彩调色板：5×7 个颜色，每个基础色 ±6° 均匀漂移 */
+const RAINBOW_BUCKETS: string[] = (() => {
   const out: string[] = []
   for (const hex of PALETTE) {
     const { h, s, l } = hexToHsl(hex)
@@ -139,8 +146,37 @@ const COLOR_BUCKETS: string[] = (() => {
   return out
 })()
 
-export default function ParticleTitle({ text }: { text: string }) {
+const DEFAULT_TEXT = '两小只摄影'
+const MAX_TEXT_CHARS = 12
+const COUNT_MIN = 300
+const COUNT_MAX = MAX_PARTICLES
+
+function clampCount(n: number): number {
+  return Math.max(COUNT_MIN, Math.min(COUNT_MAX, Math.round(n)))
+}
+
+export default function ParticleTitle({
+  text,
+  colors,
+  count,
+  className,
+}: {
+  /** 默认文字（设置页的预览会显式传入；工作台不传则读 prefs） */
+  text?: string
+  /** 配色：rainbow 全彩色 / primary 单色（主色）/ mono 黑白 */
+  colors?: ParticleMode
+  /** 粒子数量 300–3000 */
+  count?: number
+  className?: string
+} = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  // 设置页改完立刻生效：prefs 变化会重渲染，effect 依赖跟着重算。
+  const { prefs } = usePrefs()
+  const saved = (prefs.particle ?? {}) as ParticlePrefs
+  const title = Array.from(text ?? saved.text ?? DEFAULT_TEXT).slice(0, MAX_TEXT_CHARS).join('').trim() || DEFAULT_TEXT
+  const mode: ParticleMode = colors ?? saved.colors ?? 'rainbow'
+  const maxParticles = clampCount(count ?? saved.count ?? COUNT_MAX)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -161,6 +197,9 @@ export default function ParticleTitle({ text }: { text: string }) {
     let running = false
     let destroyed = false
     let color = '#a94e66' // token-exempt: --primary 读取失败时的兜底（Canvas 需要具体色值）
+    let inkColor = '#1b2130' // token-exempt: --ink 读取失败时的兜底（Canvas 需要具体色值）
+    /** 当前配色下实际用的调色板（桶下标 → 颜色） */
+    let palette: string[] = RAINBOW_BUCKETS
     let lastTs = 0
     let fpsAt = 0
     let frames = 0
@@ -172,16 +211,33 @@ export default function ParticleTitle({ text }: { text: string }) {
     const readColor = (): void => {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim()
       if (v) color = v
+      const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()
+      if (ink) inkColor = ink
+    }
+
+    /** 按配色模式决定调色板：全彩色固定 35 色；单色/黑白都只有一种颜色（靠大小与透明度做层次） */
+    const buildPalette = (): void => {
+      readColor()
+      if (mode === 'rainbow') palette = RAINBOW_BUCKETS
+      else if (mode === 'primary') palette = [color]
+      else palette = [inkColor]
+    }
+
+    /** 主题切换后重新分桶（单色/黑白要跟着 --primary/--ink 变，全彩色不变但也无副作用） */
+    const reassignBuckets = (): void => {
+      for (const p of particles) p.bucket = Math.floor(Math.random() * palette.length)
+      makeBuckets()
+      canvas.dataset.colors = String(palette.length)
     }
 
     const drawStatic = (): void => {
       ctx.clearRect(0, 0, width, height)
-      drawText(ctx, text, width, height, fontSize, color)
+      drawText(ctx, title, width, height, fontSize, mode === 'mono' ? inkColor : color)
       canvas.dataset.mode = 'static'
     }
 
     const makeBuckets = (): void => {
-      buckets = COLOR_BUCKETS.map(() => [])
+      buckets = palette.map(() => [])
       for (const p of particles) buckets[p.bucket].push(p)
     }
 
@@ -193,7 +249,7 @@ export default function ParticleTitle({ text }: { text: string }) {
       // 字号跟着 hero 高度和可用宽度走：大屏字更大，窄屏不裁字
       fontSize = Math.max(
         40,
-        Math.min(150, Math.floor(Math.min(height * 0.78, (width * 0.92) / Math.max(1, text.length)))),
+        Math.min(150, Math.floor(Math.min(height * 0.78, (width * 0.92) / Math.max(1, title.length)))),
       )
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
@@ -206,7 +262,7 @@ export default function ParticleTitle({ text }: { text: string }) {
       off.height = height
       const octx = off.getContext('2d')
       if (!octx) return
-      drawText(octx, text, width, height, fontSize, '#fff') // token-exempt: 离屏遮罩用纯白取 alpha，非 UI 颜色
+      drawText(octx, title, width, height, fontSize, '#fff') // token-exempt: 离屏遮罩用纯白取 alpha，非 UI 颜色
       const data = octx.getImageData(0, 0, width, height).data
       const step = width * height > BIG_AREA ? 4 : SAMPLE_STEP
       const points: { x: number; y: number }[] = []
@@ -218,12 +274,12 @@ export default function ParticleTitle({ text }: { text: string }) {
         }
       }
 
-      // 超出上限时均匀抽稀：按顺序等距取，密度一致且保留边缘
+      // 超出用户设定数量时均匀抽稀：按顺序等距取，密度一致且保留边缘
       let targets = points
-      if (points.length > MAX_PARTICLES) {
+      if (points.length > maxParticles) {
         targets = []
-        const stride = points.length / MAX_PARTICLES
-        for (let i = 0; i < MAX_PARTICLES; i++) targets.push(points[Math.floor(i * stride)])
+        const stride = points.length / maxParticles
+        for (let i = 0; i < maxParticles; i++) targets.push(points[Math.floor(i * stride)])
       }
 
       const prev = particles
@@ -240,12 +296,13 @@ export default function ParticleTitle({ text }: { text: string }) {
           seed: Math.random() * Math.PI * 2,
           size: 1.9 + Math.random() * 1.0,
           alpha: 0.7 + Math.random() * 0.3,
-          bucket: Math.floor(Math.random() * COLOR_BUCKETS.length),
+          bucket: Math.floor(Math.random() * palette.length),
         }
       })
       makeBuckets()
       canvas.dataset.particles = String(particles.length)
-      canvas.dataset.colors = String(new Set(particles.map((p) => p.bucket)).size)
+      canvas.dataset.colors = String(palette.length)
+      canvas.dataset.tone = mode
     }
 
     const frame = (ts: number): void => {
@@ -290,7 +347,7 @@ export default function ParticleTitle({ text }: { text: string }) {
       for (let b = 0; b < buckets.length; b++) {
         const group = buckets[b]
         if (!group.length) continue
-        ctx.fillStyle = COLOR_BUCKETS[b]
+        ctx.fillStyle = palette[b]
         for (let i = 0; i < group.length; i++) {
           const p = group[i]
           // 呼吸：目标点始终有 ±1.2px 的缓慢漂移，静止时也不是"死"的
@@ -342,7 +399,7 @@ export default function ParticleTitle({ text }: { text: string }) {
       if (reduced) drawStatic()
     }
 
-    readColor()
+    buildPalette()
     layout()
     if (!reduced) start()
 
@@ -365,7 +422,8 @@ export default function ParticleTitle({ text }: { text: string }) {
 
     // 切深色主题时 --primary 可能变，静态文字要重画一次（彩色粒子是固定调色板，不受主题影响）
     const mo = new MutationObserver(() => {
-      readColor()
+      buildPalette()
+      reassignBuckets()
       if (reduced) drawStatic()
     })
     mo.observe(document.documentElement, {
@@ -395,11 +453,11 @@ export default function ParticleTitle({ text }: { text: string }) {
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerleave', onLeave)
     }
-  }, [text])
+  }, [title, mode, maxParticles])
 
   return (
-    <h1 className="hero-title" aria-label={text}>
-      <canvas ref={canvasRef} className="hero-canvas" aria-hidden="true" data-mode="particles" />
+    <h1 className={className ? `hero-title ${className}` : 'hero-title'} aria-label={title}>
+      <canvas ref={canvasRef} className="hero-canvas" aria-hidden="true" data-mode="particles" data-tone={mode} />
     </h1>
   )
 }

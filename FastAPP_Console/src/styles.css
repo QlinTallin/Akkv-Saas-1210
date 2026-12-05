@@ -141,6 +141,10 @@ a {
   max-width: 1400px;
 }
 
+/* 0.6.3：窗口 ≥1600 时不再限制内容宽度 —— 用户反馈最大化后内容停在屏幕一半。
+   ≤1599 保持 1400 上限（中等屏幕把卡撑太宽间距会显大）。 */
+/* 宽屏（>=1600）放开内容宽度的规则见 styles-pages.css 末尾（需晚于本文件里 .detail-page/.widgets 的基础规则） */
+
 /* ---------- 页头 ---------- */
 
 .page-head {
@@ -1660,11 +1664,12 @@ body { overflow-x: auto; }
 :root[data-theme='dark'] .blk.chz { background: var(--x-dark-blk-bg-1) }
 
 /* ---------- 小程序内容页：右栏加宽 + 更大的预览 + 状态流转 ---------- */
-.rail-wide { width: 360px }
-/* 右栏加宽时栅格也要跟着变宽，否则 360 塞进 300 的列会把整页撑出横向滚动 */
-.page:has(> .rail-wide) { grid-template-columns: minmax(0, 1fr) 360px; }
+/* 0.6.3：右栏宽度跟随窗口（用户反馈最大化后预览仍停在半屏处）。
+   32vw 让大屏上预览真的放大，460 封顶避免编辑区被挤扁；窄屏由下面的 1180 断点兜底。 */
+.rail-wide { width: auto }
+.page:has(> .rail-wide) { grid-template-columns: minmax(0, 1fr) clamp(300px, 32vw, 460px); }
 @media (max-width: 1180px) { .rail-wide { width: auto } .page:has(> .rail-wide) { grid-template-columns: minmax(0, 1fr) } }
-.phone-frame { height: 620px }
+.phone-frame { height: auto; aspect-ratio: 9 / 16 }
 .flow { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted) }
 .flow span { padding: 3px 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border) }
 .flow span.on { background: var(--sage-soft); border-color: transparent; color: var(--x-flow-span-ink); font-weight: 600 }

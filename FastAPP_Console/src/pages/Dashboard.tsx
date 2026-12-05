@@ -271,7 +271,8 @@ export default function Dashboard() {
       ) : null}
 
       <section className="dash-hero">
-        <ParticleTitle text="两小只摄影" />
+        {/* 文字/配色/数量从 prefs.particle 读（设置页可改），这里不再写死 */}
+        <ParticleTitle />
         <p className="dash-hero-sub">
           <span>{dateLabel}</span>
           <span className="dash-sep" aria-hidden="true">

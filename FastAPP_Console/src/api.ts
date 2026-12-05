@@ -476,10 +476,20 @@ export interface ScheduleTemplate {
   sort: number
 }
 
+export type ParticleMode = 'rainbow' | 'primary' | 'mono'
+
+/** 工作台首页粒子标题的观感设置（0.6.3）：文字 / 配色 / 粒子数量 */
+export interface ParticlePrefs {
+  text?: string
+  colors?: ParticleMode
+  count?: number
+}
+
 export interface UserPrefs {
   viewMode?: Record<string, string>
   costMethod?: string
   board?: Record<string, unknown>
+  particle?: ParticlePrefs
   [key: string]: unknown
 }
 

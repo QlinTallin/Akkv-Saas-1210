@@ -254,8 +254,16 @@ body,
 .settings-page { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .settings-page .page-title { font-size: 20px; }
 .settings-page .page-sub { font-size: 12px; }
-.settings-group { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.settings-fieldset-plain { display: flex; flex-direction: column; gap: 16px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.settings-group { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* 0.6.3：工作室设置 6 张卡改两列（宽屏），配合下面的紧凑行距，1440 首屏可看完整段 */
+.settings-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; min-width: 0; }
+/* 两列后每张卡只有 ~580px：标签列收窄，控件保持 >=220 */
+.settings-cards .ui-field--inline { grid-template-columns: 130px minmax(0, 1fr); }
+/* 模板卡会随模板条数变高：限高内滚，保证首屏不被一条列表撑爆 */
+.settings-cards .tpl-list { max-height: 240px; overflow-y: auto; padding-right: 2px; }
+@media (max-width: 1199px) { .settings-cards { grid-template-columns: minmax(0, 1fr); } }
+.settings-page .card { padding: 14px 16px; }
+.settings-fieldset-plain { display: flex; flex-direction: column; gap: 14px; min-width: 0; border: 0; margin: 0; padding: 0; }
 .settings-fields { display: flex; flex-direction: column; }
 .settings-page .settings-actions { padding-top: 8px; }
 .settings-inline-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }
@@ -275,15 +283,22 @@ body,
 
 /* ---------- Field ---------- */
 .ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ui-field--inline { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 4px 16px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.ui-field--inline { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 2px 16px; align-items: start; padding: 7px 0; border-top: 1px solid var(--line); }
 .ui-field--inline:first-child { border-top: 0; padding-top: 0; }
 .ui-field-label { font-size: 12px; font-weight: 600; color: var(--ink-2); line-height: 1.45; }
 .ui-field--inline > .ui-field-label { padding-top: 8px; }
 .ui-field-req { color: var(--danger); margin-right: 2px; }
-.ui-field-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ui-field-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+/* 0.6.3：hint 与控件同排右侧（放不下时自动换到下一行）；窄容器整体降级为上下排 */
+.ui-field--inline > .ui-field-main { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.ui-field--inline > .ui-field-main > .ui-field-hint { flex: 1 1 150px; min-width: 0; }
+@media (max-width: 1399px) { .ui-field--inline > .ui-field-main { flex-direction: column; align-items: stretch; } }
 .ui-field-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .ui-field-control > .input { flex: 1 1 220px; min-width: 0; max-width: 560px; }
-.ui-field-hint { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
+/* 多行文本（门店简介/客户须知）独占一行，hint 换到下一行；否则会被 hint 挤成一条细缝 */
+.ui-field-control:has(> textarea.input) { flex: 1 1 100%; }
+.ui-field-control > textarea.input { flex: 1 1 100%; max-width: 100%; }
+.ui-field-hint { margin: 0; font-size: 11px; color: var(--ink-3); line-height: 1.45; }
 .ui-field-error { margin: 0; font-size: 11px; color: var(--danger); line-height: 1.45; }
 .ui-field-static { font-size: 12px; color: var(--ink-2); line-height: 1.5; }
 
@@ -300,7 +315,7 @@ body,
 .ui-seg > button.on { background: var(--surface); color: var(--ink); font-weight: 600; }
 
 /* ---------- Card 标题行 / 内嵌卡 ---------- */
-.ui-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ui-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .ui-card-heading { min-width: 0; }
 .ui-card-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.4; }
 .ui-card-desc { margin: 4px 0 0; font-size: 11px; color: var(--ink-3); line-height: 1.5; }
@@ -311,7 +326,9 @@ body,
 .ui-section { display: flex; flex-direction: column; gap: 4px; }
 .ui-section-head { display: flex; align-items: center; gap: 8px; }
 .ui-section-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.4; }
-.ui-section-desc { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+/* 分组说明落在透明页面层（壁纸遮罩后底色更亮）：--ink-3 #5E6779 实测 3.91:1，
+   这里改用 --ink-2（5.2:1）；卡片内的 hint 仍用 --ink-3（5.1:1），两者都 ≥4.5 */
+.ui-section-desc { margin: 0; font-size: 11px; color: var(--ink-2); line-height: 1.5; }
 
 /* ---------- 设置页内小结构适配（不改全局） ---------- */
 .settings-page .tpl-row { background: var(--surface-2); }
@@ -342,3 +359,28 @@ body,
 .settings-check-line .ui-check-body { display: flex; flex-direction: column; gap: 2px; }
 .settings-check-line .ui-check-hint { display: block; }
 .settings-check-line > .ui-field-error { margin: 0 0 8px 23px; }
+
+/* ---------- 0.6.3 首页粒子设置卡 ---------- */
+.settings-range { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.settings-range .wp-range { flex: 1 1 auto; min-width: 0; }
+.settings-val { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 40px; text-align: right; }
+.settings-particle-preview {
+  margin-top: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.settings-particle-preview .hero-title { margin: 0; height: 96px; }
+.settings-particle-preview .hero-canvas { display: block; width: 100%; height: 96px; }
+/* ============================================================
+   0.6.3 宽屏（>=1600）：放开 .main / 详情页 1400-1320 上限，
+   让内容真正铺满窗口。必须写在本文件末尾：styles.css 里
+   .detail-page（1320）与 .widgets（340）的基础规则更晚出现，
+   放前面会被它们覆盖。
+   ============================================================ */
+@media (min-width: 1600px) {
+  .main { max-width: none; }
+  .detail-page { max-width: none; }
+  .widgets { grid-template-columns: minmax(0, 1fr) clamp(320px, 24vw, 420px); }
+}

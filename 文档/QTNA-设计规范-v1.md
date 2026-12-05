@@ -108,6 +108,8 @@
 - 同一行混排"按钮 + 带标签输入框"时，按钮 `align-self: flex-end`（与输入框下沿齐），不许顶到 label 上。
 
 ### 5.3 Checkbox / Radio / Switch
+
+> 规范里的 `inline-flex` 指**组件内部**布局（勾选框与文字同排、`gap:8`）；当组件本身是父级 flex 的子项时，浏览器会做块级化，计算值允许是 `flex` —— 这是预期行为，不算违规（0.6.2 验收时的误判结论，0.6.3 明确）。
 - 尺寸 15×15（桌面）/ 20×20（移动），`accent-color: var(--primary)`。
 - **必须** `display:inline-flex; align-items:center; gap:8px`，禁止 `space-between`（会把文字顶到最右，0.5.x 反复出现的 bug）。
 - 整行可点（`label` 包住），点击行内任意位置都切换。

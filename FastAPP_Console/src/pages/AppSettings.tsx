@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth'
-import { ApiError, api, getToken, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
+import { ApiError, api, getToken, type ParticleMode, type ParticlePrefs, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
 import { Badge, Button, Card, Checkbox, Empty, Field, Segmented, SectionTitle } from '../ui'
 import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
@@ -20,6 +20,7 @@ import {
   type BridgeStatus,
 } from '../lib/bridge'
 import { BackdropSettings } from '../components/BackdropSettings'
+import ParticleTitle from '../components/ParticleTitle'
 import { saveBackdrop, useAppearance, type FontChoice } from '../components/Backdrop'
 
 const FONT_OPTIONS: { value: FontChoice; label: string; sample: string }[] = [
@@ -354,6 +355,15 @@ export default function AppSettings() {
     setPrefs(allPrefs())
   }
 
+  // 首页粒子：三项都即时写 prefs（setPref 会通知 ParticleTitle 重渲染），不等「保存」。
+  const particle = (prefs.particle ?? {}) as ParticlePrefs
+  const particleText = particle.text ?? ''
+  const particleColors = particle.colors ?? 'rainbow'
+  const particleCount = particle.count ?? 3000
+  function patchParticle(patch: Partial<ParticlePrefs>) {
+    patchLocalPref('particle', { ...particle, ...patch })
+  }
+
   /** 导出全部数据（表结构 + 数据，不含照片本体） */
   async function exportBackup() {
     setDataMsg('')
@@ -417,6 +427,8 @@ export default function AppSettings() {
         <fieldset className="settings-fieldset-plain" disabled={!isOwner}>
           {studioErr ? <div className="alert ok">{studioErr}</div> : null}
 
+          {/* 0.6.3 密度回收：宽屏把 6 张卡排成两列，1440 首屏能看完整段「工作室设置」 */}
+          <div className="settings-cards">
           <Card title="门店信息" desc="客户在小程序首页与页脚看到的名字、标语和联系方式。">
             <div className="settings-fields">
               <Field layout="inline" label="门店名称" htmlFor="settings-studio-name">
@@ -672,6 +684,7 @@ export default function AppSettings() {
             </div>
             {dataMsg ? <div className="alert ok">{dataMsg}</div> : null}
           </Card>
+          </div>
         </fieldset>
 
         <div className="settings-actions">
@@ -727,6 +740,64 @@ export default function AppSettings() {
                 hint="去掉卡片底色，只留 1px 分隔线与圆角，像一篇长文档。"
               />
             </div>
+          </div>
+        </Card>
+
+        <Card title="首页粒子" desc="工作台顶部「两小只摄影」的粒子字；改完立刻生效，不需要保存。">
+          <div className="settings-fields">
+            <Field
+              layout="inline"
+              label="显示文字"
+              htmlFor="settings-particle-text"
+              hint={`最多 12 字，超出截断；留空用默认「两小只摄影」。（${Array.from(particleText).length}/12）`}
+            >
+              <input
+                id="settings-particle-text"
+                className="input"
+                value={particleText}
+                maxLength={12}
+                placeholder="两小只摄影"
+                onChange={(e) => patchParticle({ text: Array.from(e.target.value).slice(0, 12).join('') })}
+              />
+            </Field>
+            <Field layout="inline" label="配色">
+              <Segmented
+                value={particleColors}
+                options={[
+                  { value: 'rainbow', label: '全彩色' },
+                  { value: 'primary', label: '单色（主色）' },
+                  { value: 'mono', label: '黑白' },
+                ]}
+                onChange={(v) => patchParticle({ colors: v as ParticleMode })}
+                ariaLabel="粒子配色"
+              />
+            </Field>
+            <Field
+              layout="inline"
+              label="粒子数量"
+              hint={
+                particleCount < 800
+                  ? '数量少会看不清字，建议 1500 以上。'
+                  : '300–3000；数量越多字越清楚，也越吃性能。'
+              }
+            >
+              <div className="settings-range">
+                <input
+                  type="range"
+                  className="wp-range"
+                  min={300}
+                  max={3000}
+                  step={100}
+                  value={particleCount}
+                  onChange={(e) => patchParticle({ count: Number(e.target.value) })}
+                  aria-label="粒子数量"
+                />
+                <span className="settings-val">{particleCount}</span>
+              </div>
+            </Field>
+          </div>
+          <div className="settings-particle-preview">
+            <ParticleTitle text={particleText || '两小只摄影'} colors={particleColors} count={particleCount} />
           </div>
         </Card>
 
