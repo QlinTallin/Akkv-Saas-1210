@@ -60,7 +60,7 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 
   return {
     {
-      title = '两小只摄影 · LrC 插件（0.6.0）',
+      title = '两小只摄影 · LrC 插件（0.6.3）',
       f:row{
         f:static_text{ title = '桌面端', width_in_chars = 8 },
         statusText,

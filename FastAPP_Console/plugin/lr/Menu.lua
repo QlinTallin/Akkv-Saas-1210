@@ -31,12 +31,11 @@ local Menu = {}
 --- 在 async task 里跑：网络请求只能在 LrTasks 异步任务里调用（Lr 的硬性要求）
 local function runInTask(label, fn)
   LrTasks.startAsyncTask(function()
-    -- Lightroom 的 Lua 沙箱里没有 xpcall（线上报过 attempt to call global 'xpcall' (a nil value)）
-    local ok, err = pcall(fn)
-    if not ok then
-      log('[QTNA] ' .. label .. ' 失败: ' .. tostring(err))
-      LrDialogs.message(label, '插件内部出错了：\n' .. tostring(err) .. '\n\n先重启 Lightroom 再试；一直这样就把这行发给店主。', 'critical')
-    end
+    -- 关键：LrC 禁止在 C 函数（pcall 就是 C 函数）里 yield，而 LrHttp 会 yield。
+    -- 线上报过 "Yielding is not allowed within a C or metamethod call"，就是 pcall(fn) 造成的。
+    -- 所以这里绝不能再包 pcall：让错误直接抛给 Lightroom 自己的错误提示。
+    log('[QTNA] ' .. tostring(label) .. ' 开始')
+    fn()
   end, label)
 end
 
