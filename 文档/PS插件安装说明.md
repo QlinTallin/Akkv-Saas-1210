@@ -52,25 +52,34 @@ Photoshop 面板插件要靠 Adobe 官方的 **UXP Developer Tool** 加载（正
 点面板右上角 **诊** 按钮，会展开「连接诊断（可复制发给工作室）」卡片，几秒后输出四段文本：
 
 ```text
-[1] 三种请求结果
-  fetch      : OK 12ms  {"ok":true,"version":"0.6.5","port":17321}
-  xmlhttp    : FAIL 1500ms  NetworkError
-  uxp.network: FAIL 8ms  require('uxp').network 不可用
+两小只摄影 · Photoshop 面板连接诊断
+面板版本：0.1.1
+时间：2026-12-05T10:57:57.524Z
+当前状态：已连接 127.0.0.1:17321
+当前桥：http://127.0.0.1:17321（transport=fetch，桌面端版本=0.6.5）
 
-[2] manifest 权限读回
-  network.domains: ["http://127.0.0.1:17321", ..., "http://localhost:17329"]
-  localFileSystem: fullAccess   clipboard: readAndWrite
+① 对 http://127.0.0.1:17321/plugin/ping 的三种请求：
+  fetch：成功 200（12ms）{"ok":true,"version":"0.6.5","port":17321}
+  xhr：失败 Error：xhr network error（2ms）
+  uxp.network：失败 Error：require("uxp").network 不可用（1ms）
 
-[3] 环境
-  Photoshop / UXP / UA 版本、fetch / XHR / clipboard / localStorage 是否可用
+② manifest 权限读回：
+  network.domains：["http://127.0.0.1:17321", … , "http://localhost:17329"]（共 18 条）
+  localFileSystem=fullAccess，clipboard=readAndWrite
 
-[4] 端口探测（17321 → 17329，127.0.0.1 与 localhost 都试）
-  命中 127.0.0.1:17321 / 失败原因逐条列出
+③ 环境：
+  UA / UXP 版本 / Photoshop 版本
+  global fetch=function，XMLHttpRequest=function，uxp.network=function，localStorage=object，clipboard=object
+
+④ 最近请求尝试（transport / url / 状态 / 错误名 / 错误信息）
+  fetch /plugin/ping 200 ok（12ms）
+  xhr /plugin/ping 0 NetworkError（2ms）
 ```
 
 把整段文本点 **复制** 发给我们即可。常见结论：
 
 - 三种请求都成功 → 说明网络通，问题在登录态或桌面端接口（先看状态行是否「桌面端还没登录」）。
+- 只有一种成功 → 面板会自动用成功的那条通道，功能不受影响；把结果发我们即可。
 - 三种请求都是 `NetworkError` 且面板提示「当前 Photoshop 不允许本地 http」→ 你这一版 PS 的 UXP 拦了明文 http，只能把桌面端桥升级为 **https（带本地证书）** 才能连；面板已做三路降级，之后不需要再改。
 - fetch 失败但 xmlhttp 或 uxp.network 成功 → 面板会自动用成功的那条通道，功能不受影响。
 
@@ -137,7 +146,7 @@ node FastAPP_Console/plugin/uxp/check.mjs
 node FastAPP_Console/plugin/uxp/screenshots.mjs
 ```
 
-- 产物：`发布包\验证截图-0.1.1-PS\`（5 张截图 + 自检 JSON + 报告 + `06-改前改后2倍放大对比.png`）。
+- 产物：`发布包\验证截图-0.1.1-PS\`（6 张截图 + 自检 JSON + 报告 + `07-改前改后2倍放大对比.png`；`06-诊断面板-320x900.png` 是诊断浮层的真实截图）。
 - 改前/改后像素对比（开发用）：`node FastAPP_Console/plugin/uxp/compare-zoom.mjs capture before|after <目录>`，再 `compose <出图> <before目录> <after目录>`。
 - 图标重新生成：`powershell -NoProfile -ExecutionPolicy Bypass -File FastAPP_Console/plugin/uxp/make-icons.ps1`。
 - 静态校验会以非零退出码报告问题；截图脚本同样会在自检失败时退出 1。

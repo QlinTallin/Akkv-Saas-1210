@@ -186,12 +186,13 @@ const scenes = [
   { id: 'dark', theme: 'dark', title: '深色主题 · 320×900', url: '/index.html?mock=1&theme=dark', w: 320, h: 900, dsf: 2 },
   { id: 'narrow', theme: 'light', title: '极端窄档 · 240×400（低于最小宽度的压力测试）', url: '/index.html?mock=1&theme=light', w: 240, h: 400, dsf: 2 },
   { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2 },
-  { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 }
+  { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 },
+  { id: 'diag', file: '06-诊断面板-320x900.png', theme: 'light', title: '连接诊断面板 · 320×900（真实探测本机 17321 桥）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, diag: true }
 ];
 
 async function capture(edgeCtx, scene, baseUrl) {
   const { cdp } = edgeCtx;
-  const file = join(outDir, '0' + (scenes.indexOf(scene) + 1) + '-' + scene.id + '-' + scene.w + 'x' + scene.h + '.png');
+  const file = join(outDir, scene.file || ('0' + (scenes.indexOf(scene) + 1) + '-' + scene.id + '-' + scene.w + 'x' + scene.h + '.png'));
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   const S = sessionId;
@@ -207,6 +208,10 @@ async function capture(edgeCtx, scene, baseUrl) {
     await sleep(100);
   }
   await sleep(4300); /* main.js 在 mock 下 1200/2400/3400ms 各跑一次自检 */
+  if (scene.diag) {
+    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("diagBtn").click()' }, S);
+    await sleep(3200); /* 让三种传输探测跑完 */
+  }
 
   const expr =
     '(function(){' +
@@ -215,7 +220,9 @@ async function capture(edgeCtx, scene, baseUrl) {
     'var rects={};' +
     'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
     'var segs=document.querySelectorAll(".seg");var segRects=[];for(var s=0;s<segs.length;s++){var sr=segs[s].getBoundingClientRect();segRects.push({id:segs[s].id,left:Math.round(sr.left),right:Math.round(sr.right),width:Math.round(sr.width)});}' +
-    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    'var dp=document.getElementById("diagPanel"),dt=document.getElementById("diagText");var diag={visible:!!dp&&!dp.hidden&&dp.getBoundingClientRect().height>0,textLen:dt?String(dt.textContent).length:0,text:dt?String(dt.textContent).slice(0,6000):null};' +
+    'var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={diagPanel:dp?{h:Math.round(dp.getBoundingClientRect().height),hidden:dp.hidden,mt:parseFloat(getComputedStyle(dp).marginTop)||0,styleMax:getComputedStyle(dp).maxHeight}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, diag: diag, dbg: dbg, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
     '})()';
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
   const payload = JSON.parse(evalRes.result.value);
@@ -233,7 +240,7 @@ async function capture(edgeCtx, scene, baseUrl) {
       selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
     }
   }
-  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, diag: payload.diag, dbg: payload.dbg, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
 }
 
 function pngSize(absPath) {
@@ -293,6 +300,13 @@ async function main() {
         segFit: (r.segRects || []).length === 4 && (r.segRects || []).every((x) => x.width >= 20 && x.right <= scene.w + 0.5),
         integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0)
       };
+      if (scene.diag) {
+        entry.diag = r.diag;
+        entry.checks.diagVisible = !!(r.diag && r.diag.visible);
+        entry.checks.diagText = !!(r.diag && r.diag.textLen >= 120);
+        entry.checks.diagSections = !!(r.diag && r.diag.text && r.diag.text.indexOf('①') >= 0 && r.diag.text.indexOf('②') >= 0 && r.diag.text.indexOf('③') >= 0);
+        entry.checks.diagTransports = !!(r.diag && r.diag.text && /fetch[：:]/.test(r.diag.text) && /xhr[：:]/.test(r.diag.text) && /uxp\.network[：:]/.test(r.diag.text));
+      }
       entry.failedChecks = Object.keys(entry.checks).filter((k) => !entry.checks[k]);
       if (entry.failedChecks.length) failures++;
       if (sc.issues && sc.issues.length) problems.push('自检问题：' + sc.issues.join('；'));
@@ -306,6 +320,13 @@ async function main() {
     console.log('  截图：' + r.file + '（' + (px ? px.width + '×' + px.height : '?') + '，' + (entry.bytes / 1024).toFixed(1) + ' KB）');
     console.log('  视口：' + r.viewport.width + '×' + r.viewport.height + '，横向溢出=' + r.overflowX + 'px');
     console.log('  卡片位置：' + ['docCard', 'needsCard', 'ordersCard'].map((k) => k + '=' + (r.rects[k] ? r.rects[k].top + '→' + r.rects[k].bottom : '?')).join('，'));
+    if (scene.diag && r.diag && r.diag.text) {
+      console.log('  诊断面板：visible=' + r.diag.visible + '，文本 ' + r.diag.textLen + ' 字符');
+      console.log('  ---- 诊断输出开头 ----');
+      console.log(r.diag.text.split('\n').slice(0, 18).map((l) => '  | ' + l).join('\n'));
+      console.log('  ---- 诊断输出结尾 ----');
+      console.log('  [debug] ' + JSON.stringify(r.dbg));
+    }
     if (sc && !sc.parseError) {
       console.log('  自检：ok=' + sc.ok + '，状态行=' + sc.statusText);
       console.log('  渲染：订单 ' + sc.counts.orders + ' 单（展开 ' + sc.counts.expandedOrders + '），需求 ' + sc.counts.needsMessages + ' 条（客户 ' + sc.counts.customerMessages + ' / 工作室 ' + sc.counts.studioMessages + '），徽标 ' + sc.counts.badges + '，高亮块 ' + sc.counts.highlightBlocks);

@@ -353,6 +353,7 @@ body {
 
 /* ---------- 主区 / 卡片 ---------- */
 .main {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -788,6 +789,8 @@ body {
 }
 
 .notice {
+  position: relative;
+  z-index: 6;
   flex: 0 0 auto;
   margin-top: 8px;
   padding: 8px;
@@ -893,18 +896,28 @@ body {
 }
 
 /* ---------- 连接诊断卡（0.1.1 新增，排查 UXP 本地 http 限制用） ---------- */
+/* 诊断浮层：盖住三张卡，内部自己滚动，不参与 main 的高度分配 */
 .diag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   max-width: 100%;
-  margin-top: 8px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
+  border-radius: 12px;
+  background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow);
 }
 
 .diaghead {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -928,11 +941,15 @@ body {
 }
 
 .diagpre {
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
   padding: 0;
-  max-height: 220px;
+  max-height: none;
   overflow: auto;
-  font-family: "Consolas", "Cascadia Mono", "Courier New", monospace;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   font-size: 11px;
   line-height: 15px;
   color: var(--ink-2);
@@ -976,7 +993,4 @@ body {
 }
 
 @media (max-height: 460px) {
-  .diagpre {
-    max-height: 120px;
-  }
 }

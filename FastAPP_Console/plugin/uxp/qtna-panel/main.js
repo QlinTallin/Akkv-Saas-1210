@@ -1279,7 +1279,7 @@
     } catch (e) {}
     var docH = Math.ceil(docEl.getBoundingClientRect().height);
     var extraH = 0;
-    var extras = [$('notice'), $('diagPanel')];
+    var extras = [$('notice')]; /* 诊断浮层绝对定位，不占布局 */
     for (var e = 0; e < extras.length; e++) {
       var el = extras[e];
       if (!el || el.hasAttribute('hidden')) continue;
