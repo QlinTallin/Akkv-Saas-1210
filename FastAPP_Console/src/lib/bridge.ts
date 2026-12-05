@@ -80,3 +80,75 @@ export async function installLrPluginToDocuments(): Promise<string> {
 export async function openPluginDir(): Promise<string> {
   return invoke<string>('open_plugin_dir')
 }
+
+/** 一次插件 HTTP 调用的真实记录（Rust 侧 serve() 里记的，最近 20 条、这里取 10 条）。 */
+export interface PluginCall {
+  atMs: number
+  method: string
+  path: string
+  status: number
+  ms: number
+  client: string | null
+  ua: string | null
+  origin: string | null
+}
+
+export interface PluginBridgeDiag {
+  running: boolean
+  portRange: { first: number; last: number }
+  port: number | null
+  desktopVersion: string
+  lastSeen: { client: string | null; agoSecs: number } | null
+  calls: PluginCall[]
+}
+
+/** 读「插件连接」诊断：端口区间、当前端口、最近一次 lr|ps 调用、最近 10 条请求。浏览器预览返回 null。 */
+export async function getPluginBridgeDiag(): Promise<PluginBridgeDiag | null> {
+  if (!isDesktopApp()) return null
+  const raw = await invoke<string>('plugin_bridge_diag')
+  return JSON.parse(raw) as PluginBridgeDiag
+}
+
+function pad2(n: number): string {
+  return n < 10 ? '0' + n : String(n)
+}
+
+function clockOf(ms: number): string {
+  const d = new Date(ms)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+/**
+ * 把诊断结果摊平成可复制文本；格式与 Photoshop 面板「诊」按钮的输出刻意保持一致
+ * （端口区间 / 当前端口 / 来源头 / 状态 / 耗时），方便两边对照排查。
+ */
+export function pluginDiagToText(diag: PluginBridgeDiag | null): string {
+  const lines: string[] = []
+  if (!diag) {
+    lines.push('两小只摄影 · 桌面端插件桥诊断')
+    lines.push('（当前是浏览器预览，没有本机桥）')
+    return lines.join('\n')
+  }
+  lines.push('两小只摄影 · 桌面端插件桥诊断')
+  lines.push(`桌面端版本：${diag.desktopVersion}`)
+  lines.push(`端口范围：${diag.portRange.first}–${diag.portRange.last}`)
+  lines.push(`当前端口：${diag.running ? '127.0.0.1:' + (diag.port ?? '?') : '没有运行（端口可能都被占用）'}`)
+  if (diag.lastSeen) {
+    lines.push(
+      `最近一次插件调用：${diag.lastSeen.client ? (diag.lastSeen.client === 'ps' ? 'Photoshop 面板' : 'Lightroom 插件') : '未知来源'} · ${diag.lastSeen.agoSecs} 秒前`,
+    )
+  } else {
+    lines.push('最近一次插件调用：还没有')
+  }
+  lines.push('')
+  lines.push('最近请求（来源 / 路径 / 状态 / 耗时）：')
+  if (!diag.calls.length) {
+    lines.push('  （还没有记录）')
+  } else {
+    for (const c of diag.calls) {
+      const who = c.client === 'ps' ? 'ps' : c.client === 'lr' ? 'lr' : 'unknown'
+      lines.push(`  ${clockOf(c.atMs)}  ${who}  ${c.method} ${c.path}  ${c.status}  ${c.ms}ms`)
+    }
+  }
+  return lines.join('\n')
+}

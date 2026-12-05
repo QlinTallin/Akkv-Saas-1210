@@ -13,11 +13,14 @@ import {
 import {
   openPluginDir,
   getBridgeStatus,
+  getPluginBridgeDiag,
+  pluginDiagToText,
   installLrPlugin,
   installLrPluginToDocuments,
   pickPluginInstallDir,
   syncBridgeSession,
   type BridgeStatus,
+  type PluginBridgeDiag,
 } from '../lib/bridge'
 import { BackdropSettings } from '../components/BackdropSettings'
 import ParticleTitle from '../components/ParticleTitle'
@@ -118,6 +121,7 @@ export default function AppSettings() {
 
   // PS / LR 插件：桥状态 + 安装入口（桥只在 127.0.0.1，token 由上面的 syncBridgeSession 同步）
   const [bridge, setBridge] = useState<BridgeStatus | null>(null)
+  const [bridgeDiag, setBridgeDiag] = useState<PluginBridgeDiag | null>(null)
   const [bridgeErr, setBridgeErr] = useState('')
   const [pluginMsg, setPluginMsg] = useState('')
   const [pluginBusy, setPluginBusy] = useState(false)
@@ -182,6 +186,8 @@ export default function AppSettings() {
           setBridge(status)
           setBridgeErr('')
         }
+        const diag = await getPluginBridgeDiag()
+        if (alive) setBridgeDiag(diag)
       } catch (e) {
         if (alive) setBridgeErr(e instanceof Error ? e.message : String(e))
       }
@@ -196,8 +202,23 @@ export default function AppSettings() {
     try {
       await syncBridgeSession(true)
       setBridge(await getBridgeStatus())
+      setBridgeDiag(await getPluginBridgeDiag())
     } catch (e) {
       setBridgeErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function copyPluginDiag() {
+    if (!isDesktopApp()) {
+      setPluginMsg('浏览器预览里没有本机桥，请在桌面端打开设置页复制。')
+      return
+    }
+    try {
+      const text = pluginDiagToText(bridgeDiag)
+      await navigator.clipboard.writeText(text)
+      setPluginMsg('诊断信息已复制；把它粘贴发给工作室即可（面板里点「诊」看到的是同一套口径）。')
+    } catch {
+      setPluginMsg('复制失败：系统剪贴板被占用，请稍后再点一次。')
     }
   }
 
@@ -979,6 +1000,46 @@ export default function AppSettings() {
                 刷新状态
               </Button>
             </Field>
+            <Field
+              layout="inline"
+              label="桥接端口"
+              hint="Photoshop 面板与 Lightroom 插件都按 17321–17329 从第一个开始探测；装好后先看这里是不是「运行中」。"
+            >
+              <p className="ui-field-static">
+                {bridgeDiag
+                  ? `端口范围 ${bridgeDiag.portRange.first}–${bridgeDiag.portRange.last} · 当前 ${
+                      bridgeDiag.running ? `127.0.0.1:${bridgeDiag.port ?? '?'}` : '未运行'
+                    }`
+                  : isDesktopApp()
+                    ? '正在读取…'
+                    : '浏览器预览里没有本地桥'}
+              </p>
+              <Button size="md" variant="ghost" onClick={() => void copyPluginDiag()} disabled={!bridgeDiag}>
+                复制诊断信息
+              </Button>
+            </Field>
+            <Field
+              layout="inline"
+              label="最近插件调用"
+              hint="来源头 X-Qtna-Client 为 lr / ps；下面是最近 10 条请求（来源 / 路径 / 状态 / 耗时），出问题时把诊断文本一起发来。"
+            >
+              <p className="ui-field-static">
+                {bridgeDiag?.lastSeen
+                  ? `${bridgeDiag.lastSeen.client === 'ps' ? 'Photoshop 面板' : bridgeDiag.lastSeen.client === 'lr' ? 'Lightroom 插件' : '未知来源'} · ${bridgeDiag.lastSeen.agoSecs} 秒前`
+                  : '还没有插件来调用过'}
+              </p>
+            </Field>
+            {bridgeDiag && bridgeDiag.calls.length ? (
+              <div className="settings-fields">
+                {bridgeDiag.calls.map((c, i) => (
+                  <p className="ui-field-hint" key={`${c.atMs}-${i}`} style={{ margin: 0 }}>
+                    {new Date(c.atMs).toLocaleTimeString('zh-CN', { hour12: false })} ·{' '}
+                    {c.client === 'ps' ? 'ps' : c.client === 'lr' ? 'lr' : 'unknown'} · {c.method} {c.path} ·{' '}
+                    {c.status} · {c.ms}ms
+                  </p>
+                ))}
+              </div>
+            ) : null}
             <Field layout="inline" label="插件目录" hint="「文档」下这一份是安装源；LrC 里要把它添加进插件管理器。">
               <p className="ui-field-static">{bridge?.pluginDir || '文档/qtna-bridge.lrplugin'}</p>
               <Button size="md" variant="ghost" onClick={() => void openPluginFolder()} disabled={!isDesktopApp()}>

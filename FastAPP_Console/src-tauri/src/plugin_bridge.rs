@@ -12,10 +12,11 @@
 //! 注意：这里不引入 serde_json。状态类命令返回手工拼的极简 JSON 字符串，前端自己 parse；
 //! 代理请求的响应体原样透传（后端已经决定是 JSON 还是 text/plain）。
 
+use std::collections::VecDeque;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -42,6 +43,134 @@ static LAST_SEEN: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
 /// 超过这么久没被插件调用，徽标就变灰（与前端徽标同一口径：5 分钟）。
 const PLUGIN_STALE_SECS: u64 = 300;
+
+/// 桌面端「插件连接」面板：最近若干次插件的真实 HTTP 调用（含 transport 来源头、状态、耗时）。
+/// 只放内存，进程重启清零；与面板「诊」输出口径对齐，方便两边对照。
+#[derive(Clone)]
+struct CallRecord {
+    at_ms: u64,
+    method: String,
+    path: String,
+    status: u16,
+    ms: u64,
+    client: Option<String>,
+    ua: Option<String>,
+    origin: Option<String>,
+}
+
+const CALL_LOG_CAP: usize = 20;
+static CALL_LOG: OnceLock<Mutex<VecDeque<CallRecord>>> = OnceLock::new();
+
+fn call_log() -> &'static Mutex<VecDeque<CallRecord>> {
+    CALL_LOG.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn client_header(headers: &[(String, String)]) -> Option<String> {
+    header_value(headers, "x-qtna-client").and_then(|v| match v.to_ascii_lowercase().as_str() {
+        "lr" => Some("lr".to_string()),
+        "ps" => Some("ps".to_string()),
+        _ => None,
+    })
+}
+
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn note_call(
+    method: &str,
+    url: &str,
+    status: u16,
+    elapsed: Duration,
+    headers: &[(String, String)],
+) {
+    let path = url.split('?').next().unwrap_or(url).to_string();
+    let rec = CallRecord {
+        at_ms: epoch_ms(),
+        method: method.to_string(),
+        path,
+        status,
+        ms: elapsed.as_millis().min(60_000) as u64,
+        client: client_header(headers),
+        ua: header_value(headers, "user-agent").map(|v| v.chars().take(120).collect()),
+        origin: header_value(headers, "origin"),
+    };
+    if let Ok(mut log) = call_log().lock() {
+        if log.len() >= CALL_LOG_CAP {
+            log.pop_back();
+        }
+        log.push_front(rec);
+    }
+}
+
+/// 设置页「插件连接」用：端口区间 / 当前端口 / 最近一次 lr|ps 调用 / 最近 10 条请求。
+/// 手工拼 JSON（与本文件其它状态命令一致，前端 JSON.parse）。
+pub fn diag_snapshot_json() -> String {
+    let port = ACTUAL_PORT.get().copied();
+    let last_seen = LAST_SEEN.lock().ok().and_then(|slot| {
+        slot.as_ref().map(|(at, client)| {
+            format!(
+                "{{\"client\":{},\"agoSecs\":{}}}",
+                client
+                    .as_ref()
+                    .map(|c| format!("\"{}\"", json_escape(c)))
+                    .unwrap_or_else(|| "null".to_string()),
+                at.elapsed().as_secs()
+            )
+        })
+    });
+    let calls: Vec<String> = call_log()
+        .lock()
+        .map(|log| {
+            log.iter()
+                .take(10)
+                .map(|c| {
+                    format!(
+                        "{{\"atMs\":{},\"method\":\"{}\",\"path\":\"{}\",\"status\":{},\"ms\":{},\"client\":{},\"ua\":{},\"origin\":{}}}",
+                        c.at_ms,
+                        json_escape(&c.method),
+                        json_escape(&c.path),
+                        c.status,
+                        c.ms,
+                        c.client
+                            .as_ref()
+                            .map(|v| format!("\"{}\"", json_escape(v)))
+                            .unwrap_or_else(|| "null".to_string()),
+                        c.ua
+                            .as_ref()
+                            .map(|v| format!("\"{}\"", json_escape(v)))
+                            .unwrap_or_else(|| "null".to_string()),
+                        c.origin
+                            .as_ref()
+                            .map(|v| format!("\"{}\"", json_escape(v)))
+                            .unwrap_or_else(|| "null".to_string()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    format!(
+        "{{\"running\":{},\"portRange\":{{\"first\":{},\"last\":{}}},\"port\":{},\"desktopVersion\":\"{}\",\"lastSeen\":{},\"calls\":[{}]}}",
+        port.is_some(),
+        PORT_FIRST,
+        PORT_LAST,
+        port.map(|p| p.to_string()).unwrap_or_else(|| "null".to_string()),
+        env!("CARGO_PKG_VERSION"),
+        last_seen.unwrap_or_else(|| "null".to_string()),
+        calls.join(",")
+    )
+}
 
 /// 记录插件调用。`X-Qtna-Client` 缺省时 plugin 为 None（旧版插件没这个头）。
 fn note_plugin_call(headers: &[(String, String)]) {
@@ -165,7 +294,8 @@ fn write_port_file(app: &AppHandle, port: u16) {
 }
 
 fn serve(server: tiny_http::Server) {
-    for mut request in server.incoming_requests() {
+    for request in server.incoming_requests() {
+        let started = Instant::now();
         let method = request.method().as_str().to_string();
         let url = request.url().to_string();
         let headers: Vec<(String, String)> = request
@@ -179,6 +309,7 @@ fn serve(server: tiny_http::Server) {
             })
             .collect();
         let response = route(&method, &url, &headers);
+        note_call(&method, &url, response.status_code().0, started.elapsed(), &headers);
         let _ = request.respond(response);
     }
 }
@@ -697,6 +828,12 @@ pub fn set_bridge_session(token: String, api_base: Option<String>) -> Result<(),
 #[tauri::command]
 pub fn plugin_status() -> String {
     plugin_status_json()
+}
+
+/// 设置页「插件连接」：端口区间 / 当前端口 / 最近 lr|ps 调用 / 最近 10 条请求记录。
+#[tauri::command]
+pub fn plugin_bridge_diag() -> String {
+    diag_snapshot_json()
 }
 
 /// 设置页「PS / LR 插件」显示桥状态。返回手工拼的 JSON 字符串，前端 JSON.parse。
