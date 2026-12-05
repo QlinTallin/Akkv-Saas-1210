@@ -2,7 +2,7 @@
 Menu.lua —— 菜单动作的公共入口
 Info.lua 里每个菜单项都指向一个薄薄的 Entry*.lua（LrC 要求菜单项 file 是独立脚本），
 Entry*.lua 只做一件事：用 _PLUGIN.path 找到本插件目录，loadfile 本文件，调对应函数。
-所有真正的网络/弹窗/写目录逻辑在 Bridge.lua 与 OrdersDialog.lua。
+所有真正的网络/弹窗/写目录逻辑在 Bridge.lua、OrdersDialog.lua 与 OrdersPanel.lua。
 ]]
 
 -- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
@@ -25,6 +25,7 @@ local dir = ...
 
 local Bridge = assert(loadfile(dir .. '/Bridge.lua'))()
 local Dialog = assert(loadfile(dir .. '/OrdersDialog.lua'))(dir, Bridge)
+local Panel = assert(loadfile(dir .. '/OrdersPanel.lua'))(dir, Bridge, Dialog)
 
 local Menu = {}
 
@@ -40,9 +41,15 @@ local function runInTask(label, fn)
 end
 
 function Menu.todayOrders()
-  runInTask('今日订单', function()
-    Dialog.runTodayOrders()
+  runInTask('订单面板', function()
+    -- 常驻面板：非模态浮窗，自己的任务里循环（关掉重开切视图）
+    Panel.run('today')
   end)
+end
+
+--- 供 PluginInfoProvider 右侧摘要里的「打开订单面板」按钮直接调用（调用方负责起异步任务）
+function Menu.openPanel(view)
+  Panel.run(view or 'today')
 end
 
 function Menu.createCollection()

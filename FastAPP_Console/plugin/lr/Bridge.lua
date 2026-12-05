@@ -23,7 +23,7 @@ Bridge.lua —— 桌面端本地桥的 HTTP 封装 + 端口发现
 
 -- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
 -- 统一用这个 shim 写日志：优先 LrLogger（写进 LrC 日志文件），任何一步失败都静默，绝不抛错。
--- 同理，LrC 沙箱不保证有 os.date；用 LrDate 取"今天"，全流程 pcall 兜底。
+-- 同理，LrC 沙箱不保证有时间函数；用 LrDate 取"今天"，全流程 pcall 兜底。
 local function todayISO()
   local ok, LrDate = pcall(import, 'LrDate')
   if not ok or LrDate == nil then return nil end
@@ -51,11 +51,17 @@ local Bridge = {
   PORT_FIRST = 17321,
   PORT_LAST = 17329,
   -- 只用于日志/错误提示，真正版本以桌面端 /plugin/ping 返回的为准
-  PLUGIN_VERSION = '0.6.0',
+  PLUGIN_VERSION = '0.6.4',
   port = nil,
 }
 
 local TAB = '\t'
+
+--- 行协议里空字段写成 '-'；展示层统一当空串（"-" 不是合法客户名/文件名）。
+local function nv(s)
+  if s == nil or s == '-' then return '' end
+  return s
+end
 
 --- 单行按 TAB 切开（不用 gmatch，避免连续 TAB 时丢空字段）
 local function splitTabs(line)
@@ -151,13 +157,40 @@ function Bridge.parseLines(body)
   return result
 end
 
---- 今日订单（或指定日期）：返回 orders 数组；失败 nil, errKind
-function Bridge.orders(date)
-  local day = date or todayISO()
-  -- 取不到"今天"就别拼 date=nil，让桌面端按自己时区的今天处理
-  local qs = '?format=lines'
-  if day then qs = '?date=' .. tostring(day) .. '&format=lines' end
-  local body, err = Bridge.request('/plugin/orders' .. qs)
+--- 订单列表。opts 可以是：
+---   'YYYY-MM-DD'                 指定某天（旧写法，兼容）
+---   { filter='today'|'all'|'recent7', limit=40 }   相对视图（面板用）
+---   { date='YYYY-MM-DD', limit=40 }              指定某天
+--- 返回 orders 数组；失败 nil, errKind
+function Bridge.orders(opts)
+  local filter, date, limit
+  if type(opts) == 'string' then
+    date = opts
+  elseif type(opts) == 'table' then
+    filter = opts.filter
+    date = opts.date
+    limit = opts.limit
+  end
+  local parts = {}
+  if type(date) == 'string' and date ~= '' then
+    parts[#parts + 1] = 'date=' .. date
+  elseif filter == 'all' or filter == 'recent7' then
+    parts[#parts + 1] = 'filter=' .. filter
+  else
+    -- 今天：插件自己把日期算好（LrDate）。这样后端还没升级、不认 filter=today 时，
+    -- 老接口 date= 也能正确过滤；新后端对 date= 与 filter=today 等价。
+    local today = todayISO()
+    if type(today) == 'string' and today ~= '' then
+      parts[#parts + 1] = 'date=' .. today
+    else
+      parts[#parts + 1] = 'filter=today'
+    end
+  end
+  if type(limit) == 'number' and limit >= 1 then
+    parts[#parts + 1] = 'limit=' .. tostring(limit)
+  end
+  parts[#parts + 1] = 'format=lines'
+  local body, err = Bridge.request('/plugin/orders?' .. table.concat(parts, '&'))
   if not body then
     return nil, err
   end
@@ -167,14 +200,14 @@ function Bridge.orders(date)
     if r.type == 'order' then
       local f = r.f
       orders[#orders + 1] = {
-        id = f[2] or '',
-        orderNo = f[3] or '',
-        customer = f[4] or '',
-        statusText = f[5] or '',
-        packageName = f[6] or '',
-        date = f[7] or '',
-        time = f[8] or '',
-        photographer = f[9] or '',
+        id = nv(f[2]),
+        orderNo = nv(f[3]),
+        customer = nv(f[4]),
+        statusText = nv(f[5]),
+        packageName = nv(f[6]),
+        date = nv(f[7]),
+        time = nv(f[8]),
+        photographer = nv(f[9]),
       }
     end
   end
@@ -194,14 +227,14 @@ function Bridge.orderBundle(orderId)
     local f = r.f
     if r.type == 'order' then
       bundle.order = {
-        id = f[2] or '',
-        orderNo = f[3] or '',
-        customer = f[4] or '',
-        statusText = f[5] or '',
-        packageName = f[6] or '',
-        date = f[7] or '',
-        time = f[8] or '',
-        photographer = f[9] or '',
+        id = nv(f[2]),
+        orderNo = nv(f[3]),
+        customer = nv(f[4]),
+        statusText = nv(f[5]),
+        packageName = nv(f[6]),
+        date = nv(f[7]),
+        time = nv(f[8]),
+        photographer = nv(f[9]),
       }
     elseif r.type == 'msg' then
       bundle.messages[#bundle.messages + 1] = {

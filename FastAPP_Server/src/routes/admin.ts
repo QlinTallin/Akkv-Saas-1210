@@ -12,6 +12,7 @@ import {
   PLUGIN_MESSAGE_LIMIT,
   pluginBundleToRecords,
   pluginOrderListToRecords,
+  parseOrderListQuery,
   toPluginLines,
   type PluginFileRowLike,
   type PluginMessageRowLike,
@@ -75,17 +76,26 @@ function assertOwnOrder(row: OrderRow, actor: { role: string; photographer: stri
 }
 
 // ------------------------------------------------------------
-// GET /api/admin/orders?date=&status=
+// GET /api/admin/orders?date=&status=&filter=today|all|recent7&limit=
+//   date  按拍摄日期精确过滤（后台日历用）
+//   filter 相对视图（插件面板用）：today=今天、recent7=近 7 天（含今天）、all=全部
+//   limit 条数，默认 300（旧行为）；filter 视图默认 40，上限 100
 // ------------------------------------------------------------
 adminRouter.get(
   '/orders',
   h(async (req, res) => {
-    const { date, status } = req.query as { date?: string; status?: string }
+    const { status } = req.query as { status?: string }
+    const listQuery = parseOrderListQuery(req.query as Record<string, unknown>)
     const params: unknown[] = []
     const where: string[] = []
-    if (date) {
+    if (listQuery.date) {
       where.push('scheduled_date = ?')
-      params.push(date)
+      params.push(listQuery.date)
+    } else if (listQuery.filter === 'today') {
+      // 由数据库按服务器时区算今天，避免插件/桌面端时区不一致
+      where.push('scheduled_date = CURDATE()')
+    } else if (listQuery.filter === 'recent7') {
+      where.push('scheduled_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND CURDATE()')
     }
     if (status) {
       where.push('status = ?')
@@ -98,8 +108,8 @@ adminRouter.get(
     const sql =
       `SELECT ${ORDER_FIELDS} FROM orders` +
       (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
-      ' ORDER BY scheduled_date DESC, slot_start LIMIT 300'
-    const rows = await query<OrderRow>(sql, params)
+      ' ORDER BY scheduled_date DESC, slot_start LIMIT ?'
+    const rows = await query<OrderRow>(sql, [...params, listQuery.limit])
     const orders = rows.map(mapOrder)
     // 插件（Lua 里没有 JSON 库）走纯文本行协议；后台前端仍拿 JSON
     if (String(req.query.format ?? '') === 'lines') {

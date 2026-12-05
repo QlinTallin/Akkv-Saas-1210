@@ -1,6 +1,6 @@
 [package]
 name = "qtna-workbench"
-version = "0.6.3"
+version = "0.6.4"
 description = "QTNA 工作台"
 edition = "2021"
 
@@ -8,6 +8,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde_json = "1"
 # protocol-asset：前端 convertFileSrc() 把本机壁纸文件转成 asset.localhost URL，
 # 否则 <video>/<iframe> 的 file:/// 会被 WebView 拦掉。
 # tray-icon：托盘常驻（最小化到托盘），Tauri 2 里这是可选 feature，不开就没有 TrayIconBuilder。

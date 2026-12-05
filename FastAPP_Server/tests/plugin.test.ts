@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildPluginBundle,
+  parseOrderListQuery,
   pluginBundleToRecords,
   pluginFsName,
   pluginOrderListToRecords,
@@ -146,4 +147,29 @@ test('今日订单列表行协议：状态由后端翻成中文标签', () => {
   assert.equal(f[4], '客户选图')
   assert.equal(f[6], '2026-12-05')
   assert.equal(f[7], '10:00-11:00')
+})
+
+test('订单列表筛选：默认不带筛选、limit 300（后台旧行为不变）', () => {
+  assert.deepEqual(parseOrderListQuery({}), { limit: 300 })
+  assert.deepEqual(parseOrderListQuery({ status: 'selecting' }), { limit: 300 })
+})
+
+test('订单列表筛选：filter 视图默认 40，date 仍按后台默认 300', () => {
+  assert.deepEqual(parseOrderListQuery({ filter: 'today' }), { filter: 'today', limit: 40 })
+  assert.deepEqual(parseOrderListQuery({ filter: 'all' }), { filter: 'all', limit: 40 })
+  assert.deepEqual(parseOrderListQuery({ filter: 'recent7' }), { filter: 'recent7', limit: 40 })
+  assert.deepEqual(parseOrderListQuery({ date: '2026-12-05' }), { date: '2026-12-05', limit: 300 })
+})
+
+test('订单列表筛选：非法 filter/date 忽略，date 优先于 filter', () => {
+  assert.deepEqual(parseOrderListQuery({ filter: 'yesterday', date: 'nope' }), { limit: 300 })
+  assert.deepEqual(parseOrderListQuery({ filter: 'all', date: '2026-12-05' }), { date: '2026-12-05', limit: 300 })
+})
+
+test('订单列表筛选：显式 limit 夹到 1..100', () => {
+  assert.equal(parseOrderListQuery({ filter: 'all', limit: '12' }).limit, 12)
+  assert.equal(parseOrderListQuery({ filter: 'all', limit: 999 }).limit, 100)
+  assert.equal(parseOrderListQuery({ filter: 'all', limit: 0 }).limit, 40)
+  assert.equal(parseOrderListQuery({ filter: 'all', limit: 'abc' }).limit, 40)
+  assert.equal(parseOrderListQuery({ limit: 999 }).limit, 100)
 })

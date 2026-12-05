@@ -2701,8 +2701,9 @@ dependencies = [
 
 [[package]]
 name = "qtna-workbench"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",

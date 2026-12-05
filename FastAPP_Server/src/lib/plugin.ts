@@ -238,3 +238,48 @@ export function pluginBundleToRecords(bundle: PluginBundle): LineRecord[] {
   for (const name of bundle.selections.picked) records.push({ type: 'pick', fields: [name] })
   return records
 }
+
+/** LrC 面板「全部 / 近 7 天 / 今天」三种相对视图。 */
+export type PluginOrderFilter = 'today' | 'all' | 'recent7'
+
+const PLUGIN_FILTERS: readonly PluginOrderFilter[] = ['today', 'all', 'recent7']
+const PLUGIN_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+/** 相对视图默认条数（面板一屏最多 40 行）。 */
+export const PLUGIN_ORDER_LIMIT_DEFAULT = 40
+/** 显式 limit 上限，防止插件/桥拉爆后端。 */
+export const PLUGIN_ORDER_LIMIT_MAX = 100
+
+export interface OrderListQuery {
+  /** 有值时按拍摄日期精确过滤（优先级高于 filter）。 */
+  date?: string
+  /** 相对视图（today/recent7 用 CURDATE() 由数据库算，避免桌面端时区问题）。 */
+  filter?: PluginOrderFilter
+  limit: number
+}
+
+/**
+ * 解析管理员订单列表的筛选参数。只认白名单，非法值一律忽略（不抛错），
+ * 这样旧调用方（后台管理页只传 date/status）行为完全不变。
+ */
+export function parseOrderListQuery(query: {
+  date?: unknown
+  filter?: unknown
+  limit?: unknown
+}): OrderListQuery {
+  const out: OrderListQuery = { limit: 300 }
+  const date = typeof query.date === 'string' ? query.date.trim() : ''
+  const filter = typeof query.filter === 'string' ? query.filter.trim() : ''
+
+  if (PLUGIN_DATE_RE.test(date)) {
+    out.date = date
+  } else if ((PLUGIN_FILTERS as readonly string[]).includes(filter)) {
+    out.filter = filter as PluginOrderFilter
+    out.limit = PLUGIN_ORDER_LIMIT_DEFAULT
+  }
+
+  const raw = typeof query.limit === 'string' ? Number(query.limit) : typeof query.limit === 'number' ? query.limit : Number.NaN
+  if (Number.isFinite(raw) && raw >= 1) {
+    out.limit = Math.min(PLUGIN_ORDER_LIMIT_MAX, Math.floor(raw))
+  }
+  return out
+}

@@ -10,7 +10,7 @@ Lua 沙箱没有 JSON 库，本文件不解析 JSON，只吃桌面端给的 key\
 
 -- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
 -- 统一用这个 shim 写日志：优先 LrLogger（写进 LrC 日志文件），任何一步失败都静默，绝不抛错。
--- 同理，LrC 沙箱不保证有 os.date；用 LrDate 取"今天"，全流程 pcall 兜底。
+-- 同理，LrC 沙箱不保证有时间函数；用 LrDate 取"今天"，全流程 pcall 兜底。
 local function todayISO()
   local ok, LrDate = pcall(import, 'LrDate')
   if not ok or LrDate == nil then return nil end
@@ -176,6 +176,9 @@ local function showOrderBundle(orderId)
     cancelVerb = '关闭',
   }
 end
+
+-- 常驻面板（OrdersPanel.lua）复用同一个意见弹窗
+Dialog.showOrderBundle = showOrderBundle
 
 ------------------------------------------------------------------------
 -- 1) 今日订单（帮助 > 插件额外功能）

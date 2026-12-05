@@ -160,7 +160,7 @@ fn route(
                 ACTUAL_PORT.get().copied().unwrap_or(0)
             ),
         ),
-        "/plugin/orders" => proxy(&format!("/api/admin/orders?{query}")),
+        "/plugin/orders" => orders_route(query),
         "/plugin/open" => open_from_query(query),
         _ => {
             if let Some(rest) = path.strip_prefix("/plugin/orders/") {
@@ -179,6 +179,235 @@ fn route(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// /plugin/orders：白名单重建 query + 固定补 format=lines
+// ---------------------------------------------------------------------------
+//
+// 插件（LrHttp.get）只会传这几种组合：
+//   ?filter=today           今天（默认）
+//   ?filter=all&limit=40    全部订单（后端按拍摄日期倒序）
+//   ?filter=recent7         近 7 天（含今天）
+//   ?date=YYYY-MM-DD        指定某天
+// 桥不把插件传进来的 query 原样透给后端，只按白名单重建，避免放大攻击面。
+fn orders_route(query: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+    match build_orders_target(query) {
+        Ok(target) => proxy_orders(&target),
+        Err(msg) => text_response(400, msg, "text/plain; charset=utf-8"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// /plugin/orders 的兜底：后端如果还没部署支持 filter / format=lines 的新版，
+// 会把整份订单 JSON 原样返回（旧版就是 `{data:[...]}`）。这里就地转成行协议，
+// 保证插件的订单面板在"后端还没更新"时也能用；后端更新后这段自动走不到。
+// ---------------------------------------------------------------------------
+fn proxy_orders(target: &str) -> tiny_http::Response<Cursor<Vec<u8>>> {
+    let Some(token) = ADMIN_TOKEN.lock().ok().and_then(|t| t.clone()) else {
+        return json_response(
+            401,
+            "{\"ok\":false,\"error\":\"not_logged_in\",\"message\":\"桌面端还没登录，插件拿不到身份\"}"
+                .to_string(),
+        );
+    };
+    let base = api_base();
+    let url = format!("{}{}", base.trim_end_matches('/'), target);
+
+    let resp = match ureq::get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/json, text/plain")
+        .timeout(BACKEND_TIMEOUT)
+        .call()
+    {
+        Ok(resp) => resp,
+        // 4xx/5xx 也照样读取响应体：状态码在 resp.status() 里
+        Err(ureq::Error::Status(_, resp)) => resp,
+        Err(err) => {
+            eprintln!("[bridge] 后端不可达：{url} → {err}");
+            return json_response(
+                502,
+                "{\"ok\":false,\"error\":\"backend_unreachable\",\"message\":\"桌面端连不上服务器，检查网络或后端是否在跑\"}"
+                    .to_string(),
+            );
+        }
+    };
+
+    let status = resp.status();
+    let content_type = resp
+        .header("content-type")
+        .unwrap_or("application/json; charset=utf-8")
+        .to_string();
+    let body = resp.into_string().unwrap_or_default();
+
+    if status == 200 {
+        if let Some(lines) = json_orders_to_lines(&body) {
+            return text_response(200, lines, "text/plain; charset=utf-8");
+        }
+    }
+    text_response(status, body, &content_type)
+}
+
+/// 旧后端返回的订单 JSON → 行协议（字段顺序与 src/lib/plugin.ts 的 order 记录一致：
+/// id, orderNo, contactName, statusLabel, packageName, scheduledDate, time, photographer）。
+fn json_orders_to_lines(body: &str) -> Option<String> {
+    if !body.trim_start().starts_with('{') {
+        return None;
+    }
+    let root: serde_json::Value = serde_json::from_str(body).ok()?;
+    let array = match root.get("data").and_then(|d| d.as_array()) {
+        Some(array) => array,
+        None => root.as_array()?,
+    };
+
+    let mut out = String::from("qtna-lines\t1\n");
+    let mut count = 0usize;
+    for order in array {
+        let id = json_field(order, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let status = json_field(order, "status");
+        let mut time = String::new();
+        let slot_start = json_field(order, "slotStart");
+        let slot_end = json_field(order, "slotEnd");
+        if !slot_start.is_empty() || !slot_end.is_empty() {
+            time = format!("{slot_start}-{slot_end}");
+        }
+        let mut customer = json_field(order, "contactName");
+        if customer.is_empty() {
+            customer = json_field(order, "customerName");
+        }
+        let fields = [
+            id,
+            json_field(order, "orderNo"),
+            customer,
+            status_label_for_legacy(&status),
+            json_field(order, "packageName"),
+            json_field(order, "scheduledDate"),
+            time,
+            json_field(order, "photographer"),
+        ];
+        out.push_str("order");
+        for field in fields {
+            out.push('\t');
+            out.push_str(if field.is_empty() { "-" } else { &field });
+        }
+        out.push('\n');
+        count += 1;
+    }
+    out.push_str(&format!("count\torder\t{count}\n"));
+    out.push_str("end\n");
+    Some(out)
+}
+
+fn json_field(value: &serde_json::Value, key: &str) -> String {
+    let raw = match value.get(key) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(serde_json::Value::Bool(b)) => b.to_string(),
+        _ => return String::new(),
+    };
+    raw.chars()
+        .map(|c| if c == '\t' || c == '\r' || c == '\n' { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// 旧后端的 status 是英文枚举；插件面板显示中文。未知状态返回空（行协议里写 '-'）。
+fn status_label_for_legacy(status: &str) -> String {
+    let label = match status {
+        "pending_deposit" => "待付定金",
+        "waiting_shoot" => "待拍摄",
+        "copying" => "拷贝中",
+        "copied" => "已拷贝",
+        "selecting" => "选片中",
+        "retouch_review" => "修图确认",
+        "pending_balance" => "待付尾款",
+        "delivered" => "已交付",
+        "cancelled" => "已取消",
+        _ => "",
+    };
+    label.to_string()
+}
+
+/// 插件 query → 后端 query（永远带 format=lines，返回给 Lua 的是行协议）。
+fn build_orders_target(query: &str) -> Result<String, String> {
+    let mut date: Option<String> = None;
+    let mut filter: Option<String> = None;
+    let mut limit: u32 = 40;
+
+    for pair in query.split('&').filter(|s| !s.is_empty()) {
+        let (raw_key, raw_value) = match pair.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (pair, ""),
+        };
+        let key = percent_decode(raw_key);
+        let value = percent_decode(raw_value);
+        match key.as_str() {
+            "date" => {
+                let value = value.trim().to_string();
+                if !is_yy_mm_dd(&value) {
+                    return Err(format!("date 参数应为 YYYY-MM-DD，收到「{value}」"));
+                }
+                date = Some(value);
+            }
+            "filter" => {
+                let value = value.trim().to_string();
+                if value != "today" && value != "all" && value != "recent7" {
+                    return Err(format!("filter 只支持 today / all / recent7，收到「{value}」"));
+                }
+                filter = Some(value);
+            }
+            "limit" => {
+                // <=0 / 非数字一律忽略，保持默认 40；>100 收到 100
+                if let Ok(n) = value.trim().parse::<u32>() {
+                    if n >= 1 {
+                        limit = n.min(100);
+                    }
+                }
+            }
+            // format 及其他参数一律忽略：桥固定返回行协议
+            _ => {}
+        }
+    }
+
+    let mut target = String::from("/api/admin/orders?");
+    match date {
+        Some(date) => {
+            target.push_str("date=");
+            target.push_str(&date);
+        }
+        None => {
+            let filter = filter.unwrap_or_else(|| "today".to_string());
+            target.push_str("filter=");
+            target.push_str(&filter);
+        }
+    }
+    target.push_str("&limit=");
+    target.push_str(&limit.to_string());
+    target.push_str("&format=lines");
+    Ok(target)
+}
+
+fn is_yy_mm_dd(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 10 {
+        return false;
+    }
+    for (i, b) in bytes.iter().enumerate() {
+        let ok = match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    let month: u32 = s[5..7].parse().unwrap_or(0);
+    let day: u32 = s[8..10].parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
 fn origin_ok(headers: &[(String, String)]) -> bool {
@@ -513,4 +742,103 @@ fn json_escape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+
+    #[test]
+    fn orders_default_to_today_with_lines() {
+        assert_eq!(
+            build_orders_target("").unwrap(),
+            "/api/admin/orders?filter=today&limit=40&format=lines"
+        );
+        // 插件可能传 format=lines，桥忽略之（本来就固定 lines）
+        assert_eq!(
+            build_orders_target("filter=today&format=lines").unwrap(),
+            "/api/admin/orders?filter=today&limit=40&format=lines"
+        );
+    }
+
+    #[test]
+    fn orders_all_and_recent7_and_date() {
+        assert_eq!(
+            build_orders_target("filter=all&limit=40").unwrap(),
+            "/api/admin/orders?filter=all&limit=40&format=lines"
+        );
+        assert_eq!(
+            build_orders_target("filter=recent7").unwrap(),
+            "/api/admin/orders?filter=recent7&limit=40&format=lines"
+        );
+        assert_eq!(
+            build_orders_target("date=2026-12-05&limit=20").unwrap(),
+            "/api/admin/orders?date=2026-12-05&limit=20&format=lines"
+        );
+        // date 优先于 filter
+        assert_eq!(
+            build_orders_target("filter=all&date=2026-12-05").unwrap(),
+            "/api/admin/orders?date=2026-12-05&limit=40&format=lines"
+        );
+    }
+
+    #[test]
+    fn orders_limit_is_clamped_and_garbage_ignored() {
+        assert_eq!(
+            build_orders_target("filter=all&limit=999").unwrap(),
+            "/api/admin/orders?filter=all&limit=100&format=lines"
+        );
+        assert_eq!(
+            build_orders_target("filter=all&limit=0").unwrap(),
+            "/api/admin/orders?filter=all&limit=40&format=lines"
+        );
+        assert_eq!(
+            build_orders_target("filter=all&limit=abc&weird=1").unwrap(),
+            "/api/admin/orders?filter=all&limit=40&format=lines"
+        );
+    }
+
+    #[test]
+    fn orders_reject_bad_date_and_filter() {
+        assert!(build_orders_target("date=2026-13-01").is_err());
+        assert!(build_orders_target("date=20261205").is_err());
+        assert!(build_orders_target("filter=yesterday").is_err());
+    }
+
+    #[test]
+    fn legacy_json_orders_become_lines() {
+        let json = r#"{"data":[
+            {"id":"m1","orderNo":"ORD1","contactName":"周亦然","status":"copying",
+             "packageName":"单人正片","scheduledDate":"2026-12-05","slotStart":"14:00","slotEnd":"15:30","photographer":"qinglin"},
+            {"id":"m2","orderNo":"ORD2","contactName":"a\tb","status":"unknown_x",
+             "packageName":"","scheduledDate":"2026-12-06","slotStart":"","slotEnd":"","photographer":""}
+        ]}"#;
+        let lines = json_orders_to_lines(json).expect("should convert");
+        let mut it = lines.lines();
+        assert_eq!(it.next(), Some("qtna-lines\t1"));
+        assert_eq!(
+            it.next(),
+            Some("order\tm1\tORD1\t周亦然\t拷贝中\t单人正片\t2026-12-05\t14:00-15:30\tqinglin")
+        );
+        // 制表符折成空格；未知状态、空字段写 '-'
+        assert_eq!(it.next(), Some("order\tm2\tORD2\ta b\t-\t-\t2026-12-06\t-\t-"));
+        assert_eq!(it.next(), Some("count\torder\t2"));
+        assert_eq!(it.next(), Some("end"));
+        assert_eq!(it.next(), None);
+        // 真实行协议（后端已升级）不会被二次转换
+        assert!(json_orders_to_lines("qtna-lines\t1\norder\tm1\nend\n").is_none());
+        // 坏 JSON 不 panic，直接放弃转换
+        assert!(json_orders_to_lines("{not json").is_none());
+    }
+
+    #[test]
+    fn yy_mm_dd_validation() {
+        assert!(is_yy_mm_dd("2026-12-05"));
+        assert!(is_yy_mm_dd("2026-01-31"));
+        assert!(!is_yy_mm_dd("2026-00-10"));
+        assert!(!is_yy_mm_dd("2026-12-32"));
+        assert!(!is_yy_mm_dd("26-12-05"));
+        assert!(!is_yy_mm_dd("2026/12/05"));
+        assert!(!is_yy_mm_dd("2026-12-05T00:00"));
+    }
 }
