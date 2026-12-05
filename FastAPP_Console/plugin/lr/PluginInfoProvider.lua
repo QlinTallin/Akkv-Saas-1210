@@ -3,6 +3,19 @@ PluginInfoProvider.lua —— 插件管理器里「两小只摄影」的说明�
 只放静态说明 + 一个「检测桌面端」按钮（按钮在异步任务里 ping 桥，不阻塞界面）。
 ]]
 
+-- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
+-- 统一用这个 shim 写日志：优先 LrLogger（写进 LrC 日志文件），任何一步失败都静默，绝不抛错。
+local function log(msg)
+  local ok, LrLogger = pcall(import, 'LrLogger')
+  if not ok or LrLogger == nil then return end
+  local ok2, logger = pcall(LrLogger, 'QTNA')
+  if not ok2 or logger == nil then return end
+  pcall(function() logger:enable('logfile') end)
+  if logger.trace then pcall(function() logger:trace(tostring(msg)) end)
+  elseif logger.info then pcall(function() logger:info(tostring(msg)) end) end
+end
+
+
 local LrTasks = import 'LrTasks'
 local LrView = import 'LrView'
 
@@ -36,10 +49,10 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
         local port = Bridge.discover(true)
         if port then
           statusText.title = string.format('已连接 127.0.0.1:%d（桌面桥在跑）', port)
-          print(string.format('[QTNA] ping 成功，桥端口 %d', port))
+          log(string.format('[QTNA] ping 成功，桥端口 %d', port))
         else
           statusText.title = '没连上：请先打开并登录「两小只摄影」桌面端'
-          print('[QTNA] ping 失败：17321-17329 都不通')
+          log('[QTNA] ping 失败：17321-17329 都不通')
         end
       end)
     end,

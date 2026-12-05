@@ -8,6 +8,30 @@ OrdersDialog.lua —— 插件的三个动作：
 Lua 沙箱没有 JSON 库，本文件不解析 JSON，只吃桌面端给的 key\tvalue 行协议。
 ]]
 
+-- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
+-- 统一用这个 shim 写日志：优先 LrLogger（写进 LrC 日志文件），任何一步失败都静默，绝不抛错。
+-- 同理，LrC 沙箱不保证有 os.date；用 LrDate 取"今天"，全流程 pcall 兜底。
+local function todayISO()
+  local ok, LrDate = pcall(import, 'LrDate')
+  if not ok or LrDate == nil then return nil end
+  local ok2, s = pcall(function()
+    return LrDate.timeToUserFormat(LrDate.currentTime(), '%Y-%m-%d')
+  end)
+  if ok2 and type(s) == 'string' and #s >= 8 then return s end
+  return nil
+end
+
+local function log(msg)
+  local ok, LrLogger = pcall(import, 'LrLogger')
+  if not ok or LrLogger == nil then return end
+  local ok2, logger = pcall(LrLogger, 'QTNA')
+  if not ok2 or logger == nil then return end
+  pcall(function() logger:enable('logfile') end)
+  if logger.trace then pcall(function() logger:trace(tostring(msg)) end)
+  elseif logger.info then pcall(function() logger:info(tostring(msg)) end) end
+end
+
+
 local LrApplication = import 'LrApplication'
 local LrDialogs = import 'LrDialogs'
 local LrPathUtils = import 'LrPathUtils'
@@ -158,7 +182,7 @@ end
 ------------------------------------------------------------------------
 
 function Dialog.runTodayOrders()
-  local today = os.date('%Y-%m-%d')
+  local today = todayISO()
   local orders, err = Bridge.orders(today)
   if not orders then
     return warn('连不上桌面端', err)
@@ -178,7 +202,7 @@ end
 ------------------------------------------------------------------------
 
 function Dialog.runViewMessages()
-  local orders, err = Bridge.orders(os.date('%Y-%m-%d'))
+  local orders, err = Bridge.orders(todayISO())
   if not orders then
     return warn('连不上桌面端', err)
   end
@@ -285,7 +309,7 @@ local function previewAndMaybeWrite(catalog, bundle, matched, matchedNames, phot
     cancelVerb = '取消',
   }
   if result ~= 'write' or #matched == 0 then
-    print('[QTNA] dry-run 结束：没有写入')
+    log('[QTNA] dry-run 结束：没有写入')
     return
   end
 
@@ -315,7 +339,7 @@ local function previewAndMaybeWrite(catalog, bundle, matched, matchedNames, phot
     end
   end)
 
-  print(string.format('[QTNA] 已写入收藏夹「%s」%d 张', collectionName, #matched))
+  log(string.format('[QTNA] 已写入收藏夹「%s」%d 张', collectionName, #matched))
   LrDialogs.message(
     '完成',
     string.format(
@@ -328,7 +352,7 @@ end
 
 function Dialog.runCreateCollection()
   local catalog = LrApplication.activeCatalog()
-  local orders, err = Bridge.orders(os.date('%Y-%m-%d'))
+  local orders, err = Bridge.orders(todayISO())
   if not orders then
     return warn('连不上桌面端', err)
   end
@@ -368,7 +392,7 @@ function Dialog.runCreateCollection()
   end
 
   local matched, matchedNames = matchPhotos(photos, picks)
-  print(string.format(
+  log(string.format(
     '[QTNA] dry-run 客户已选=%d 候选照片=%d(%s) 命中=%d 未命中=%d',
     #picks, #photos, scopeLabel, #matched, #picks - #matched
   ))

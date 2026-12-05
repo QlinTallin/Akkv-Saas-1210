@@ -1,6 +1,6 @@
 --[[
 Info.lua —— 两小只摄影 LrC 插件清单
-插件标识 studio.qtna.lrbridge，版本 0.6.0。
+插件标识 studio.qtna.lrbridge，版本 0.6.3。
 
 菜单项（LrC 规定每个菜单项的 file 必须是独立脚本，不能带参数）：
   帮助 > 插件额外功能 > 今日订单…

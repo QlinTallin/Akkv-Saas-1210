@@ -21,6 +21,30 @@ Bridge.lua —— 桌面端本地桥的 HTTP 封装 + 端口发现
 不弹窗、不写目录，这些都归 OrdersDialog.lua。
 ]]
 
+-- LrC 的 Lua 沙箱没有 print（线上报过 attempt to call global 'print' (a nil value)）。
+-- 统一用这个 shim 写日志：优先 LrLogger（写进 LrC 日志文件），任何一步失败都静默，绝不抛错。
+-- 同理，LrC 沙箱不保证有 os.date；用 LrDate 取"今天"，全流程 pcall 兜底。
+local function todayISO()
+  local ok, LrDate = pcall(import, 'LrDate')
+  if not ok or LrDate == nil then return nil end
+  local ok2, s = pcall(function()
+    return LrDate.timeToUserFormat(LrDate.currentTime(), '%Y-%m-%d')
+  end)
+  if ok2 and type(s) == 'string' and #s >= 8 then return s end
+  return nil
+end
+
+local function log(msg)
+  local ok, LrLogger = pcall(import, 'LrLogger')
+  if not ok or LrLogger == nil then return end
+  local ok2, logger = pcall(LrLogger, 'QTNA')
+  if not ok2 or logger == nil then return end
+  pcall(function() logger:enable('logfile') end)
+  if logger.trace then pcall(function() logger:trace(tostring(msg)) end)
+  elseif logger.info then pcall(function() logger:info(tostring(msg)) end) end
+end
+
+
 local LrHttp = import 'LrHttp'
 
 local Bridge = {
@@ -129,8 +153,11 @@ end
 
 --- 今日订单（或指定日期）：返回 orders 数组；失败 nil, errKind
 function Bridge.orders(date)
-  local day = date or os.date('%Y-%m-%d')
-  local body, err = Bridge.request('/plugin/orders?date=' .. tostring(day) .. '&format=lines')
+  local day = date or todayISO()
+  -- 取不到"今天"就别拼 date=nil，让桌面端按自己时区的今天处理
+  local qs = '?format=lines'
+  if day then qs = '?date=' .. tostring(day) .. '&format=lines' end
+  local body, err = Bridge.request('/plugin/orders' .. qs)
   if not body then
     return nil, err
   end
