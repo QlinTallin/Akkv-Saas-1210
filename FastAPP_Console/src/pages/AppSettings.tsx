@@ -6,9 +6,19 @@ import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
 import {
   getAutostartEnabled,
+  isDesktopApp,
   setAutostartEnabled,
   syncCloseToTray,
 } from '../lib/desktop'
+import {
+  openPluginDir,
+  getBridgeStatus,
+  installLrPlugin,
+  installLrPluginToDocuments,
+  pickPluginInstallDir,
+  syncBridgeSession,
+  type BridgeStatus,
+} from '../lib/bridge'
 import { BackdropSettings } from '../components/BackdropSettings'
 import { saveBackdrop, useAppearance, type FontChoice } from '../components/Backdrop'
 
@@ -166,6 +176,12 @@ export default function AppSettings() {
   const backupInputRef = useRef<HTMLInputElement>(null)
   const [dataMsg, setDataMsg] = useState('')
 
+  // PS / LR 插件：桥状态 + 安装入口（桥只在 127.0.0.1，token 由上面的 syncBridgeSession 同步）
+  const [bridge, setBridge] = useState<BridgeStatus | null>(null)
+  const [bridgeErr, setBridgeErr] = useState('')
+  const [pluginMsg, setPluginMsg] = useState('')
+  const [pluginBusy, setPluginBusy] = useState(false)
+
   // 工作室
   const [studioErr, setStudioErr] = useState('')
   const [studioName, setStudioName] = useState('')
@@ -215,6 +231,76 @@ export default function AppSettings() {
   useEffect(() => {
     void getAutostartEnabled().then(setAutostart)
   }, [])
+
+  // 读 LrC 插件本地桥状态（浏览器预览里没有桥，返回 null）
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const status = await getBridgeStatus()
+        if (alive) {
+          setBridge(status)
+          setBridgeErr('')
+        }
+      } catch (e) {
+        if (alive) setBridgeErr(e instanceof Error ? e.message : String(e))
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  async function refreshBridge() {
+    setBridgeErr('')
+    try {
+      await syncBridgeSession(true)
+      setBridge(await getBridgeStatus())
+    } catch (e) {
+      setBridgeErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function installToPickedDir() {
+    setPluginBusy(true)
+    setPluginMsg('')
+    try {
+      const dir = await pickPluginInstallDir()
+      if (!dir) {
+        setPluginMsg('已取消选择（没有复制任何文件）')
+        return
+      }
+      const path = await installLrPlugin(dir)
+      setPluginMsg(`已复制到：${path}。打开 LrC 的「文件 > 插件管理」，点「添加」，选中这个 .lrplugin 文件夹。`)
+    } catch (e) {
+      setPluginMsg(`安装失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setPluginBusy(false)
+    }
+  }
+
+  async function installToDocuments() {
+    setPluginBusy(true)
+    setPluginMsg('')
+    try {
+      const path = await installLrPluginToDocuments()
+      setPluginMsg(`已复制到：${path}。打开 LrC 的「文件 > 插件管理」，点「添加」，选中这个 .lrplugin 文件夹。`)
+    } catch (e) {
+      setPluginMsg(`安装失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setPluginBusy(false)
+    }
+  }
+
+  async function openPluginFolder() {
+    setPluginMsg('')
+    try {
+      const path = await openPluginDir()
+      setPluginMsg(`已打开：${path}`)
+    } catch (e) {
+      setPluginMsg(`打不开：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   async function toggleAutostart(enable: boolean) {
     setAutostartBusy(true)
@@ -594,6 +680,54 @@ export default function AppSettings() {
           </Row>
         </dl>
         {dataMsg ? <div className="alert ok" style={{ marginTop: 10 }}>{dataMsg}</div> : null}
+      </Section>
+
+      {/* ⑤ PS / LR 插件（本机桥 + 安装） */}
+      <Section
+        title="PS / LR 插件"
+        desc="Lightroom Classic 插件只和本机 127.0.0.1 的桥通信，由桌面端代它连服务器；插件本身不联网、不保存密码。"
+      >
+        <dl className="settings-rows">
+          <Row label="本地桥" hint="桌面端开着就自动在 17321~17329 里挑一个空闲端口。" block>
+            <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
+              {bridge
+                ? bridge.running
+                  ? `运行中：127.0.0.1:${bridge.port ?? '?'}${bridge.hasToken ? '' : '（还没拿到登录凭证，重新登录一次即可）'}`
+                  : `没有运行：17321~17329 可能都被占用，重启桌面端试试。${bridge.hasToken ? '' : '当前也没有登录凭证。'}`
+                : bridgeErr
+                  ? `读取失败：${bridgeErr}`
+                  : isDesktopApp()
+                    ? '正在读取…'
+                    : '浏览器预览里没有本地桥，请在桌面端查看。'}
+            </span>
+            <Button variant="ghost" onClick={() => void refreshBridge()}>
+              刷新状态
+            </Button>
+          </Row>
+          <Row label="插件目录" hint="「文档」下这一份是安装源；LrC 里要把它添加进插件管理器。" block>
+            <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
+              {bridge?.pluginDir || '文档/qtna-bridge.lrplugin'}
+            </span>
+            <Button variant="ghost" onClick={() => void openPluginFolder()} disabled={!isDesktopApp()}>
+              打开插件目录
+            </Button>
+          </Row>
+          <Row label="安装 LrC 插件" hint="选一个目录复制一份 .lrplugin；乱选目录不影响，删掉即可。" block>
+            <Button onClick={() => void installToPickedDir()} disabled={!isDesktopApp() || pluginBusy}>
+              选择目录并安装
+            </Button>
+            <Button variant="ghost" onClick={() => void installToDocuments()} disabled={!isDesktopApp() || pluginBusy}>
+              装到「文档」
+            </Button>
+          </Row>
+          {pluginMsg ? (
+            <Row label=" " block>
+              <span className="field-hint" style={{ textAlign: 'left', margin: 0 }}>
+                {pluginMsg}
+              </span>
+            </Row>
+          ) : null}
+        </dl>
       </Section>
 
       {/* ⑤ 工作室（店长专属） */}

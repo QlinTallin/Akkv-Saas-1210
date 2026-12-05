@@ -3,7 +3,7 @@ import multer from 'multer'
 import { z } from 'zod'
 import { requireAuth } from '../auth'
 import { config } from '../config'
-import { exec, query } from '../db'
+import { exec, one, query } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId } from '../lib/id'
 import { buildKey, extOf, storage } from '../storage'
@@ -49,6 +49,16 @@ function parseKind(raw: unknown): StorageKind {
   return KINDS.includes(v) ? v : 'misc'
 }
 
+// order_files 的 kind 枚举（见 sql/015 + 018）。和上面的 StorageKind 不是一回事：
+// StorageKind 决定对象存储里的目录，ORDER_FILE_KINDS 决定这条记录在订单里算什么文件。
+const ORDER_FILE_KINDS = ['raw', 'retouch', 'final', 'preview', 'plan', 'other'] as const
+type OrderFileKind = (typeof ORDER_FILE_KINDS)[number]
+
+function parseOrderFileKind(raw: unknown): OrderFileKind {
+  const v = String(raw ?? '').trim()
+  return (ORDER_FILE_KINDS as readonly string[]).includes(v) ? (v as OrderFileKind) : 'other'
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: config.upload.maxMb * 1024 * 1024 },
@@ -82,6 +92,36 @@ miscRouter.post(
       url,
       file.size,
     ])
+
+    // 带了 orderId 就顺手挂成订单文件（LrC 插件/桌面端上传待选、试修图时用）。
+    // 不带 orderId 的老调用完全不变，前端 uploadFile() 仍然只拿 URL。
+    // fs_name 记「上传时的原始文件名」——摄影师在 LrC 里不改文件名，插件靠它比对。
+    const orderId = String(req.body?.orderId ?? '').trim()
+    if (orderId) {
+      if (orderId.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
+      const row = await one<{ id: string; user_id: string }>('SELECT id, user_id FROM orders WHERE id = ? LIMIT 1', [
+        orderId,
+      ])
+      if (!row) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+      const isMerchant = req.user!.role === 'admin' || req.user!.role === 'photographer'
+      if (!isMerchant && row.user_id !== req.user!.id) {
+        throw ApiError.forbidden('不能往别人的订单里传文件', 'FORBIDDEN')
+      }
+      await exec(
+        'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, created_by) VALUES (?,?,?,?,?,?,?,?)',
+        [
+          newId(),
+          orderId,
+          parseOrderFileKind(req.body?.fileKind),
+          file.originalname.slice(0, 160),
+          file.originalname.slice(0, 255),
+          url,
+          file.size,
+          req.user!.id,
+        ],
+      )
+    }
+
     // 前端 uploadFile() 期望直接拿到一个字符串地址
     ok(res, url)
   }),

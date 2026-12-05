@@ -6,7 +6,16 @@ import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
 import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
 import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
-import { assertTransition, type OrderStatus } from '../lib/order-status'
+import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
+import {
+  buildPluginBundle,
+  PLUGIN_MESSAGE_LIMIT,
+  pluginBundleToRecords,
+  pluginOrderListToRecords,
+  toPluginLines,
+  type PluginFileRowLike,
+  type PluginMessageRowLike,
+} from '../lib/plugin'
 import { assertQuota } from '../lib/quota'
 import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../services/schedule'
 import { addMinutes, isDate, isMonth } from '../lib/time'
@@ -36,6 +45,12 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+}
+
+/** 状态 → 中文标签，给插件行协议用（插件端不自己维护一份状态表） */
+function statusLabel(status: string): string {
+  const meta = ORDER_STATUS_META[status as OrderStatus]
+  return meta ? meta.label : status
 }
 
 async function log(orderId: string, action: string, actorId: string, payload?: unknown): Promise<void> {
@@ -85,7 +100,13 @@ adminRouter.get(
       (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
       ' ORDER BY scheduled_date DESC, slot_start LIMIT 300'
     const rows = await query<OrderRow>(sql, params)
-    ok(res, rows.map(mapOrder))
+    const orders = rows.map(mapOrder)
+    // 插件（Lua 里没有 JSON 库）走纯文本行协议；后台前端仍拿 JSON
+    if (String(req.query.format ?? '') === 'lines') {
+      res.type('text/plain; charset=utf-8').send(toPluginLines(pluginOrderListToRecords(orders, statusLabel)))
+      return
+    }
+    ok(res, orders)
   }),
 )
 
@@ -910,7 +931,7 @@ adminRouter.get(
 
     const [files, messages, plans, logs, customer, selections] = await Promise.all([
       query(
-        'SELECT id, order_id, kind, name, url, size, note, created_at FROM order_files WHERE order_id = ? ORDER BY kind, created_at',
+        'SELECT id, order_id, kind, name, fs_name, url, size, note, created_at FROM order_files WHERE order_id = ? ORDER BY kind, created_at',
         [order.id],
       ),
       query(
@@ -954,9 +975,52 @@ adminRouter.get(
   }),
 )
 
+/* ---------------------------------------------------------------------------
+ * GET /orders/:id/plugin —— LrC 插件「一次取完」的紧凑包
+ *
+ * 插件在 Lightroom 里只做 LrC 擅长的事（建收藏夹、打五星、打关键词），
+ * 所以这里把一单需要的全部数据压成一次响应：
+ *   订单头 + 最近 20 条客户意见 + 客户已选文件名 + 文件清单 {fsName,url,kind}。
+ * ?format=lines 返回纯文本行协议（Lua 里没有 JSON 库），格式见 src/lib/plugin.ts。
+ * ------------------------------------------------------------------------- */
+adminRouter.get(
+  '/orders/:id/plugin',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const [files, messages, selections] = await Promise.all([
+      query('SELECT fs_name, name, url, kind FROM order_files WHERE order_id = ? ORDER BY kind, created_at', [order.id]),
+      query(
+        'SELECT stage, sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at DESC LIMIT ?',
+        [order.id, PLUGIN_MESSAGE_LIMIT],
+      ),
+      query('SELECT file_name FROM order_selections WHERE order_id = ? AND picked = 1 ORDER BY file_name', [order.id]),
+    ])
+    const apiOrder = mapOrder(order)
+    const bundle = buildPluginBundle({
+      order: apiOrder,
+      statusText: statusLabel(String(apiOrder.status)),
+      customerName: String(apiOrder.contactName ?? ''),
+      files: files as unknown as PluginFileRowLike[],
+      // 老数据 / 手滑可能留下空文件名：buildPluginBundle 里统一过滤
+      picked: selections.map((s) => String((s as { file_name?: unknown }).file_name ?? '')),
+      // 查的是最近 20 条（DESC），给插件时按时间正序
+      messages: (messages as unknown as PluginMessageRowLike[]).slice().reverse(),
+    })
+    if (String(req.query.format ?? '') === 'lines') {
+      res.type('text/plain; charset=utf-8').send(toPluginLines(pluginBundleToRecords(bundle)))
+      return
+    }
+    ok(res, bundle)
+  }),
+)
+
 const FILE_BODY = z.object({
   kind: z.enum(['raw', 'retouch', 'final', 'preview', 'plan', 'other']),
   name: z.string().trim().min(1).max(160),
+  // 上传时的原始文件名；老前端不传就回退 name
+  fsName: z.string().trim().max(255).optional(),
   url: z.string().trim().min(1).max(800),
   size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   note: z.string().trim().max(200).optional(),
@@ -971,8 +1035,8 @@ adminRouter.post(
     const b = FILE_BODY.parse(req.body ?? {})
     const id = newId()
     await exec(
-      'INSERT INTO order_files (id, order_id, kind, name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?)',
-      [id, order.id, b.kind, b.name, b.url, b.size, b.note ?? null, req.user!.id],
+      'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+      [id, order.id, b.kind, b.name, (b.fsName ?? b.name).slice(0, 255), b.url, b.size, b.note ?? null, req.user!.id],
     )
     if (b.kind === 'final') {
       await exec('UPDATE orders SET download_url = ? WHERE id = ?', [b.url, order.id])

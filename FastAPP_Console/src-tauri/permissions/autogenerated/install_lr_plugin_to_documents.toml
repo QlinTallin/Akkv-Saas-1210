@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-install-lr-plugin-to-documents"
+description = "Enables the install_lr_plugin_to_documents command without any pre-configured scope."
+commands.allow = ["install_lr_plugin_to_documents"]
+
+[[permission]]
+identifier = "deny-install-lr-plugin-to-documents"
+description = "Denies the install_lr_plugin_to_documents command without any pre-configured scope."
+commands.deny = ["install_lr_plugin_to_documents"]

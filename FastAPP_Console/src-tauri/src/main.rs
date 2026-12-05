@@ -9,6 +9,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
 
+mod plugin_bridge;
 mod we_fileserve;
 mod we_scan;
 
@@ -584,9 +585,13 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(build_autostart_plugin())
+        // LrC 插件「安装」按钮的文件夹选择框；Rust 侧直接调，前端不打包 JS 插件
+        .plugin(tauri_plugin_dialog::init())
         .manage(CloseToTray(Mutex::new(true)))
         .setup(|app| {
             build_tray(app.handle())?;
+            // 本机插件桥：127.0.0.1:17321~17329，给 Lightroom Classic 插件用
+            plugin_bridge::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -608,7 +613,13 @@ fn main() {
             get_gpu,
             set_gpu,
             save_export,
-            set_close_to_tray
+            set_close_to_tray,
+            plugin_bridge::set_bridge_session,
+            plugin_bridge::bridge_status,
+            plugin_bridge::pick_plugin_install_dir,
+            plugin_bridge::install_lr_plugin,
+            plugin_bridge::install_lr_plugin_to_documents,
+            plugin_bridge::open_plugin_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

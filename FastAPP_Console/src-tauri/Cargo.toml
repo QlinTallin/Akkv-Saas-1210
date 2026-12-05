@@ -1,6 +1,6 @@
 [package]
 name = "qtna-workbench"
-version = "0.5.5"
+version = "0.6.0"
 description = "QTNA 工作台"
 edition = "2021"
 
@@ -14,8 +14,11 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 # 开机自启：Windows 写 HKCU\...\CurrentVersion\Run，macOS 用 LaunchAgent。
 tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
 # 单实例：第二次启动把已有窗口顶到前面并让新进程退出，避免 0x8007139F。
 tauri-plugin-single-instance = "2"
+tiny_http = "0.12"
+ureq = "2"
 
 [profile.release]
 codegen-units = 1

@@ -16,6 +16,12 @@
     "allow-set-gpu",
     "allow-save-export",
     "allow-set-close-to-tray",
+    "allow-set-bridge-session",
+    "allow-bridge-status",
+    "allow-pick-plugin-install-dir",
+    "allow-install-lr-plugin",
+    "allow-install-lr-plugin-to-documents",
+    "allow-open-plugin-dir",
     "autostart:default"
   ]
 }

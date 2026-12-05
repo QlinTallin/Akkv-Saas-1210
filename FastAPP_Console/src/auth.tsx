@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, getToken, setToken, type User } from './api'
+import { syncBridgeSession } from './lib/bridge'
 
 interface AuthState {
   user: User | null
@@ -20,19 +21,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const boot = async () => {
       if (!getToken()) {
         setReady(true)
+        void syncBridgeSession()
         return
       }
       try {
         const me = await api.me()
         if (alive) setUser(me)
+        void syncBridgeSession()
       } catch {
         setToken(null)
+        void syncBridgeSession()
       } finally {
         if (alive) setReady(true)
       }
     }
     void boot()
-    const onExpired = () => setUser(null)
+    const onExpired = () => {
+      setUser(null)
+      void syncBridgeSession()
+    }
     window.addEventListener('fastapp:expired', onExpired)
     return () => {
       alive = false
@@ -44,11 +51,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await api.login(phone, code)
     setToken(result.token)
     setUser(result.user)
+    void syncBridgeSession()
   }, [])
 
   const logout = useCallback(() => {
     setToken(null)
     setUser(null)
+    void syncBridgeSession()
   }, [])
 
   const value = useMemo(() => ({ user, ready, login, logout }), [user, ready, login, logout])

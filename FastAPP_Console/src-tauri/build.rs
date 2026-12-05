@@ -16,6 +16,14 @@ fn main() {
                 // 关闭主窗口的行为（最小化到托盘 / 直接退出）由前端设置页决定，
                 // 通过这条命令把布尔值同步给 Rust 侧，所以要一起过 ACL。
                 "set_close_to_tray",
+                // LrC 插件本地桥：前端把 admin token / 后端地址写进桥的内存全局，
+                // 设置页显示桥状态、安装/打开插件目录。
+                "set_bridge_session",
+                "bridge_status",
+                "pick_plugin_install_dir",
+                "install_lr_plugin",
+                "install_lr_plugin_to_documents",
+                "open_plugin_dir",
             ]),
         ),
     )
