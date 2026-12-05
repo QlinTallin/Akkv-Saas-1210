@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from '../icons/Icon'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { isStaff, useAuth } from '../auth'
@@ -98,6 +98,38 @@ export function Shell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const { theme, toggle } = useTheme()
 
+  // 折叠态「选中」用一条绝对定位的 pill 做位移动画（见 styles-pages.css 0.6.8 段）。
+  // 为什么要 JS 量 offsetTop：导航项是按组排的，组间距/字体变化都会影响位置，
+  // 用 offsetTop（相对 .nav）比手算更稳。
+  const navRef = useRef<HTMLElement | null>(null)
+  const [pillTop, setPillTop] = useState(0)
+  const [pillOn, setPillOn] = useState(false)
+
+  useEffect(() => {
+    if (!collapsed) {
+      setPillOn(false)
+      return
+    }
+    const sync = () => {
+      const nav = navRef.current
+      const active = nav?.querySelector<HTMLElement>('.nav-item.active')
+      if (!nav || !active) {
+        setPillOn(false)
+        return
+      }
+      setPillTop(active.offsetTop)
+      setPillOn(true)
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null
+    if (ro && navRef.current) ro.observe(navRef.current)
+    return () => {
+      window.removeEventListener('resize', sync)
+      ro?.disconnect()
+    }
+  }, [collapsed, location.pathname, user?.id])
+
   // 折叠状态落盘；Ctrl+B 是参考桌面端编辑器的习惯键
   useEffect(() => {
     try {
@@ -148,7 +180,14 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <div className="store-line">当前门店 · 默认门店</div>
 
-        <nav className="nav">
+        <nav className="nav" ref={navRef}>
+          {collapsed ? (
+            <span
+              className={`nav-active-pill${pillOn ? ' is-on' : ''}`}
+              style={{ transform: `translateY(${pillTop}px)` }}
+              aria-hidden="true"
+            />
+          ) : null}
           {GROUPS.map((g) => {
             const items = g.items.filter((i) => !i.roles || (user && isStaff(user) && i.roles.includes(user.role as 'admin' | 'photographer')))
             if (items.length === 0) return null

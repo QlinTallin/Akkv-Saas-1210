@@ -620,3 +620,95 @@ body,
   background: var(--surface-2);
   color: var(--ink);
 }
+
+/* ============ 0.6.8：折叠侧栏收尾（居中 / 位移动画 / 滚动条） ============
+   1) 40×40 方块在 56px 栏内水平居中、四周 8px：侧栏左右 padding 归零，交给 .nav 的 8px padding；
+   2) 选中背景改成绝对定位的 .nav-active-pill，切换项时做 180ms 位移；
+   3) 折叠态不出现占位滚动条（scrollbar-width:none），nav 仍可纵向滚动。 */
+
+.shell.is-collapsed .sidebar {
+  padding: 14px 0 12px;
+  overflow: hidden;
+  /* 去掉 1px 右边框，56px 宽度里才能放下 8 + 40 + 8 */
+  border-right: 0;
+}
+
+/* .nav-group 原本有 0 8px 内边距（会让图标列整体右移 8px、右侧被裁） */
+.shell.is-collapsed .nav-group {
+  padding-inline: 0;
+  margin-bottom: 10px;
+}
+
+.shell.is-collapsed .nav {
+  position: relative;
+  min-height: 0;
+  padding: 0 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.shell.is-collapsed .nav::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 2×40 + 2×8 = 56：方块四周正好各 8px */
+.shell.is-collapsed .nav-item {
+  position: relative;
+  z-index: 1;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 4px;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+  border-left: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+}
+
+.shell.is-collapsed .nav-item > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* 选中项的底色由 pill 负责；item 只负责图标/文字颜色，避免两层实色叠出边 */
+.shell.is-collapsed .nav-item.active {
+  background: transparent;
+  color: var(--primary-ink);
+  border-left-color: transparent;
+  box-shadow: none;
+}
+.shell.is-collapsed .nav-item.active > svg {
+  color: var(--primary-ink);
+}
+
+.nav-active-pill {
+  position: absolute;
+  left: 8px;
+  top: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--primary);
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.nav-active-pill.is-on {
+  opacity: 1;
+}
+
+.shell.is-collapsed .nav-item:hover:not(.active) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-active-pill {
+    transition: none;
+  }
+}
