@@ -214,7 +214,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink2);
-  background: var(--surface-2, rgba(127, 135, 150, 0.1));
+  background: var(--surface-2);
   border-left: 3px solid var(--danger);
   border-radius: 8px;
 }
@@ -248,7 +248,7 @@
 }
 
 .dash-plan-row:hover {
-  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+  background: var(--surface-2);
 }
 
 .dash-time {
@@ -306,7 +306,7 @@
 }
 
 .dash-todo-row:hover {
-  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+  background: var(--surface-2);
 }
 
 .dash-todo-n {
@@ -425,7 +425,7 @@
   display: block;
   overflow: hidden;
   height: 7px;
-  background: var(--surface-2, rgba(127, 135, 150, 0.14));
+  background: var(--surface-2);
   border-radius: 99px;
 }
 
@@ -465,7 +465,7 @@
 }
 
 .dash-equip-row:hover {
-  background: var(--surface-2, rgba(127, 135, 150, 0.08));
+  background: var(--surface-2);
 }
 
 .dash-equip-dot {
@@ -649,11 +649,11 @@
    0.5.4 用户反馈"首页卡片圆角一下"：圆角保留 12px（与 styles-pages.css 的
    极简圆角修正一致），只去掉底色/边框/阴影。 */
 :root[data-minimal='on'][data-backdrop='on'] .dash-grid > .card.dash-card {
-  background: rgba(var(--glass-rgb), 0.26) !important;
+  background: var(--x-glass-tint-weak) !important;
   -webkit-backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
   backdrop-filter: var(--glass-filter, blur(16px) saturate(140%)) !important;
   border: 0 !important;
-  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.5)) !important;
+  border-bottom: 1px solid var(--glass-border) !important;
   border-radius: 12px !important;
   box-shadow: none !important;
 }
@@ -663,9 +663,9 @@
    中性暖色的半透明遮罩（≈40%，壁纸纹路仍然透出来，不是 0.9 的白纸），
    深色主题才是真正的压暗。两者都用 max() 尊重用户在设置里调高的背景暗度。 */
 :root[data-backdrop='on'] .backdrop-scrim {
-  background: rgba(233, 230, 223, max(0.42, var(--bd-dim, 0.35))) !important;
+  background: var(--x-scrim-page-light) !important;
 }
 
 :root[data-backdrop='on'][data-theme='dark'] .backdrop-scrim {
-  background: rgba(9, 10, 14, max(0.5, var(--bd-dim, 0.35))) !important;
+  background: var(--x-scrim-page-dark) !important;
 }

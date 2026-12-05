@@ -30,7 +30,7 @@ const SAMPLE_STEP = 3
 /** 画布面积超过这个值（超宽屏 + 高 hero）时退回 4px，控制采样成本 */
 const BIG_AREA = 1_200_000
 /** 调色板：樱绯 / 靛蓝 / 松绿 / 琥珀 / 补色（0.5.3 全彩色） */
-const PALETTE = ['#C84B70', '#4E5D94', '#26936A', '#C78124', '#8BA0E6']
+const PALETTE = ['#C84B70', '#4E5D94', '#26936A', '#C78124', '#8BA0E6'] // token-exempt: canvas 粒子调色板（规范 §1 全彩粒子），canvas API 不能用 CSS var
 /** 每个调色板颜色生成 7 个 ±6° 色相变体，用于"轻微色相漂移" */
 const HUE_VARIANTS = 7
 /** 掉帧阈值：低于它就先降 DPR */
@@ -160,7 +160,7 @@ export default function ParticleTitle({ text }: { text: string }) {
     let raf = 0
     let running = false
     let destroyed = false
-    let color = '#a94e66'
+    let color = '#a94e66' // token-exempt: --primary 读取失败时的兜底（Canvas 需要具体色值）
     let lastTs = 0
     let fpsAt = 0
     let frames = 0
@@ -206,7 +206,7 @@ export default function ParticleTitle({ text }: { text: string }) {
       off.height = height
       const octx = off.getContext('2d')
       if (!octx) return
-      drawText(octx, text, width, height, fontSize, '#fff')
+      drawText(octx, text, width, height, fontSize, '#fff') // token-exempt: 离屏遮罩用纯白取 alpha，非 UI 颜色
       const data = octx.getImageData(0, 0, width, height).data
       const step = width * height > BIG_AREA ? 4 : SAMPLE_STEP
       const points: { x: number; y: number }[] = []

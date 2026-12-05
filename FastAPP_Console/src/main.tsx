@@ -4,6 +4,8 @@ import { BrowserRouter } from 'react-router-dom'
 import { AuthProvider } from './auth'
 import App from './App'
 import { syncCloseToTrayFromPrefs } from './lib/desktop'
+// 0.6.1 token 层：变量只在这里定义（规范 §10 阶段 A），必须排在其它样式之前。
+import './tokens.css'
 import './styles.css'
 import './styles-backdrop.css'
 // 0.5.4 页面级覆盖：必须放在全局样式之后，才能盖住 styles.css 的 .table{min-width:0} /

@@ -81,7 +81,7 @@ export interface BackdropConfig extends AppearanceConfig {
 export const BACKDROP_DEFAULT: BackdropConfig = {
   ...APPEARANCE_DEFAULT,
   kind: 'none',
-  color: '#4f628f',
+  color: '#4f628f', // token-exempt: 默认壁纸底色（BackdropConfig 默认值，壁纸/画布色板，见规范 §1 壁纸色板）
   name: '',
   steam: null,
 }
