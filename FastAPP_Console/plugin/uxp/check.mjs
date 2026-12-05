@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.5', 'version = 0.1.5', String(m.version));
+  ok(m.version === '0.1.6', 'version = 0.1.6', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -459,7 +459,7 @@ if (!jsRaw) {
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.5'/.test(jsRaw), '面板版本 0.1.5');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.6'/.test(jsRaw), '面板版本 0.1.6');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -645,6 +645,30 @@ ok(!existsSync(join(panelDir, 'package.json')), '面板目录没有 package.json
 ok(!existsSync(join(panelDir, 'node_modules')), '面板目录没有 node_modules（可直接加载）');
 const totalBytes = files.reduce((sum, f) => (existsSync(join(panelDir, f)) ? sum + statSync(join(panelDir, f)).size : sum), 0);
 pass('面板主体体积', `${(totalBytes / 1024).toFixed(1)} KB（不含 zip 压缩）`);
+
+/* ---------------- 0.1.6：近 7 天视图区间 ---------------- */
+section('0.1.6 近 7 天视图区间');
+ok(/function viewRange\s*\(/.test(jsRaw), '存在 viewRange（选中态/计数/列表的唯一真源）');
+ok(/shiftDate\(today, -6\)/.test(jsRaw), '近 7 天区间写死为 [今天-6, 今天]（含今天）');
+ok(/function filterOrdersForView\s*\(/.test(jsRaw), '存在 filterOrdersForView（统一过滤）');
+ok(/orderShootDate\s*\(/.test(jsRaw), '按订单拍摄日期 scheduledDate 过滤（不是创建时间）');
+ok(/state\.viewRange\s*=\s*viewRange\(view, date\)/.test(jsRaw), 'fetchOrders 记录 viewRange，供标题/计数/列表共用');
+ok(/return finish\(normalizeOrderListJson/.test(jsRaw) && /return finish\(parsed\.orders\)/.test(jsRaw), '行协议与 JSON 两条返回都过同一过滤器');
+ok(/return finish\(mockOrderList\(view, date\)\)/.test(jsRaw), 'mock 数据走同一过滤器（浏览器验证可信）');
+ok(!/return all\.filter\(function \(o\) \{\s*return o\.scheduledDate === '2026-12-05'/.test(jsRaw), 'mock 里不再有「今天」硬编码日期过滤');
+ok(/function resetListState\s*\(/.test(jsRaw), '切换视图时清空选中单/详情（右侧不再残留上一单）');
+ok(/function scrollListsToTop\s*\(/.test(jsRaw), '切换视图时滚动回到顶部');
+ok(/if \(!v\) \{/.test(jsRaw) && /state\.view = 'today'/.test(jsRaw), '日期清空则回落「今天」');
+ok(/一单都没有/.test(jsRaw), '空态：全部视图为「一单都没有」');
+ok(/近 7 天没有订单/.test(jsRaw), '空态：近 7 天没有订单');
+ok(/近 7 天（含今天）还没有安排拍摄的订单/.test(jsRaw), '近 7 天空态说明区间含义');
+ok(/viewFilter: viewFilter/.test(jsRaw), '自检 JSON 带 viewFilter 三个计数');
+ok(/recent7Has3DaysAgo/.test(jsRaw) && /recent7Excludes10DaysAgo/.test(jsRaw), '自检构造 3 单：近 7 天含 3 天前、排除 10 天前');
+ok(/expected: \{ today: 1, recent7: 2, all: 3 \}/.test(jsRaw), '自检期望值写死 今天1 / 近7天2 / 全部3');
+ok(/var same = state\.view === view/.test(jsRaw), '重复点同一分段不重复拉数据，但仍重置滚动');
+ok(/var SEG_IDS = \{ today: 'segToday', all: 'segAll', recent7: 'segRecent', date: 'segDate' \}/.test(jsRaw), '分段按钮 id 显式映射（recent7 → segRecent，不再推导 segRecent7）');
+ok(/function segButton\s*\(/.test(jsRaw), '选中态与点击都走 segButton 映射');
+ok(!/\$\('seg' \+ view\.charAt\(0\)/.test(jsRaw), '禁止再用 seg+首字母推导按钮 id（近 7 天按钮曾因此无监听）');
 
 /* ---------------- 输出 ---------------- */
 const failures = results.filter((r) => r.type === 'fail');

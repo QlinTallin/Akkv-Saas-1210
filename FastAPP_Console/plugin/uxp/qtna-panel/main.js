@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.5';
+  var PANEL_VERSION = '0.1.6';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
@@ -926,8 +926,53 @@
     });
   }
 
+  /* ---------- 视图区间（0.1.6：选中态 / 标题计数 / 列表三处的唯一真源） ----------
+     近 7 天 = [今天-6, 今天]，含今天；按订单的**拍摄日期** scheduledDate 过滤（不是创建时间）。 */
+  function shiftDate(str, days) {
+    var base = isValidDate(str) ? new Date(str + 'T00:00:00') : new Date();
+    base.setDate(base.getDate() + days);
+    return [base.getFullYear(), pad2(base.getMonth() + 1), pad2(base.getDate())].join('-');
+  }
+
+  function viewRange(view, date) {
+    var today = todayStr();
+    if (view === 'recent7') return { from: shiftDate(today, -6), to: today };
+    if (view === 'today') return { from: today, to: today };
+    if (view === 'date') return { from: date, to: date };
+    return null;
+  }
+
+  function orderShootDate(o) {
+    return o && o.scheduledDate ? String(o.scheduledDate).slice(0, 10) : '';
+  }
+
+  function filterOrdersForView(orders, view, date) {
+    var range = viewRange(view, date);
+    if (!range) return (orders || []).slice();
+    var out = [];
+    for (var i = 0; i < orders.length; i++) {
+      var d = orderShootDate(orders[i]);
+      if (!d) continue;
+      if (d >= range.from && d <= range.to) out.push(orders[i]);
+    }
+    return out;
+  }
+
   function fetchOrders() {
+    var view = state.view;
+    var date = state.date;
+    state.viewRange = viewRange(view, date);
+    /* 0.1.6：除「日期」直接用 date 参数外，其余视图统一向桥要全量再本地按拍摄日期过滤，
+       避免桥的 recent7 语义与面板区间不一致（之前「选了近 7 天但列表仍像今天」的根源）。 */
     var q;
+    if (view === 'date') {
+      q = 'date=' + encodeURIComponent(date);
+    } else {
+      q = 'filter=all&limit=40';
+    }
+    var finish = function (orders) {
+      return filterOrdersForView(orders || [], view, date);
+    };
     if (state.view === 'date') {
       q = 'date=' + encodeURIComponent(state.date);
     } else {
@@ -936,7 +981,7 @@
     if (useMock) {
       state.ordersUnchanged = false;
       return delay(150).then(function () {
-        return mockOrderList(state.view, state.date);
+        return finish(mockOrderList(view, date));
       });
     }
     return bridgeGet('/plugin/orders?' + q + '&format=lines', 8000).then(function (res) {
@@ -945,10 +990,10 @@
       /* 与上次响应逐字节比较：完全相同就连解析后的 DOM 更新都省掉 */
       state.ordersUnchanged = text === state.lastOrdersText;
       state.lastOrdersText = text;
-      if (text.charAt(0) === '{') return normalizeOrderListJson(JSON.parse(text));
+      if (text.charAt(0) === '{') return finish(normalizeOrderListJson(JSON.parse(text)));
       var parsed = parseLines(text);
       if (!parsed) throw new BridgeError('bad_response', '订单列表行协议无法解析');
-      return parsed.orders;
+      return finish(parsed.orders);
     });
   }
 
@@ -1727,11 +1772,12 @@
     if (state.view === 'today') return '今天没有订单';
     if (state.view === 'recent7') return '近 7 天没有订单';
     if (state.view === 'date') return '这一天没有订单';
-    return '还没有订单';
+    return '一单都没有';
   }
 
   function emptyDescForView() {
     if (state.view === 'today') return '换个时间范围看看，或者等今天的新订单进来。';
+    if (state.view === 'recent7') return '近 7 天（含今天）还没有安排拍摄的订单，可以切到「全部」看看。';
     if (state.view === 'date') return '确认日期是否写对，也可以切到「全部」看看。';
     return '在桌面端录入订单后，这里就会出现。';
   }
@@ -2110,10 +2156,19 @@
     if (state.layoutLog.length > 20) state.layoutLog.shift();
   }
 
+  /* 0.1.6：分段按钮 id 与视图 key 不是同一条命名规则（recent7 ↔ segRecent），
+     之前用 'seg' + 首字母大写推导出 segRecent7，DOM 里并不存在：
+     结果「近 7 天」按钮既没有点击监听、也永远不会更新选中态。这里显式建映射。 */
+  var SEG_IDS = { today: 'segToday', all: 'segAll', recent7: 'segRecent', date: 'segDate' };
+
+  function segButton(view) {
+    return $(SEG_IDS[view] || '');
+  }
+
   function renderSegments() {
     var views = ['today', 'all', 'recent7', 'date'];
     for (var i = 0; i < views.length; i++) {
-      var btn = $('seg' + views[i].charAt(0).toUpperCase() + views[i].slice(1));
+      var btn = segButton(views[i]);
       if (!btn) continue;
       btn.setAttribute('aria-pressed', state.view === views[i] ? 'true' : 'false');
     }
@@ -2362,7 +2417,7 @@
     var segs = ['today', 'all', 'recent7', 'date'];
     for (i = 0; i < segs.length; i++) {
       (function (view) {
-        var btn = $('seg' + view.charAt(0).toUpperCase() + view.slice(1));
+        var btn = segButton(view);
         if (!btn) return;
         btn.addEventListener('click', function () {
           selectView(view);
@@ -2472,39 +2527,76 @@
     }
   }
 
+  /* 0.1.6：切换视图时把「上一单的上下文」清干净——选中单、滚动位置、详情展开都归零，
+     否则列表换了一批，右侧还挂着上一单的客户需求/详情。 */
+  function resetListState() {
+    state.selectedId = null;
+    state.autoSelected = false;
+    state.docMatchOrder = null;
+    state.docMatchDone = false;
+    state.notice = null;
+    scrollListsToTop();
+  }
+
+  function scrollListsToTop() {
+    var a = $('orderList');
+    var b = $('needsList');
+    if (a) a.scrollTop = 0;
+    if (b) b.scrollTop = 0;
+  }
+
   function selectView(view) {
     if (view === 'date') {
+      /* 点「日期」：输入框没值就填今天并立即应用；有合法值就按该值应用 */
       state.view = 'date';
-      renderSegments();
       var input = $('dateInput');
-      if (input) {
-        if (!input.value) input.value = state.date || todayStr();
-        try {
-          input.focus();
-        } catch (e) {}
+      var v = input ? String(input.value || '').trim() : '';
+      if (!isValidDate(v)) {
+        v = todayStr();
+        if (input) input.value = v;
       }
-      if (isValidDate(state.date)) {
-        state.loading = true;
-        state.error = null;
-        state.orders = [];
-        state.selectedId = null;
-        state.docMatchOrder = null;
-        state.docMatchDone = false;
-        renderAll();
-        refreshAll();
-      }
+      state.date = v;
+      resetListState();
+      renderSegments();
+      try {
+        if (input) input.focus();
+      } catch (e) {}
+      renderAll();
+      refreshAll();
       return;
     }
-    if (state.view === view && state.orders.length && !state.error) return;
+    var same = state.view === view && state.orders.length && !state.error;
     state.view = view;
     state.date = todayStr();
+    resetListState();
     renderSegments();
+    if (same) {
+      /* 重复点同一个分段：不重复拉数据，但也要把滚动与选中态重置 */
+      renderOrders();
+      renderNeeds();
+      renderDoc();
+      renderNotice();
+      return;
+    }
     refreshAll();
   }
 
   function queryDate() {
     var input = $('dateInput');
     var v = input ? String(input.value || '').trim() : '';
+    if (!v) {
+      /* 0.1.6：清空日期 = 回落到「今天」，分段选中态与过滤一起切过去，避免两处不同源 */
+      if (input) {
+        input.removeAttribute('aria-invalid');
+        input.value = '';
+      }
+      state.view = 'today';
+      state.date = todayStr();
+      resetListState();
+      renderSegments();
+      refreshAll();
+      return;
+    }
     if (!isValidDate(v)) {
       showNotice({ kind: 'error', text: '日期格式要写成 YYYY-MM-DD，例如 2026-12-05。' });
       if (input) {
@@ -2634,19 +2726,9 @@
     var all = MOCK_ORDERS.map(function (o) {
       return clone(o);
     });
-    if (view === 'today') {
-      return all.filter(function (o) {
-        return o.scheduledDate === '2026-12-05';
-      });
-    }
-    if (view === 'recent7') {
-      return all;
-    }
-    if (view === 'date') {
-      return all.filter(function (o) {
-        return o.scheduledDate === date;
-      });
-    }
+    /* 0.1.6：mock 只提供全量，视图过滤一律走 filterOrdersForView（与线上同一条路径）。 */
+    void view;
+    void date;
     return all;
   }
 
@@ -3090,6 +3172,32 @@
       compat.bodyFontSize = Math.round((parseFloat(getComputedStyle(document.body).fontSize) || 0) * 10) / 10;
     } catch (e3) {}
 
+    /* 0.1.6：区间过滤单测——构造 3 单（今天 / 3 天前 / 10 天前），
+       近 7 天必须恰好 2 单且包含 3 天前那单、排除 10 天前；全部 3 单；今天 1 单。 */
+    var probeToday = todayStr();
+    var probeOrders = [
+      { id: 'probe-today', scheduledDate: probeToday },
+      { id: 'probe-d3', scheduledDate: shiftDate(probeToday, -3) },
+      { id: 'probe-d10', scheduledDate: shiftDate(probeToday, -10) }
+    ];
+    var vfToday = filterOrdersForView(probeOrders, 'today', probeToday);
+    var vfRecent = filterOrdersForView(probeOrders, 'recent7', probeToday);
+    var vfAll = filterOrdersForView(probeOrders, 'all', probeToday);
+    var vfRecentIds = [];
+    for (i = 0; i < vfRecent.length; i++) vfRecentIds.push(vfRecent[i].id);
+    var viewFilter = {
+      today: vfToday.length,
+      recent7: vfRecent.length,
+      all: vfAll.length,
+      recent7Ids: vfRecentIds,
+      recent7Has3DaysAgo: vfRecentIds.indexOf('probe-d3') >= 0,
+      recent7Excludes10DaysAgo: vfRecentIds.indexOf('probe-d10') < 0,
+      range: viewRange('recent7', probeToday),
+      expected: { today: 1, recent7: 2, all: 3 }
+    };
+    viewFilter.pass = viewFilter.today === 1 && viewFilter.recent7 === 2 && viewFilter.all === 3 && viewFilter.recent7Has3DaysAgo && viewFilter.recent7Excludes10DaysAgo;
+    if (!viewFilter.pass) issues.push('视图区间自检失败：' + JSON.stringify(viewFilter));
+
     state.selfcheck = {
       ok: issues.length === 0,
       issues: issues,
@@ -3105,6 +3213,8 @@
       theme: state.theme,
       mode: useMock ? 'mock' : 'live',
       view: state.view,
+      viewRange: state.viewRange || null,
+      viewFilter: viewFilter,
       bridgeVersion: state.bridgeVersion,
       statusText: statusText,
       tokens: tokens,
@@ -3410,6 +3520,8 @@
     startHudObservers();
 
     if (useMock) {
+      /* 截图脚本切换视图后需要重新生成自检 JSON（真机不暴露任何东西） */
+      window.__qtnaSelfCheck = runSelfCheck;
       setTimeout(runSelfCheck, 1200);
       setTimeout(runSelfCheck, 2400);
       setTimeout(runSelfCheck, 3400);

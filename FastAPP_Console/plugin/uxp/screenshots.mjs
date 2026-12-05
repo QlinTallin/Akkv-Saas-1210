@@ -21,7 +21,8 @@ import os from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.5-PS';
+const only = args.indexOf('--only') >= 0 ? args[args.indexOf('--only') + 1] : '';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.6-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -189,7 +190,9 @@ const scenes = [
   { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 },
   { id: 'diag', file: '06-诊断面板-320x900.png', theme: 'light', title: '连接诊断面板 · 320×900（真实探测本机 17321 桥）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, diag: true },
   { id: 'idle', file: '07-空闲10秒-无DOM变更.png', theme: 'light', title: '空闲 10 秒 · DOM 变更次数应 = 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, waitMs: 15600 },
-  { id: 'hud', file: '08-HUD-抖不抖计数器.png', theme: 'light', title: 'HUD · 连续 10 秒 layoutRuns / domMut 应为 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, hud: true, waitMs: 17600 }
+  { id: 'hud', file: '08-HUD-抖不抖计数器.png', theme: 'light', title: 'HUD · 连续 10 秒 layoutRuns / domMut 应为 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, hud: true, waitMs: 17600 },
+  { id: 'recent7', file: '09-近7天视图.png', theme: 'light', title: '近 7 天视图 · 区间 [今天-6, 今天]（含今天）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, view: 'recent7' },
+  { id: 'dateflow', file: '10-日期清空回落今天.png', theme: 'light', title: '日期输入 → 清空 → 回落「今天」', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, dateflow: true }
 ];
 
 async function capture(edgeCtx, scene, baseUrl) {
@@ -209,6 +212,17 @@ async function capture(edgeCtx, scene, baseUrl) {
     if (r.result && r.result.value === 'complete') break;
     await sleep(100);
   }
+  if (scene.view) {
+    const segId = scene.view === 'recent7' ? 'segRecent' : 'seg' + scene.view.charAt(0).toUpperCase() + scene.view.slice(1);
+    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("' + segId + '").click()' }, S);
+    await sleep(900); /* 等这次视图切换的 mock 列表（150ms）+ 渲染完成 */
+  }
+  if (scene.dateflow) {
+    await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("segDate").click()' }, S);
+    await sleep(600);
+    await cdp.send('Runtime.evaluate', { expression: 'var d=document.getElementById("dateInput");d.value="";document.getElementById("dateGo").click()' }, S);
+    await sleep(1400);
+  }
   if (scene.hud) {
     await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("hudBtn").click()' }, S);
     await sleep(300); /* 先打开 HUD，再进入 10 秒空闲测量窗口 */
@@ -221,6 +235,7 @@ async function capture(edgeCtx, scene, baseUrl) {
 
   const expr =
     '(function(){' +
+    'if(window.__qtnaSelfCheck){try{window.__qtnaSelfCheck();}catch(e){}}' +
     'var el=document.getElementById("selfcheck");' +
     'var ids=["app","main","docCard","needsCard","ordersCard","needsList","orderList","statusText","docMatch"];' +
     'var rects={};' +
@@ -271,7 +286,8 @@ async function main() {
   const report = { panelDir, edge: EDGE, mode: 'mock', method: 'CDP Emulation.setDeviceMetricsOverride', generatedAt: new Date().toISOString(), baseUrl, shots: [] };
   let failures = 0;
 
-  for (const scene of scenes) {
+  const runScenes = only ? scenes.filter((s) => s.id === only) : scenes;
+  for (const scene of runScenes) {
     const r = await capture(edgeCtx, scene, baseUrl);
     const dsf = scene.dsf || 2;
     const expectPixels = { width: Math.round(scene.w * dsf), height: Math.round(scene.h * dsf) };
@@ -303,7 +319,7 @@ async function main() {
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
         minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
-        version: sc.version === '0.1.5',
+        version: sc.version === '0.1.6',
         thumb: scene.w >= 320 ? !!(sc.thumb && sc.thumb.visible) : !!(sc.thumb !== undefined),
         thumbImg: scene.w >= 320 ? !!(sc.thumb && sc.thumb.imgVisible && sc.thumb.srcLen > 20) : true,
         idleDone: scene.idle ? !!(sc.idle && sc.idle.done) : true,
@@ -315,7 +331,10 @@ async function main() {
         compatCards: !!(sc.compat && Array.isArray(sc.compat.cardHeights) && sc.compat.cardHeights.length === 3 && sc.compat.cardHeights.every((x) => parseInt(x.split('x')[1], 10) > 20)),
         compatBodyFont: !!(sc.compat && sc.compat.bodyFontSize === 12),
         segFit: (r.segRects || []).length === 4 && (r.segRects || []).every((x) => x.width >= 20 && x.right <= scene.w + 0.5),
-        integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0)
+        integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0),
+        viewFilter: !!(sc.viewFilter && sc.viewFilter.pass === true),
+        viewOk: scene.view ? sc.view === scene.view : true,
+        dateFallback: scene.dateflow ? sc.view === 'today' : true
       };
       if (scene.diag) {
         entry.diag = r.diag;
@@ -347,6 +366,7 @@ async function main() {
     if (sc && !sc.parseError) {
       console.log('  自检：ok=' + sc.ok + '，状态行=' + sc.statusText);
       console.log('  渲染：订单 ' + sc.counts.orders + ' 单（展开 ' + sc.counts.expandedOrders + '），需求 ' + sc.counts.needsMessages + ' 条（客户 ' + sc.counts.customerMessages + ' / 工作室 ' + sc.counts.studioMessages + '），徽标 ' + sc.counts.badges + '，高亮块 ' + sc.counts.highlightBlocks);
+      if (sc.viewFilter) console.log('  视图区间：view=' + sc.view + '，今天=' + sc.viewFilter.today + ' 单，近7天=' + sc.viewFilter.recent7 + ' 单，全部=' + sc.viewFilter.all + ' 单；range=' + JSON.stringify(sc.viewFilter.range) + '，pass=' + sc.viewFilter.pass);
       console.log('  滚动区：需求可视高 ' + (sc.layout.needs ? sc.layout.needs.clientHeight : '?') + 'px（内容高 ' + (sc.layout.needs ? sc.layout.needs.scrollHeight : '?') + '），订单可视高 ' + (sc.layout.orders ? sc.layout.orders.clientHeight : '?') + 'px（内容高 ' + (sc.layout.orders ? sc.layout.orders.scrollHeight : '?') + '）');
       console.log('  排版：最矮按钮 ' + sc.typography.minButtonHeight + 'px，最小字号 ' + sc.typography.minFontSize + 'px');
       console.log('  缩略图：' + JSON.stringify(r.thumbDom || null));
