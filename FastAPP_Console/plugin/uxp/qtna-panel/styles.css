@@ -345,6 +345,57 @@ button:focus, input:focus, [tabindex]:focus {
   overflow: hidden;
 }
 
+/* ── 当前文档卡（0.1.4：左侧缩略图 + 右侧文件信息） ───────── */
+.docrow {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: auto;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.thumb {
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: 64px;
+  width: 64px;
+  height: 64px;
+  margin: 0 8px 0 0;
+  border: 1px solid #D8DCE3;
+  border-radius: 6px;
+  background-color: #EDEFF2;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.thumbimg {
+  display: none;
+  width: 64px;
+  height: 64px;
+}
+
+.thumbnote {
+  display: block;
+  width: 52px;
+  font-size: 11px;
+  line-height: 15px;
+  color: #4A5159;
+  text-align: center;
+  word-wrap: break-word;
+}
+
+.docinfo {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
+  min-width: 0;
+}
+
 /* ── 当前文档卡 ───────────────────────────────────── */
 .docname {
   display: block;
@@ -975,3 +1026,10 @@ html[data-theme="dark"] body {
   border-top-color: #3A3A3A;
 }
 [data-theme="dark"] .statustext { color: #B4B4B4; }
+
+[data-theme="dark"] .thumb {
+  border-color: #3A3A3A;
+  background-color: #333333;
+}
+[data-theme="dark"] .thumbnote { color: #B4B4B4; }
+

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.3';
+  var PANEL_VERSION = '0.1.4';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
@@ -49,6 +49,14 @@
     warmRunning: false,
     doc: null,
     docKey: null,
+    thumbUrl: '',
+    thumbError: '',
+    thumbKey: '',
+    thumbBusy: false,
+    thumbTimer: 0,
+    connSig: '',
+    lastOrdersText: '',
+    ordersUnchanged: false,
     docMatchOrder: null,
     docMatchDone: false,
     conn: 'idle',
@@ -247,7 +255,20 @@
     return 'http://' + (state.host || '127.0.0.1') + ':' + (state.port || BRIDGE_PORTS[0]);
   }
 
+  function attemptSig(rec) {
+    return [rec && rec.transport, rec && rec.url, rec && rec.ok ? 'ok' : 'err',
+      rec && rec.status, rec && rec.errorName].join('|');
+  }
+
   function recordAttempt(rec) {
+    state.lastAttemptAt = Date.now();
+    var last = state.attempts.length ? state.attempts[state.attempts.length - 1] : null;
+    if (last && attemptSig(last) === attemptSig(rec)) {
+      /* 同样的请求重复成功/失败：只更新耗时与时间，不追加日志（真机抽动证据之一就是日志被反复追加） */
+      last.ms = rec.ms;
+      last.at = rec.at;
+      return;
+    }
     state.attempts.push(rec);
     if (state.attempts.length > 60) state.attempts.shift();
   }
@@ -897,13 +918,17 @@
       q = 'filter=' + encodeURIComponent(state.view === 'recent7' ? 'recent7' : state.view) + '&limit=40';
     }
     if (useMock) {
+      state.ordersUnchanged = false;
       return delay(150).then(function () {
         return mockOrderList(state.view, state.date);
       });
     }
     return bridgeGet('/plugin/orders?' + q + '&format=lines', 8000).then(function (res) {
       if (!res.ok) throw new BridgeError(classifyStatus(res.status), 'orders ' + res.status);
-      var text = String(res.text || '').replace(/^\uFEFF/, '').trim();
+      var text = String(res.text || '').replace(/^﻿/, '').trim();
+      /* 与上次响应逐字节比较：完全相同就连解析后的 DOM 更新都省掉 */
+      state.ordersUnchanged = text === state.lastOrdersText;
+      state.lastOrdersText = text;
       if (text.charAt(0) === '{') return normalizeOrderListJson(JSON.parse(text));
       var parsed = parseLines(text);
       if (!parsed) throw new BridgeError('bad_response', '订单列表行协议无法解析');
@@ -1126,7 +1151,7 @@
 
   function readActiveDocument() {
     if (useMock) {
-      return { name: 'DSC_4821.JPG', width: 6000, height: 4000, resolution: 300 };
+      return { name: 'DSC_4821.JPG', width: 6000, height: 4000, resolution: 300, saved: true };
     }
     try {
       var hostApp = null;
@@ -1141,7 +1166,8 @@
         name: d.name || '',
         width: num(d.width),
         height: num(d.height),
-        resolution: num(d.resolution)
+        resolution: num(d.resolution),
+        saved: !!d.saved
       };
     } catch (e) {
       return null;
@@ -1150,15 +1176,22 @@
 
   function pollDocument() {
     var doc = readActiveDocument();
-    var key = doc && doc.name ? doc.name + '|' + doc.width + '|' + doc.height + '|' + doc.resolution : '';
+    var key = doc && doc.name
+      ? doc.name + '|' + doc.width + '|' + doc.height + '|' + doc.resolution + '|' + (doc.saved ? '1' : '0')
+      : '';
     var changed = key !== state.docKey;
+    if (!changed) return;
     state.doc = doc;
     state.docKey = key;
-    if (!changed) return;
     state.docMatchOrder = null;
     state.docMatchDone = false;
     state.autoSelected = false;
+    /* 文档切换/保存后缩略图重做（同一文档不重复生成） */
+    state.thumbUrl = '';
+    state.thumbError = '';
+    state.thumbKey = '';
     renderDoc();
+    scheduleThumbnail();
     if (doc && doc.name) {
       applyDocMatch();
       if (!state.docMatchOrder) warmDetails();
@@ -1264,6 +1297,47 @@
     });
   }
 
+  /* ================= 0.1.4：节点级 diff 渲染（禁止整块字符串拼 HTML） ================= */
+
+  function h(tag, cls, text) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = String(text);
+    return el;
+  }
+
+  function attach(el, attrs) {
+    if (attrs) {
+      for (var k in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+          el.setAttribute(k, String(attrs[k]));
+        }
+      }
+    }
+    return el;
+  }
+
+  function textSig(parts) {
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      out.push(p == null ? '' : String(p));
+    }
+    return out.join('\u0001');
+  }
+
+  /* 只在签名变化时重建子节点；未变化连 DOM 都不碰（防抽动的核心） */
+  function patchChildren(box, sig, nodes) {
+    if (!box) return false;
+    if (box.__qtnaSig === sig) return false;
+    box.__qtnaSig = sig;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i]) box.appendChild(nodes[i]);
+    }
+    return true;
+  }
+
   /* ================= 渲染：连接状态 / 底部状态行 ================= */
 
   function renderConn() {
@@ -1277,7 +1351,8 @@
       var chLabel = state.channel === 'file' ? 'file' : 'http';
       text = '已连接 ' + (state.lastAttempt.host || state.host || '127.0.0.1') + ':' +
         (state.lastAttempt.port || state.port || 17321) + ' · ' + chLabel;
-      title = '最近一次成功响应 ' + Math.round((Date.now() - state.lastAttempt.at) / 1000) + ' 秒前';
+      /* 标题里不放秒数：放秒数会随每次轮询变化，等价于每秒改 DOM */
+      title = '最近一次成功响应在 10 秒内';
     } else if (state.lastAttempt && !state.lastAttempt.ok) {
       dotCls = state.lastAttempt.kind === 'not_logged_in' ? 'dot dot-warn' : 'dot dot-danger';
       text = '未连上：' + connReasonText(state.lastAttempt.kind);
@@ -1287,13 +1362,16 @@
       text = '未连上：上次成功响应已超过 10 秒';
       title = text;
     }
+    var sig = textSig([dotCls, text, title]);
+    if (state.connSig === sig) return;
+    state.connSig = sig;
     var cd = $('connDot');
     var sd = $('statusDot');
     if (cd) cd.setAttribute('class', dotCls + ' conn');
     if (sd) sd.setAttribute('class', dotCls);
     var st = $('statusText');
     if (st) {
-      st.textContent = text;
+      if (st.textContent !== text) st.textContent = text;
       try {
         st.title = title;
       } catch (e) {}
@@ -1302,6 +1380,36 @@
 
   /* ================= 渲染：当前文档卡 ================= */
 
+  function renderThumb() {
+    var box = $('docThumb');
+    var img = $('thumbImg');
+    var note = $('thumbNote');
+    if (!box || !img || !note) return;
+    var showImg = !!state.thumbUrl;
+    img.style.display = showImg ? 'block' : 'none';
+    if (showImg) {
+      if (img.getAttribute('src') !== state.thumbUrl) img.setAttribute('src', state.thumbUrl);
+      if (note.style.display !== 'none') note.style.display = 'none';
+      if (note.textContent !== '') note.textContent = '';
+    } else {
+      if (note.style.display !== 'block') note.style.display = 'block';
+      var txt = state.thumbError ? '缩略图生成失败：' + state.thumbError : '缩略图生成中…';
+      if (note.textContent !== txt) note.textContent = txt;
+    }
+  }
+
+  function matchMainNode(order) {
+    var wrap = h('div', 'matchmain');
+    wrap.appendChild(h('span', 'dot dot-ok'));
+    wrap.appendChild(h('span', 'matchtext', (order.customer || '未填客户') + ' · ' + (order.packageName || '未填套系')));
+    wrap.appendChild(attach(h('button', 'btn btn-ghost btn-sm matchcopy', '复制单号'), {
+      type: 'button',
+      'data-copy': order.orderNo || '',
+      title: '复制单号 ' + (order.orderNo || '')
+    }));
+    return wrap;
+  }
+
   function renderDoc() {
     var nameEl = $('docName');
     var dimEl = $('docDim');
@@ -1309,44 +1417,53 @@
     var matchEl = $('docMatch');
     if (!nameEl || !dimEl || !metaEl || !matchEl) return;
     var doc = state.doc;
+
     if (!doc || !doc.name) {
-      nameEl.setAttribute('class', 'docname is-empty');
-      nameEl.textContent = '未打开文档';
-      dimEl.textContent = '在 Photoshop 里打开要修的图，这里会自动显示它属于哪一单。';
-      metaEl.textContent = '无活动文档';
+      if (nameEl.getAttribute('class') !== 'docname is-empty') nameEl.setAttribute('class', 'docname is-empty');
+      if (nameEl.textContent !== '未打开文档') nameEl.textContent = '未打开文档';
+      if (dimEl.textContent !== '在 Photoshop 里打开要修的图，这里会自动显示它属于哪一单。') {
+        dimEl.textContent = '在 Photoshop 里打开要修的图，这里会自动显示它属于哪一单。';
+      }
+      if (metaEl.textContent !== '无活动文档') metaEl.textContent = '无活动文档';
       hide(matchEl);
+      state.thumbUrl = '';
+      state.thumbError = '';
+      state.thumbKey = '';
+      renderThumb();
+      applyLayout();
       return;
     }
-    nameEl.setAttribute('class', 'docname');
-    nameEl.textContent = doc.name;
+
+    if (nameEl.getAttribute('class') !== 'docname') nameEl.setAttribute('class', 'docname');
+    if (nameEl.textContent !== doc.name) nameEl.textContent = doc.name;
     var w = num(doc.width);
-    var h = num(doc.height);
+    var hh = num(doc.height);
     var res = num(doc.resolution);
     var dim = [];
-    if (w && h) dim.push(Math.round(w) + ' × ' + Math.round(h) + ' px');
+    if (w && hh) dim.push(Math.round(w) + ' × ' + Math.round(hh) + ' px');
     if (res) dim.push(Math.round(res) + ' ppi');
-    dimEl.textContent = dim.length ? dim.join(' · ') : '尺寸信息不可用';
+    var dimText = dim.length ? dim.join(' · ') : '尺寸信息不可用';
+    if (dimEl.textContent !== dimText) dimEl.textContent = dimText;
 
     var match = state.docMatchOrder;
     show(matchEl);
     if (match) {
-      metaEl.textContent = '已匹配';
-      matchEl.innerHTML =
-        '<div class="matchmain"><span class="dot dot-ok"></span><span class="matchtext">' +
-        esc(match.customer || '未填客户') + ' · ' + esc(match.packageName || '未填套系') +
-        '</span><button class="btn btn-ghost btn-sm matchcopy" type="button" data-copy="' + esc(match.orderNo) +
-        '" title="复制单号 ' + esc(match.orderNo) + '">复制单号</button></div>' +
-        '<div class="matchsub">' + esc(fmtOrderTime(match)) + ' · ' + esc(match.statusLabel || '状态未知') +
-        ' · ' + esc(match.orderNo) + '</div>';
-      applyLayout();
-      return;
-    }
-    metaEl.textContent = state.docMatchDone ? '未匹配' : '匹配中';
-    matchEl.innerHTML = '<div class="matchhint">' +
-      (state.docMatchDone
+      if (metaEl.textContent !== '已匹配') metaEl.textContent = '已匹配';
+      var sub = fmtOrderTime(match) + ' · ' + (match.statusLabel || '状态未知') + ' · ' + (match.orderNo || '');
+      patchChildren(matchEl, textSig([match.id, match.customer, match.packageName, match.orderNo, sub]), [
+        matchMainNode(match),
+        h('div', 'matchsub', sub)
+      ]);
+    } else {
+      var metaText = state.docMatchDone ? '未匹配' : '匹配中';
+      if (metaEl.textContent !== metaText) metaEl.textContent = metaText;
+      var hint = state.docMatchDone
         ? '没匹配到订单：这张图的文件名和今天这些订单的交付文件都不一致。'
-        : '正在用文件名比对订单里的交付文件…') +
-      '</div>';
+        : '正在用文件名比对订单里的交付文件…';
+      var hintNode = h('div', 'matchhint', hint);
+      patchChildren(matchEl, textSig(['hint', hint]), [hintNode]);
+    }
+    renderThumb();
     applyLayout();
   }
 
@@ -1390,42 +1507,44 @@
     };
   }
 
-  function renderMessage(m, order) {
+  function messageNode(m, order) {
     var isCustomer = m.sender === 'customer';
-    var cls = isCustomer ? 'msg msg-customer' : 'msg msg-studio';
-    var who;
-    if (isCustomer) {
-      who = order && order.customer ? '客户 · ' + order.customer : '客户';
-    } else {
-      who = '工作室';
-    }
-    return '<div class="' + cls + '">' +
-      '<div class="msghead"><span class="msgsender">' + esc(who) + '</span>' +
-      '<span class="msgtime">' + esc(fmtTime(m.createdAt)) + '</span></div>' +
-      '<div class="msgbody">' + esc(m.body) + '</div></div>';
+    var node = h('div', isCustomer ? 'msg msg-customer' : 'msg msg-studio');
+    var head = h('div', 'msghead');
+    var who = isCustomer ? (order && order.customer ? '客户 · ' + order.customer : '客户') : '工作室';
+    head.appendChild(h('span', 'msgsender', who));
+    head.appendChild(h('span', 'msgtime', fmtTime(m.createdAt)));
+    node.appendChild(head);
+    node.appendChild(h('div', 'msgbody', m.body));
+    return node;
   }
 
-  function emptyBlock(title, desc) {
-    return '<div class="pending"><div class="emptytitle">' + esc(title) + '</div>' +
-      '<div class="emptydesc">' + esc(desc) + '</div></div>';
+  function emptyBlockNode(title, desc) {
+    var node = h('div', 'pending');
+    node.appendChild(h('div', 'emptytitle', title));
+    node.appendChild(h('div', 'emptydesc', desc));
+    return node;
   }
 
-  function needsErrorBlock(text) {
-    return '<div class="pending"><div class="emptytitle">客户需求读不出来</div>' +
-      '<div class="emptydesc">' + esc(text) + ' 点右上角刷新再试。</div></div>';
+  function needsErrorNode(text) {
+    return emptyBlockNode('客户需求读不出来', text + ' 点右上角刷新再试。');
   }
 
-  /* 需求列表默认滚到最新一条，但把顶部对齐到消息边界，避免露出半行文字 */
+  function loadingNode(text) {
+    return h('div', 'loading', text);
+  }
+
   function scrollToLatestBox(box) {
-    if (!box || !box.scrollHeight) return;
+    if (!box) return;
     box.scrollTop = box.scrollHeight;
+    var kids = box.querySelectorAll('.msg');
+    if (!kids || !kids.length) return;
     var boxRect = box.getBoundingClientRect();
-    var msgs = box.querySelectorAll('.msg');
-    for (var i = 0; i < msgs.length; i++) {
-      var r = msgs[i].getBoundingClientRect();
-      if (r.bottom > boxRect.top + 1) {
-        box.scrollTop = box.scrollTop + Math.round(r.top - boxRect.top);
-        break;
+    for (var i = 0; i < kids.length; i++) {
+      var r = kids[i].getBoundingClientRect();
+      if (r.bottom > boxRect.top) {
+        box.scrollTop = box.scrollTop - (boxRect.top - r.top);
+        return;
       }
     }
   }
@@ -1435,56 +1554,58 @@
     var metaEl = $('needsMeta');
     if (!box || !metaEl) return;
     var data = collectNeeds();
+    var nodes = [];
+    var sig = [data.mode];
 
     if (data.mode === 'order') {
       var o = data.order;
-      metaEl.textContent = o.customer ? (data.total + ' 条 · ' + o.customer) : data.total + ' 条';
+      var meta = o.customer ? (data.total + ' 条 · ' + o.customer) : data.total + ' 条';
+      if (metaEl.textContent !== meta) metaEl.textContent = meta;
+      sig.push(o.id, data.total, data.error || '', data.loading ? '1' : '0');
       if (data.error) {
-        box.innerHTML = needsErrorBlock(data.error);
-        return;
+        nodes.push(needsErrorNode(data.error));
+      } else if (data.loading) {
+        nodes.push(loadingNode('正在读取这一单的客户需求…'));
+      } else if (!data.messages.length) {
+        nodes.push(emptyBlockNode('这一单还没有客户留言', '客户下单时写的备注、选片意见都会出现在这里。'));
+      } else {
+        for (var i = 0; i < data.messages.length; i++) {
+          var m = data.messages[i];
+          sig.push(m.createdAt, m.body);
+          nodes.push(messageNode(m, o));
+        }
       }
-      if (data.loading) {
-        box.innerHTML = '<div class="loading">正在读取这一单的客户需求…</div>';
-        return;
-      }
-      if (!data.messages.length) {
-        box.innerHTML = emptyBlock('这一单还没有客户留言', '客户下单时写的备注、选片意见都会出现在这里。');
-        return;
-      }
-      var html = '';
-      for (var i = 0; i < data.messages.length; i++) {
-        html += renderMessage(data.messages[i], o);
-      }
-      box.innerHTML = html;
-      scrollToLatestBox(box);
+      var changed = patchChildren(box, textSig(sig), nodes);
+      if (changed && data.messages && data.messages.length) scrollToLatestBox(box);
       return;
     }
 
     if (data.items.length) {
-      metaEl.textContent = '最近 ' + data.items.length + ' 条';
-      var out = '';
+      var meta2 = '最近 ' + data.items.length + ' 条';
+      if (metaEl.textContent !== meta2) metaEl.textContent = meta2;
+      sig.push(data.items.length);
       for (var k = 0; k < data.items.length; k++) {
-        out += renderMessage(data.items[k].m, data.items[k].order);
+        var it = data.items[k];
+        sig.push(it.m.createdAt, it.m.body);
+        nodes.push(messageNode(it.m, it.order));
       }
-      box.innerHTML = out;
-      scrollToLatestBox(box);
+      var changed2 = patchChildren(box, textSig(sig), nodes);
+      if (changed2) scrollToLatestBox(box);
       return;
     }
 
-    metaEl.textContent = '—';
+    if (metaEl.textContent !== '—') metaEl.textContent = '—';
+    sig.push(state.loading ? 'l' : '', data.pending ? 'p' : '', state.error ? 'e' : '', state.orders.length ? 'o' : 'n');
     if (state.loading || data.pending) {
-      box.innerHTML = '<div class="loading">正在读取客户需求…</div>';
-      return;
+      nodes.push(loadingNode('正在读取客户需求…'));
+    } else if (state.error) {
+      nodes.push(emptyBlockNode('客户需求暂时读不到', '桌面端连上之后，客户的留言会自动出现在这里。'));
+    } else if (!state.orders.length) {
+      nodes.push(emptyBlockNode(emptyTitleForView(), emptyDescForView()));
+    } else {
+      nodes.push(emptyBlockNode('这些订单还没有客户留言', '客户在桌面端写的选片、修图意见会同步到这里；也可以点下面的订单看详情。'));
     }
-    if (state.error) {
-      box.innerHTML = emptyBlock('客户需求暂时读不到', '桌面端连上之后，客户的留言会自动出现在这里。');
-      return;
-    }
-    if (!state.orders.length) {
-      box.innerHTML = emptyBlock(emptyTitleForView(), emptyDescForView());
-      return;
-    }
-    box.innerHTML = emptyBlock('这些订单还没有客户留言', '客户在桌面端写的选片、修图意见会同步到这里；也可以点下面的订单看详情。');
+    patchChildren(box, textSig(sig), nodes);
   }
 
   /* ================= 渲染：订单列表 ================= */
@@ -1510,18 +1631,20 @@
     return 'idle';
   }
 
-  function renderBadge(o) {
-    return '<span class="badge"><span class="dot dot-' + toneOfOrder(o) + '"></span>' +
-      esc(o.statusLabel || '待确认') + '</span>';
+  function badgeNode(o) {
+    var badge = h('span', 'badge');
+    badge.appendChild(h('span', 'dot dot-' + toneOfOrder(o)));
+    badge.appendChild(document.createTextNode(o.statusLabel || '待确认'));
+    return badge;
   }
 
-  function renderOrderDetail(o) {
+  function detailNode(o) {
+    var wrap = h('div', 'orderdetail');
     var detail = state.detailCache[o.id];
     if (!detail) {
-      if (state.detailError[o.id]) {
-        return '<div class="orderdetail"><div class="pending">文件读不出来：' + esc(state.detailError[o.id]) + '</div></div>';
-      }
-      return '<div class="orderdetail"><div class="pending">正在读取文件…</div></div>';
+      var pending = h('div', 'pending', state.detailError[o.id] ? ('文件读不出来：' + state.detailError[o.id]) : '正在读取文件…');
+      wrap.appendChild(pending);
+      return wrap;
     }
     var pickedMap = {};
     var i;
@@ -1540,62 +1663,87 @@
       }
       if (!hit) files.push({ fsName: detail.picked[i], kind: 'picked', url: '' });
     }
-    var rows = '';
-    for (i = 0; i < files.length; i++) {
-      var picked = !!pickedMap[normalizeFileName(files[i].fsName)];
-      rows += '<li class="file' + (picked ? ' is-picked' : '') + '">' +
-        '<span class="fname">' + esc(files[i].fsName) + '</span>' +
-        (picked ? '<span class="ftag">已选</span>' : '') + '</li>';
+    wrap.appendChild(h('div', 'detailhead', '文件清单'));
+    var ul = h('ul', 'filelist');
+    if (!files.length) {
+      var li0 = h('li', 'file');
+      li0.appendChild(h('span', 'fname', '这一单还没有交付文件'));
+      ul.appendChild(li0);
+    } else {
+      for (i = 0; i < files.length; i++) {
+        var picked = !!pickedMap[normalizeFileName(files[i].fsName)];
+        var li = h('li', picked ? 'file is-picked' : 'file');
+        li.appendChild(h('span', 'fname', files[i].fsName));
+        if (picked) li.appendChild(h('span', 'ftag', '已选'));
+        ul.appendChild(li);
+      }
     }
-    if (!rows) {
-      rows = '<li class="file"><span class="fname">这一单还没有交付文件</span></li>';
-    }
-    return '<div class="orderdetail">' +
-      '<div class="detailhead">文件清单</div>' +
-      '<ul class="filelist">' + rows + '</ul></div>';
+    wrap.appendChild(ul);
+    return wrap;
+  }
+
+  function orderItemNode(o) {
+    var active = state.selectedId === o.id;
+    var item = attach(h('div', active ? 'orderitem is-active' : 'orderitem'), { 'data-id': o.id });
+    var btn = attach(h('button', 'order'), {
+      type: 'button',
+      'data-act': 'toggle',
+      'aria-expanded': active ? 'true' : 'false'
+    });
+    var top = h('div', 'ordertop');
+    top.appendChild(h('span', 'ordertime', fmtOrderTime(o)));
+    top.appendChild(h('span', 'ordercustomer', o.customer || '未填客户'));
+    top.appendChild(badgeNode(o));
+    btn.appendChild(top);
+    var detail = state.detailCache[o.id];
+    var metaText = detail ? '文件 ' + detail.files.length + ' · 已选 ' + detail.picked.length : '';
+    var bottom = h('div', 'orderbottom');
+    bottom.appendChild(h('span', 'orderpkg', o.packageName || '未填套系'));
+    bottom.appendChild(h('span', 'ordermeta', metaText));
+    btn.appendChild(bottom);
+    item.appendChild(btn);
+    if (active) item.appendChild(detailNode(o));
+    return item;
   }
 
   function renderOrders() {
     var list = $('orderList');
     var metaEl = $('ordersMeta');
     if (!list || !metaEl) return;
+    var nodes = [];
+    var sig = [];
 
     if (state.error) {
-      metaEl.textContent = '—';
-      list.innerHTML = '<div class="pending"><div class="emptytitle">读不到订单</div>' +
-        '<div class="emptydesc">' + esc(state.error.hint) + '</div>' +
-        '<button class="btn btn-sm" type="button" data-retry="1">重试</button></div>';
-      return;
+      if (metaEl.textContent !== '—') metaEl.textContent = '—';
+      sig.push('err', state.error.hint);
+      var pending = h('div', 'pending');
+      pending.appendChild(h('div', 'emptytitle', '读不到订单'));
+      pending.appendChild(h('div', 'emptydesc', state.error.hint));
+      pending.appendChild(attach(h('button', 'btn btn-sm', '重试'), { type: 'button', 'data-retry': '1' }));
+      nodes.push(pending);
+    } else if (state.loading && !state.orders.length) {
+      if (metaEl.textContent !== '—') metaEl.textContent = '—';
+      sig.push('loading');
+      nodes.push(loadingNode('正在读取订单…'));
+    } else if (!state.orders.length) {
+      if (metaEl.textContent !== '0 单') metaEl.textContent = '0 单';
+      sig.push('empty', emptyTitleForView());
+      nodes.push(emptyBlockNode(emptyTitleForView(), emptyDescForView()));
+    } else {
+      var meta3 = state.orders.length + ' 单';
+      if (metaEl.textContent !== meta3) metaEl.textContent = meta3;
+      sig.push('orders', state.selectedId || '');
+      for (var i = 0; i < state.orders.length; i++) {
+        var o = state.orders[i];
+        var d = state.detailCache[o.id];
+        var detailSig = d
+          ? d.files.map(function (f) { return f.fsName; }).join(',') + ':' + d.picked.join(',')
+          : state.detailError[o.id] || '';
+        sig.push(o.id, o.statusLabel, o.customer, o.packageName, fmtOrderTime(o), detailSig, state.selectedId === o.id ? 'A' : '');
+        nodes.push(orderItemNode(o));
+      }
     }
-    if (state.loading && !state.orders.length) {
-      metaEl.textContent = '—';
-      list.innerHTML = '<div class="loading">正在读取订单…</div>';
-      return;
-    }
-    if (!state.orders.length) {
-      metaEl.textContent = '0 单';
-      list.innerHTML = emptyBlock(emptyTitleForView(), emptyDescForView());
-      return;
-    }
-    metaEl.textContent = state.orders.length + ' 单';
-    var html = '';
-    for (var i = 0; i < state.orders.length; i++) {
-      var o = state.orders[i];
-      var active = state.selectedId === o.id;
-      var detail = state.detailCache[o.id];
-      var metaText = detail ? '文件 ' + detail.files.length + ' · 已选 ' + detail.picked.length : '';
-      html += '<div class="orderitem' + (active ? ' is-active' : '') + '" data-id="' + esc(o.id) + '">' +
-        '<button class="order" type="button" data-act="toggle" aria-expanded="' + (active ? 'true' : 'false') + '">' +
-        '<div class="ordertop"><span class="ordertime">' + esc(fmtOrderTime(o)) + '</span>' +
-        '<span class="ordercustomer">' + esc(o.customer || '未填客户') + '</span>' +
-        renderBadge(o) + '</div>' +
-        '<div class="orderbottom"><span class="orderpkg">' + esc(o.packageName || '未填套系') + '</span>' +
-        '<span class="ordermeta">' + esc(metaText) + '</span></div>' +
-        '</button>' +
-        (active ? renderOrderDetail(o) : '') +
-        '</div>';
-    }
-    list.innerHTML = html;
+    patchChildren(list, textSig(sig), nodes);
   }
 
   /* ================= 渲染：提示条 / 全部 ================= */
@@ -1669,6 +1817,8 @@
     /* 极矮面板（240/300×400 档）再收起匹配明细，只保留文件名；
        匹配结论仍写在 #docMeta（「已匹配」「未匹配」），信息不丢。 */
     if (matchEl) matchEl.style.display = tight ? 'none' : '';
+    var thumbEl = $('docThumb');
+    if (thumbEl) thumbEl.style.display = tight ? 'none' : '';
     /* 400px 高的最小面板：卡片内边距 12→8、标题下间距 8→4，把空间让给两张滚动列表 */
     var cardEls = [docEl, needsEl, ordersEl];
     for (var ce = 0; ce < cardEls.length; ce++) {
@@ -1783,6 +1933,174 @@
     }
   }
 
+  /* ================= 当前文档缩略图（0.1.4：UXP photoshop 模块，只动副本） ================= */
+
+  var THUMB_SIZE = 160;
+  var THUMB_DEBOUNCE = 800;
+
+  function photoshopApi() {
+    try {
+      if (typeof require !== 'function') return null;
+      var ps = require('photoshop');
+      var uxp = require('uxp');
+      var fs = uxp && uxp.storage ? uxp.storage.localFileSystem : null;
+      if (!ps || !fs) return null;
+      return { ps: ps, fs: fs };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function hashKey(text) {
+    var h = 5381;
+    var str = String(text || '');
+    for (var i = 0; i < str.length; i++) {
+      h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  /* mock 缩略图：用 canvas 画一张 64×64 的占位图（不引入外部资源/URL） */
+  function mockThumbUrl(doc) {
+    try {
+      var cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      var g = cv.getContext('2d');
+      if (!g) return '';
+      g.fillStyle = '#E7D9DE';
+      g.fillRect(0, 0, 64, 64);
+      g.fillStyle = '#B8436A';
+      g.fillRect(8, 10, 48, 36);
+      g.fillStyle = '#F7E9EE';
+      g.beginPath();
+      g.arc(20, 20, 4, 0, Math.PI * 2, true);
+      g.fill();
+      g.fillStyle = '#B8436A';
+      g.fillRect(8, 50, 48, 6);
+      return cv.toDataURL ? cv.toDataURL('image/png') : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function scheduleThumbnail() {
+    var doc = state.doc;
+    if (!doc || !doc.name) return;
+    if (state.thumbTimer) clearTimeout(state.thumbTimer);
+    state.thumbTimer = setTimeout(function () {
+      state.thumbTimer = 0;
+      ensureThumbnail();
+    }, THUMB_DEBOUNCE);
+  }
+
+  function ensureThumbnail() {
+    var doc = state.doc;
+    if (!doc || !doc.name) return;
+    var key = state.docKey || '';
+    if (!key) return;
+    if (state.thumbBusy) return;
+    if (state.thumbKey === key && state.thumbUrl && !state.thumbError) {
+      renderThumb();
+      return;
+    }
+    state.thumbBusy = true;
+    var finish = function () {
+      state.thumbBusy = false;
+      state.thumbKey = key;
+      renderThumb();
+    };
+    if (useMock) {
+      state.thumbError = '';
+      state.thumbUrl = mockThumbUrl(doc);
+      finish();
+      return;
+    }
+    var api = photoshopApi();
+    if (!api) {
+      state.thumbUrl = '';
+      state.thumbError = 'UXP 图像接口不可用';
+      finish();
+      return;
+    }
+    generateThumbnail(api.ps, api.fs, key).then(function (url) {
+      state.thumbUrl = url || '';
+      state.thumbError = url ? '' : '没拿到临时文件路径';
+      finish();
+    }, function (err) {
+      state.thumbUrl = '';
+      state.thumbError = errMsg(err) || '未知原因';
+      try {
+        cleanupThumbDocs(api.ps);
+      } catch (e) {}
+      finish();
+    });
+  }
+
+  /* 只在副本上 resize/save，最后 closeWithoutSaving；两条路都失败才放弃 */
+  function generateThumbnail(ps, fs, docKey) {
+    var fileName = 'qtna-thumb-' + hashKey(docKey) + '.jpg';
+    var entry = null;
+    return fs.getTemporaryFolder().then(function (tmp) {
+      return tmp.createFile(fileName, { overwrite: true });
+    }).then(function (f) {
+      entry = f;
+      var saved = false;
+      var app = ps.app;
+      var core = ps.core;
+      var action = ps.action;
+      return core.executeAsModal(function () {
+        var active = app.activeDocument;
+        if (!active) throw new Error('没有活动文档');
+        return Promise.resolve(active.duplicate('qtna-thumb')).then(function (dup) {
+          var closeDup = function () {
+            return Promise.resolve(dup.closeWithoutSaving()).then(function () {}, function () {});
+          };
+          var finishSave = function () {
+            return dup.saveAs.jpg(entry, { quality: 6 });
+          };
+          return Promise.resolve().then(function () {
+            if (typeof dup.resizeImage === 'function') {
+              return dup.resizeImage(THUMB_SIZE, null);
+            }
+            throw new Error('resizeImage 不可用');
+          }).then(finishSave, function () {
+            /* 退路：batchPlay imageSize（当前目标已是刚复制的副本，绝不碰原文档） */
+            return action.batchPlay([{
+              _obj: 'imageSize',
+              _target: [{ _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' }],
+              width: { _unit: 'pixelsUnit', _value: THUMB_SIZE },
+              constrainProportions: true
+            }], {}).then(finishSave);
+          }).then(function () {
+            saved = true;
+            return closeDup();
+          }, function (err) {
+            return closeDup().then(function () {
+              throw err;
+            });
+          });
+        });
+      }, { commandName: '为面板生成缩略图' }).then(function () {
+        if (!saved) throw new Error('缩略图没有保存成功');
+        return fileUrlOf(entry && entry.nativePath);
+      });
+    });
+  }
+
+  function cleanupThumbDocs(ps) {
+    try {
+      var docs = ps.app && ps.app.documents ? ps.app.documents : [];
+      for (var i = docs.length - 1; i >= 0; i--) {
+        if (docs[i] && docs[i].name === 'qtna-thumb') {
+          try {
+            docs[i].closeWithoutSaving();
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }
+
   /* ================= 主流程 ================= */
 
   function refreshAll() {
@@ -1814,7 +2132,7 @@
       renderNeeds();
       renderDoc();
       applyDocMatch();
-      warmDetails();
+      if (!state.ordersUnchanged) warmDetails();
     }, function (err) {
       if (seq !== state.seq) return;
       state.loading = false;
@@ -2579,6 +2897,20 @@
         minFontSize: minFont
       },
       compat: compat,
+      thumb: (function () {
+        var box = $('docThumb');
+        var img = $('thumbImg');
+        var note = $('thumbNote');
+        return {
+          visible: !!(box && box.getBoundingClientRect().height > 0),
+          imgVisible: !!(img && img.style.display !== 'none' && img.getAttribute('src')),
+          srcLen: img && img.getAttribute('src') ? img.getAttribute('src').length : 0,
+          note: note ? note.textContent : ''
+        };
+      })(),
+      idle: window.__qtnaIdle
+        ? { done: window.__qtnaIdle.done, count: window.__qtnaIdle.count, elapsedMs: window.__qtnaIdle.elapsedMs }
+        : null,
       generatedAt: new Date().toISOString()
     };
 
@@ -2787,6 +3119,59 @@
     copyText(state.diagText, '诊断结果');
   }
 
+  /* ================= 轮询节律（可见性暂停 + 空闲探针） ================= */
+
+  var timers = { doc: 0, conn: 0 };
+
+  function startTimers() {
+    stopTimers();
+    timers.doc = setInterval(pollDocument, POLL_MS);
+    timers.conn = setInterval(pollConn, POLL_CONN_MS);
+  }
+
+  function stopTimers() {
+    if (timers.doc) {
+      clearInterval(timers.doc);
+      timers.doc = 0;
+    }
+    if (timers.conn) {
+      clearInterval(timers.conn);
+      timers.conn = 0;
+    }
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      stopTimers();
+      return;
+    }
+    /* 面板重新可见：立刻补一次，再恢复节律 */
+    pollDocument();
+    pollConn();
+    startTimers();
+  }
+
+  /* 验证「连续 10 秒无操作 DOM 变更 = 0」：mock 下由 screenshots 读取 window.__qtnaIdle */
+  function startIdleProbe() {
+    if (!useMock || typeof MutationObserver === 'undefined') return;
+    var probe = { startedAt: 0, count: 0, elapsedMs: 0, done: false };
+    window.__qtnaIdle = probe;
+    setTimeout(function () {
+      probe.startedAt = Date.now();
+      var observer = new MutationObserver(function (list) {
+        probe.count += list.length;
+      });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      setTimeout(function () {
+        observer.disconnect();
+        probe.elapsedMs = Date.now() - probe.startedAt;
+        probe.done = true;
+        probe.count = probe.count;
+        runSelfCheck();
+      }, 10000);
+    }, 3600);
+  }
+
   /* ================= 启动 ================= */
 
   function boot() {
@@ -2802,14 +3187,14 @@
     applyLayout();
     pollDocument();
     refreshAll();
-
-    setInterval(pollDocument, POLL_MS);
-    setInterval(pollConn, POLL_CONN_MS);
+    startTimers();
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     if (useMock) {
       setTimeout(runSelfCheck, 1200);
       setTimeout(runSelfCheck, 2400);
       setTimeout(runSelfCheck, 3400);
+      startIdleProbe();
     }
   }
 

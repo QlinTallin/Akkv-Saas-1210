@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.3', 'version = 0.1.3', String(m.version));
+  ok(m.version === '0.1.4', 'version = 0.1.4', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -219,7 +219,7 @@ if (!htmlRaw) {
   const requiredIds = [
     'app', 'connDot', 'themeBtn', 'refreshBtn', 'diagBtn',
     'segToday', 'segAll', 'segRecent', 'segDate', 'dateRow', 'dateInput', 'dateGo',
-    'docCard', 'docName', 'docDim', 'docMatch', 'docMeta',
+    'docCard', 'docName', 'docDim', 'docMatch', 'docMeta', 'docThumb', 'thumbImg', 'thumbNote',
     'needsCard', 'needsList', 'needsMeta',
     'ordersCard', 'orderList', 'ordersMeta',
     'notice', 'diagPanel', 'diagText', 'diagCopy', 'diagClose',
@@ -279,6 +279,10 @@ if (!cssRaw) {
   ok(/\.seg\s*\{[^}]*min-width:\s*0/.test(css), '分段控件可被压缩（min-width: 0）');
   ok(/\.card\s*\{[^}]*min-width:\s*0/.test(css), '卡片 min-width: 0（不许撑破容器）');
   ok(!/\bline-height:\s*1(\.\d+)?\s*[;}]/.test(css), '行高全部用整数 px（不用无单位 1.x，避免半像素行盒）');
+  ok(/\.docrow/.test(css) && /\.thumb\s*\{/.test(css), '当前文档卡为「缩略图 + 文件信息」两列');
+  ok(/\.thumb\s*\{[^}]*flex-basis:\s*64px/.test(css), '缩略图槽固定 64px（不参与伸缩）');
+  ok(/\.thumbimg\s*\{[^}]*width:\s*64px[^}]*height:\s*64px/.test(css), '缩略图 64×64');
+  ok(/\.thumbnote\s*\{[^}]*font-size:\s*11px/.test(css), '缩略图降级文案 11px');
   ok(/\.material|\.card-needs/.test(css), '需求卡样式存在');
 
   /* ── 主题：字面色值，不依赖 CSS 自定义属性 ───────────────────── */
@@ -455,7 +459,7 @@ if (!jsRaw) {
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.3'/.test(jsRaw), '面板版本 0.1.3');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.4'/.test(jsRaw), '面板版本 0.1.4');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -502,6 +506,24 @@ if (!jsRaw) {
   ok(jsRaw.includes("state.channel === 'file'"), '请求层按当前通道走 http / file');
   ok(jsRaw.includes("' · ' + chLabel"), '状态行标注当前通道（http / file）');
   ok(/fileDirPath/.test(jsRaw) && /渠道/.test('渠道') && /文件桥/.test(jsRaw), '诊断输出包含文件桥目录与错误');
+  /* 0.1.4：缩略图（只动副本）+ 防抽动（节点 diff / 轮询只 IO / 可见性暂停） */
+  ok(!/\.innerHTML\s*=/.test(jsRaw), '禁止 innerHTML 赋值（0.1.4 起节点级 diff 渲染）');
+  ok(/function patchChildren/.test(jsRaw) && /__qtnaSig/.test(jsRaw), 'DOM 只在内容签名变化时重建（patchChildren + 签名）');
+  ok(/function textSig/.test(jsRaw) && /function messageNode/.test(jsRaw) && /function badgeNode/.test(jsRaw) && /function orderItemNode/.test(jsRaw), '消息/徽标/订单行改用 createElement 构建');
+  ok(/function renderThumb/.test(jsRaw) && /thumbImg/.test(jsRaw) && /thumbNote/.test(jsRaw), '当前文档卡有缩略图渲染，失败时显示「缩略图生成失败：原因」');
+  ok(/executeAsModal/.test(jsRaw) && jsRaw.includes("duplicate('qtna-thumb')"), '缩略图用 executeAsModal + duplicate("qtna-thumb")（只动副本）');
+  ok(/resizeImage/.test(jsRaw) && /batchPlay/.test(jsRaw) && /imageSize/.test(jsRaw), 'resizeImage 有 batchPlay imageSize 退路（仍只作用于副本）');
+  ok(/saveAs\.jpg/.test(jsRaw) && /closeWithoutSaving/.test(jsRaw), '缩略图存 jpg 并 closeWithoutSaving（不残留临时文档）');
+  ok(/getTemporaryFolder/.test(jsRaw) && /THUMB_DEBOUNCE\s*=\s*800/.test(jsRaw), '缩略图写临时目录 + 800ms 节流');
+  ok(/state\.thumbKey/.test(jsRaw) && /state\.thumbBusy/.test(jsRaw), '同一文档不重复生成缩略图');
+  ok(/function scheduleThumbnail/.test(jsRaw) && /function ensureThumbnail/.test(jsRaw), '文档切换/保存后重排缩略图（先渲染后补图）');
+  ok(/function startTimers/.test(jsRaw) && /function stopTimers/.test(jsRaw) && /visibilitychange/.test(jsRaw), '面板隐藏时暂停轮询，可见后立刻补一次');
+  ok(/MutationObserver/.test(jsRaw) && /__qtnaIdle/.test(jsRaw) && /idle: window\.__qtnaIdle/.test(jsRaw), '10 秒空闲 DOM 变更探针（MutationObserver 计数写进自检）');
+  ok(/state\.ordersUnchanged/.test(jsRaw) && /lastOrdersText/.test(jsRaw), '轮询响应与上次逐字节比较，相同不重渲染');
+  ok(/function attemptSig/.test(jsRaw) && /attemptSig\(last\) === attemptSig\(rec\)/.test(jsRaw), '请求日志只在状态变化/出错时追加（同样的请求合并）');
+  ok(/title = '最近一次成功响应在 10 秒内'/.test(jsRaw), '状态行标题不再带秒数（避免每秒改 DOM）');
+  ok(/thumb: \(function/.test(jsRaw), '自检输出包含缩略图结果（thumb 字段）');
+
 }
 
 /* ---------------- 对比度 ---------------- */

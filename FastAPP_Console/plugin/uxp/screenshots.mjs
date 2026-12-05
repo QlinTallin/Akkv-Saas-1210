@@ -21,7 +21,7 @@ import os from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.3-PS';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.4-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -187,7 +187,8 @@ const scenes = [
   { id: 'narrow', theme: 'light', title: '极端窄档 · 240×400（低于最小宽度的压力测试）', url: '/index.html?mock=1&theme=light', w: 240, h: 400, dsf: 2 },
   { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2 },
   { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 },
-  { id: 'diag', file: '06-诊断面板-320x900.png', theme: 'light', title: '连接诊断面板 · 320×900（真实探测本机 17321 桥）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, diag: true }
+  { id: 'diag', file: '06-诊断面板-320x900.png', theme: 'light', title: '连接诊断面板 · 320×900（真实探测本机 17321 桥）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, diag: true },
+  { id: 'idle', file: '07-空闲10秒-无DOM变更.png', theme: 'light', title: '空闲 10 秒 · DOM 变更次数应 = 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, waitMs: 15600 }
 ];
 
 async function capture(edgeCtx, scene, baseUrl) {
@@ -207,7 +208,7 @@ async function capture(edgeCtx, scene, baseUrl) {
     if (r.result && r.result.value === 'complete') break;
     await sleep(100);
   }
-  await sleep(4300); /* main.js 在 mock 下 1200/2400/3400ms 各跑一次自检 */
+  await sleep(scene.waitMs || 4300); /* mock 自检 1200/2400/3400ms；idle 场景额外等 10s MutationObserver */
   if (scene.diag) {
     await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("diagBtn").click()' }, S);
     await sleep(3200); /* 让三种传输探测跑完 */
@@ -221,8 +222,9 @@ async function capture(edgeCtx, scene, baseUrl) {
     'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
     'var segs=document.querySelectorAll(".seg");var segRects=[];for(var s=0;s<segs.length;s++){var sr=segs[s].getBoundingClientRect();segRects.push({id:segs[s].id,left:Math.round(sr.left),right:Math.round(sr.right),width:Math.round(sr.width)});}' +
     'var dp=document.getElementById("diagPanel"),dt=document.getElementById("diagText");var diag={visible:!!dp&&!dp.hidden&&dp.getBoundingClientRect().height>0,textLen:dt?String(dt.textContent).length:0,text:dt?String(dt.textContent).slice(0,6000):null};' +
+    'var th=document.getElementById("docThumb"),ti=document.getElementById("thumbImg"),tn=document.getElementById("thumbNote");var thumbDom={h:th?Math.round(th.getBoundingClientRect().height):0,w:th?Math.round(th.getBoundingClientRect().width):0,imgSrc:ti?String(ti.getAttribute("src")||"").slice(0,60):"",imgDisplay:ti?String(ti.style.display||""):"",note:tn?String(tn.textContent||""):""};' +
     'var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={diagPanel:dp?{h:Math.round(dp.getBoundingClientRect().height),hidden:dp.hidden,mt:parseFloat(getComputedStyle(dp).marginTop)||0,styleMax:getComputedStyle(dp).maxHeight}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
-    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, diag: diag, dbg: dbg, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, diag: diag, dbg: dbg, thumbDom: thumbDom, idle: window.__qtnaIdle||null, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
     '})()';
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
   const payload = JSON.parse(evalRes.result.value);
@@ -240,7 +242,7 @@ async function capture(edgeCtx, scene, baseUrl) {
       selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
     }
   }
-  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, diag: payload.diag, dbg: payload.dbg, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, diag: payload.diag, dbg: payload.dbg, thumbDom: payload.thumbDom, idle: payload.idle, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
 }
 
 function pngSize(absPath) {
@@ -296,7 +298,11 @@ async function main() {
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
         minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
-        version: sc.version === '0.1.3',
+        version: sc.version === '0.1.4',
+        thumb: scene.w >= 320 ? !!(sc.thumb && sc.thumb.visible) : !!(sc.thumb !== undefined),
+        thumbImg: scene.w >= 320 ? !!(sc.thumb && sc.thumb.imgVisible && sc.thumb.srcLen > 20) : true,
+        idleDone: scene.idle ? !!(sc.idle && sc.idle.done) : true,
+        idleMutations: scene.idle ? !!(sc.idle && sc.idle.count === 0) : true,
         compatIcons: !!(sc.compat && Array.isArray(sc.compat.iconSizes) && sc.compat.iconSizes.length === 3 && sc.compat.iconSizes.every((x) => x === '32x32')),
         iconTextUnclipped: !!(sc.compat && sc.compat.iconSizes && sc.compat.iconSizes.length === 3),
         compatBrand: !!(sc.compat && sc.compat.brandNameHeight > 0 && sc.compat.brandNameHeight <= 20 && sc.compat.brandNameWidth >= 40),
@@ -337,6 +343,8 @@ async function main() {
       console.log('  渲染：订单 ' + sc.counts.orders + ' 单（展开 ' + sc.counts.expandedOrders + '），需求 ' + sc.counts.needsMessages + ' 条（客户 ' + sc.counts.customerMessages + ' / 工作室 ' + sc.counts.studioMessages + '），徽标 ' + sc.counts.badges + '，高亮块 ' + sc.counts.highlightBlocks);
       console.log('  滚动区：需求可视高 ' + (sc.layout.needs ? sc.layout.needs.clientHeight : '?') + 'px（内容高 ' + (sc.layout.needs ? sc.layout.needs.scrollHeight : '?') + '），订单可视高 ' + (sc.layout.orders ? sc.layout.orders.clientHeight : '?') + 'px（内容高 ' + (sc.layout.orders ? sc.layout.orders.scrollHeight : '?') + '）');
       console.log('  排版：最矮按钮 ' + sc.typography.minButtonHeight + 'px，最小字号 ' + sc.typography.minFontSize + 'px');
+      console.log('  缩略图：' + JSON.stringify(r.thumbDom || null));
+      if (scene.idle) console.log('  空闲探针：done=' + (r.idle ? r.idle.done : '?') + '，10s 内 DOM 变更=' + (r.idle ? r.idle.count : '?') + ' 次（要求 0），实测窗口 ' + (r.idle ? r.idle.elapsedMs : '?') + 'ms');
       console.log('  检查项：' + Object.keys(entry.checks).map((k) => (entry.checks[k] ? '✓' : '✗') + k).join(' '));
     }
     if (problems.length) console.log('  ✗ ' + problems.join('；'));
