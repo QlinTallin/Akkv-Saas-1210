@@ -21,7 +21,7 @@ import os from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.6.6-PS';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.1-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -182,9 +182,11 @@ async function launchEdge() {
 
 /* ---------------- 场景 ---------------- */
 const scenes = [
-  { id: 'light', theme: 'light', title: '浅色主题 · 320×900', url: '/index.html?mock=1', w: 320, h: 900 },
-  { id: 'dark', theme: 'dark', title: '深色主题 · 320×900', url: '/index.html?mock=1&theme=dark', w: 320, h: 900 },
-  { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400 }
+  { id: 'light', theme: 'light', title: '浅色主题 · 320×900', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2 },
+  { id: 'dark', theme: 'dark', title: '深色主题 · 320×900', url: '/index.html?mock=1&theme=dark', w: 320, h: 900, dsf: 2 },
+  { id: 'narrow', theme: 'light', title: '极端窄档 · 240×400（低于最小宽度的压力测试）', url: '/index.html?mock=1&theme=light', w: 240, h: 400, dsf: 2 },
+  { id: 'min', theme: 'dark', title: '最小尺寸 · 300×400（深色）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2 },
+  { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 }
 ];
 
 async function capture(edgeCtx, scene, baseUrl) {
@@ -196,7 +198,7 @@ async function capture(edgeCtx, scene, baseUrl) {
 
   await cdp.send('Page.enable', {}, S);
   await cdp.send('Runtime.enable', {}, S);
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: scene.w, height: scene.h, deviceScaleFactor: 2, mobile: false }, S);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: scene.w, height: scene.h, deviceScaleFactor: scene.dsf || 2, mobile: false }, S);
   await cdp.send('Page.navigate', { url: baseUrl + scene.url }, S);
 
   for (let i = 0; i < 100; i++) {
@@ -212,7 +214,8 @@ async function capture(edgeCtx, scene, baseUrl) {
     'var ids=["app","main","docCard","needsCard","ordersCard","needsList","orderList","statusText","docMatch"];' +
     'var rects={};' +
     'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
-    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    'var segs=document.querySelectorAll(".seg");var segRects=[];for(var s=0;s<segs.length;s++){var sr=segs[s].getBoundingClientRect();segRects.push({id:segs[s].id,left:Math.round(sr.left),right:Math.round(sr.right),width:Math.round(sr.width)});}' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
     '})()';
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
   const payload = JSON.parse(evalRes.result.value);
@@ -230,7 +233,7 @@ async function capture(edgeCtx, scene, baseUrl) {
       selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
     }
   }
-  return { file, selfcheck, rects: payload.rects, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
 }
 
 function pngSize(absPath) {
@@ -256,11 +259,13 @@ async function main() {
 
   for (const scene of scenes) {
     const r = await capture(edgeCtx, scene, baseUrl);
-    const entry = { ...scene, ...r, expectPixels: { width: scene.w * 2, height: scene.h * 2 } };
+    const dsf = scene.dsf || 2;
+    const expectPixels = { width: Math.round(scene.w * dsf), height: Math.round(scene.h * dsf) };
+    const entry = { ...scene, ...r, expectPixels };
     const px = pngSize(r.file);
     entry.pixels = px;
     entry.bytes = statSync(r.file).size;
-    entry.pixelsMatch = !!px && px.width === scene.w * 2 && px.height === scene.h * 2;
+    entry.pixelsMatch = !!px && px.width === expectPixels.width && px.height === expectPixels.height;
     entry.nonTrivial = entry.bytes > 20000;
     if (!entry.pixelsMatch) failures++;
     if (!entry.nonTrivial) failures++;
@@ -269,6 +274,7 @@ async function main() {
     const sc = r.selfcheck;
     if (!sc || sc.parseError) {
       problems.push('自检 JSON 读取失败：' + (sc && sc.parseError ? sc.parseError : '未生成'));
+      failures++;
     } else {
       entry.checks = {
         selfCheckOk: sc.ok === true,
@@ -282,13 +288,16 @@ async function main() {
         noHOverflow: r.overflowX <= 1 && !(sc.layout && sc.layout.page && sc.layout.page.scrollWidth > sc.layout.page.clientWidth + 1),
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
-        minFont: !!(sc.typography && sc.typography.minFontSize >= 11)
+        minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
+        version: sc.version === '0.1.1',
+        segFit: (r.segRects || []).length === 4 && (r.segRects || []).every((x) => x.width >= 20 && x.right <= scene.w + 0.5),
+        integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0)
       };
       entry.failedChecks = Object.keys(entry.checks).filter((k) => !entry.checks[k]);
       if (entry.failedChecks.length) failures++;
       if (sc.issues && sc.issues.length) problems.push('自检问题：' + sc.issues.join('；'));
     }
-    if (!entry.pixelsMatch) problems.push('截图像素 ' + (px ? px.width + '×' + px.height : '?') + ' ≠ ' + (scene.w * 2) + '×' + (scene.h * 2));
+    if (!entry.pixelsMatch) problems.push('截图像素 ' + (px ? px.width + '×' + px.height : '?') + ' ≠ ' + expectPixels.width + '×' + expectPixels.height);
     if (!entry.nonTrivial) problems.push('截图疑似空白（' + entry.bytes + ' 字节）');
 
     report.shots.push(entry);

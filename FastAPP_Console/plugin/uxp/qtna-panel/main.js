@@ -7,7 +7,10 @@
 (function () {
   'use strict';
 
-  var BRIDGE = 'http://127.0.0.1:17321';
+  var PANEL_VERSION = '0.1.1';
+  var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
+  var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
+  var PROBE_TIMEOUT = 1500;
   var THEME_KEY = 'qtna.ps.theme';
   var POLL_MS = 1500;
   var NEEDS_LIMIT = 20;
@@ -46,7 +49,16 @@
     docMatchOrder: null,
     docMatchDone: false,
     conn: 'idle',
+    connDetail: '',
     bridgeVersion: '',
+    host: '127.0.0.1',
+    port: 0,
+    transport: '',
+    attempts: [],
+    discovery: null,
+    discoveryPromise: null,
+    diag: null,
+    diagText: '',
     loading: true,
     error: null,
     notice: null,
@@ -215,35 +227,250 @@
 
   /* ================= 桌面端桥 ================= */
 
-  function bridgeGet(path, timeoutMs) {
-    var url = BRIDGE + path;
+  /* ---------- 网络传输层：fetch → XMLHttpRequest → require('uxp').network ----------
+   * UXP 对本地 http 的 fetch 实现因 PS 版本而异，可能被直接拦掉；
+   * 三种方式依次尝试，每一步的 name/message/status 都记进 state.attempts，
+   * 诊断面板（右上角「诊」）可一键复制这些原始错误。
+   */
+
+  function bridgeBase() {
+    return 'http://' + (state.host || '127.0.0.1') + ':' + (state.port || BRIDGE_PORTS[0]);
+  }
+
+  function recordAttempt(rec) {
+    state.attempts.push(rec);
+    if (state.attempts.length > 60) state.attempts.shift();
+  }
+
+  function errName(err) {
+    return (err && (err.name || (err.constructor && err.constructor.name))) || 'Error';
+  }
+
+  function errMsg(err) {
+    return (err && err.message) || String(err);
+  }
+
+  function transportFetch(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var settled = false;
       var timer = setTimeout(function () {
         if (settled) return;
         settled = true;
-        reject(new BridgeError('timeout', '桌面端响应超时'));
-      }, timeoutMs || 6000);
-      function finish(fn, arg) {
+        reject(new Error('fetch timeout ' + timeoutMs + 'ms'));
+      }, timeoutMs);
+      function fail(err) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        fn(arg);
+        reject(err || new Error('fetch failed'));
       }
       try {
         fetch(url, { method: 'GET', headers: { Accept: 'application/json' } }).then(function (res) {
+          if (settled) return;
           res.text().then(function (text) {
-            finish(resolve, { status: res.status, ok: res.ok, text: text });
-          }, function () {
-            finish(reject, new BridgeError('bad_response', '读取返回内容失败'));
-          });
-        }, function (err) {
-          finish(reject, new BridgeError('desktop_off', (err && err.message) || '无法连接桌面端'));
-        });
-      } catch (err) {
-        finish(reject, new BridgeError('desktop_off', (err && err.message) || '无法连接桌面端'));
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({ status: res.status, ok: !!res.ok, text: text });
+          }, fail);
+        }, fail);
+      } catch (e) {
+        fail(e);
       }
     });
+  }
+
+  function transportXhr(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var xhr = null;
+      function fin(fn, arg) {
+        if (settled) return;
+        settled = true;
+        fn(arg);
+      }
+      try {
+        xhr = new XMLHttpRequest();
+        xhr.open('GET', url, true);
+        xhr.timeout = timeoutMs;
+        try {
+          xhr.setRequestHeader('Accept', 'application/json');
+        } catch (e) {}
+        xhr.onload = function () {
+          fin(resolve, { status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300, text: xhr.responseText || '' });
+        };
+        xhr.onerror = function () {
+          fin(reject, new Error('xhr network error' + (xhr.status ? ' status=' + xhr.status : '')));
+        };
+        xhr.ontimeout = function () {
+          fin(reject, new Error('xhr timeout ' + timeoutMs + 'ms'));
+        };
+        xhr.onabort = function () {
+          fin(reject, new Error('xhr aborted'));
+        };
+        xhr.send();
+      } catch (e) {
+        fin(reject, e);
+      }
+    });
+  }
+
+  function transportUxpNetwork(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var net = null;
+      try {
+        if (typeof require !== 'function') throw new Error('require 不可用');
+        var uxp = require('uxp');
+        net = uxp && uxp.network;
+      } catch (e) {
+        reject(new Error('require("uxp").network 不可用：' + errMsg(e)));
+        return;
+      }
+      var fn = net && (typeof net.fetch === 'function' ? net.fetch : net.default && typeof net.default.fetch === 'function' ? net.default.fetch : null);
+      if (!fn) {
+        reject(new Error('require("uxp").network.fetch 不存在'));
+        return;
+      }
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        reject(new Error('uxp.network timeout ' + timeoutMs + 'ms'));
+      }, timeoutMs);
+      function fail(err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+      try {
+        fn.call(net, url, { method: 'GET', headers: { Accept: 'application/json' } }).then(function (res) {
+          if (settled) return;
+          res.text().then(function (text) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({ status: res.status, ok: !!res.ok, text: text });
+          }, fail);
+        }, fail);
+      } catch (e) {
+        fail(e);
+      }
+    });
+  }
+
+  var TRANSPORTS = { fetch: transportFetch, xhr: transportXhr, uxp: transportUxpNetwork };
+
+  function requestChain(url, timeoutMs, failKind) {
+    var order = ['fetch', 'xhr', 'uxp'];
+    var timeout = timeoutMs || 6000;
+    var attempts = [];
+    var t0 = Date.now();
+    function attemptAt(i) {
+      if (i >= order.length) {
+        var names = attempts.map(function (a) {
+          return a.transport + '(' + a.errorName + ')';
+        }).join(' / ');
+        var agg = new BridgeError(failKind || 'desktop_off', '三种请求方式都失败：' + names);
+        agg.attempts = attempts;
+        agg.httpBlocked = attempts.length > 0 && attempts.every(function (a) {
+          return /NetworkError|network error|failed to fetch/i.test(a.errorName + ' ' + a.errorMessage);
+        });
+        return Promise.reject(agg);
+      }
+      var name = order[i];
+      var fn = TRANSPORTS[name];
+      var ts = Date.now();
+      return fn(url, i === 0 ? timeout : Math.min(timeout, 4000)).then(function (res) {
+        var rec = { transport: name, url: url, ok: true, status: res.status, ms: Date.now() - ts, errorName: '', errorMessage: '' };
+        attempts.push(rec);
+        recordAttempt(rec);
+        return { transport: name, url: url, status: res.status, ok: res.ok, text: res.text, attempts: attempts, totalMs: Date.now() - t0 };
+      }, function (err) {
+        var rec = { transport: name, url: url, ok: false, status: 0, ms: Date.now() - ts, errorName: errName(err), errorMessage: errMsg(err) };
+        attempts.push(rec);
+        recordAttempt(rec);
+        return attemptAt(i + 1);
+      });
+    }
+    return attemptAt(0).then(function (r) {
+      if (state.transport !== r.transport) state.transport = r.transport;
+      return r;
+    });
+  }
+
+  function bridgeGet(path, timeoutMs) {
+    if (useMock) return Promise.reject(new BridgeError('mock', 'mock 模式不发真实请求'));
+    var url = bridgeBase() + path;
+    return requestChain(url, timeoutMs || 6000).then(function (r) {
+      if (!r.ok) throw new BridgeError(classifyStatus(r.status), 'HTTP ' + r.status + ' ' + path);
+      return { status: r.status, ok: r.ok, text: r.text, transport: r.transport };
+    });
+  }
+
+  function probeHostPort(host, port) {
+    var url = 'http://' + host + ':' + port + '/plugin/ping';
+    return requestChain(url, PROBE_TIMEOUT).then(function (r) {
+      if (!r.ok) throw new BridgeError(classifyStatus(r.status), 'ping HTTP ' + r.status);
+      var json = null;
+      try {
+        json = JSON.parse(String(r.text || '').replace(/^\uFEFF/, ''));
+      } catch (e) {
+        throw new BridgeError('bad_response', 'ping 返回不是 JSON');
+      }
+      if (!json || json.ok !== true) throw new BridgeError('bad_response', 'ping 返回 ok!==true');
+      return { host: host, port: port, version: json.version || '', transport: r.transport, body: String(r.text || '').slice(0, 400), totalMs: r.totalMs };
+    });
+  }
+
+  /* 端口发现：桌面端可能不在 17321（会顺延 17322–17329），127.0.0.1 与 localhost 都试 */
+  function discoverBridge() {
+    if (useMock) {
+      return Promise.resolve({ host: '127.0.0.1', port: 17321, version: 'mock', transport: 'mock', body: '{"ok":true,"version":"mock"}', totalMs: 0 });
+    }
+    if (state.discoveryPromise) return state.discoveryPromise;
+    var t0 = Date.now();
+    var log = [];
+    state.discovery = log;
+    var hosts = BRIDGE_HOSTS.slice();
+    var ports = BRIDGE_PORTS.slice();
+    var hostIdx = 0;
+    var portIdx = 0;
+    var promise = new Promise(function (resolve, reject) {
+      function next() {
+        if (Date.now() - t0 > 15000) {
+          reject(new BridgeError('desktop_off', '15 秒内没有找到桌面端（17321–17329 / localhost）'));
+          return;
+        }
+        if (hostIdx >= hosts.length) {
+          reject(new BridgeError('desktop_off', '17321–17329（127.0.0.1 与 localhost）都没有桌面端'));
+          return;
+        }
+        var host = hosts[hostIdx];
+        var port = ports[portIdx];
+        probeHostPort(host, port).then(function (r) {
+          log.push({ host: host, port: port, ok: true, version: r.version, transport: r.transport, ms: r.totalMs });
+          resolve(r);
+        }, function (err) {
+          log.push({ host: host, port: port, ok: false, errorName: errName(err), errorMessage: errMsg(err), httpBlocked: !!err.httpBlocked });
+          portIdx++;
+          if (portIdx >= ports.length) {
+            hostIdx++;
+            portIdx = 0;
+          }
+          next();
+        });
+      }
+      next();
+    });
+    state.discoveryPromise = promise.then(function (r) {
+      state.discoveryPromise = null;
+      return r;
+    }, function (e) {
+      state.discoveryPromise = null;
+      throw e;
+    });
+    return state.discoveryPromise;
   }
 
   function classifyStatus(status) {
@@ -254,9 +481,24 @@
     return 'http_' + status;
   }
 
+  function attemptSummary(err) {
+    var list = (err && err.attempts) || state.attempts.slice(-4);
+    if (!list || !list.length) return '';
+    return list.map(function (a) {
+      return a.transport + ':' + (a.ok ? 'ok' : (a.errorName || 'error') + (a.status ? ' ' + a.status : ''));
+    }).join(' / ');
+  }
+
   function errorCopy(kind) {
     if (kind === 'desktop_off') {
-      return { kind: kind, text: '桌面端没开', hint: '打开「两小只摄影」桌面端后点刷新，面板不会自己启动它。' };
+      return { kind: kind, text: '桌面端没开', hint: '打开「两小只摄影」桌面端后点刷新；还不行点右上角「诊」复制诊断结果发给工作室。' };
+    }
+    if (kind === 'http_blocked') {
+      return {
+        kind: kind,
+        text: '当前 Photoshop 不允许本地 http',
+        hint: 'fetch / XMLHttpRequest / uxp.network 三种请求都被拦下了。请先点「诊」复制结果；若确认是 UXP 限制，桌面端桥需要升级为带证书的 https。'
+      };
     }
     if (kind === 'not_logged_in') {
       return { kind: kind, text: '桌面端还没登录', hint: '在桌面端登录工作室账号，再点刷新。' };
@@ -277,15 +519,15 @@
   }
 
   function pingBridge() {
-    if (useMock) return Promise.resolve({ ok: true, version: 'mock' });
-    return bridgeGet('/plugin/ping', 3000).then(function (res) {
-      if (!res.ok) return {};
-      try {
-        var json = JSON.parse(res.text);
-        return json && json.ok ? json : {};
-      } catch (e) {
-        return {};
-      }
+    if (useMock) {
+      return Promise.resolve({ ok: true, version: 'mock', host: '127.0.0.1', port: 17321, transport: 'mock' });
+    }
+    return discoverBridge().then(function (r) {
+      state.host = r.host || '127.0.0.1';
+      state.port = r.port || BRIDGE_PORTS[0];
+      state.transport = r.transport || '';
+      if (r.version) state.bridgeVersion = r.version;
+      return { ok: true, version: r.version || '', host: state.host, port: state.port, transport: state.transport };
     });
   }
 
@@ -671,7 +913,7 @@
     var text = '正在连接桌面端…';
     if (state.conn === 'ok') {
       dotCls = 'dot dot-ok';
-      text = '已连接 127.0.0.1:17321';
+      text = '已连接 ' + (state.host || '127.0.0.1') + ':' + (state.port || 17321);
     } else if (state.conn === 'off') {
       dotCls = 'dot dot-danger';
       text = '桌面端没开';
@@ -687,7 +929,12 @@
     if (cd) cd.setAttribute('class', dotCls + ' conn');
     if (sd) sd.setAttribute('class', dotCls);
     var st = $('statusText');
-    if (st) st.textContent = text;
+    if (st) {
+      st.textContent = text;
+      try {
+        st.title = state.connDetail ? state.connDetail : text;
+      } catch (e) {}
+    }
   }
 
   /* ================= 渲染：当前文档卡 ================= */
@@ -728,6 +975,7 @@
         '" title="复制单号 ' + esc(match.orderNo) + '">复制单号</button></div>' +
         '<div class="matchsub">' + esc(fmtOrderTime(match)) + ' · ' + esc(match.statusLabel || '状态未知') +
         ' · ' + esc(match.orderNo) + '</div>';
+      applyLayout();
       return;
     }
     metaEl.textContent = state.docMatchDone ? '未匹配' : '匹配中';
@@ -736,6 +984,7 @@
         ? '没匹配到订单：这张图的文件名和今天这些订单的交付文件都不一致。'
         : '正在用文件名比对订单里的交付文件…') +
       '</div>';
+    applyLayout();
   }
 
   /* ================= 渲染：客户需求卡 ================= */
@@ -979,14 +1228,19 @@
     var msg = state.notice || state.error;
     if (!msg) {
       hide(el);
+      applyLayout();
       return;
     }
     var isError = msg === state.error ? true : msg.kind === 'error';
     el.setAttribute('class', isError ? 'notice is-error' : 'notice');
     var text = msg.text;
-    if (msg === state.error && msg.hint) text = msg.text + ' · ' + msg.hint;
+    if (msg === state.error) {
+      if (msg.hint) text = msg.text + ' · ' + msg.hint;
+      if (msg.detail) text += '（' + msg.detail + '）';
+    }
     el.textContent = text;
     show(el);
+    applyLayout();
   }
 
   function renderAll() {
@@ -996,6 +1250,97 @@
     renderOrders();
     renderNotice();
     renderSegments();
+    applyLayout();
+  }
+
+  /* 把两张滚动卡的高度按整数像素分配（避免 1.25/1.5 缩放下半像素边缘发虚） */
+  function applyLayout() {
+    var mainEl = $('main');
+    if (!mainEl) return;
+    var cs = null;
+    try {
+      cs = getComputedStyle(mainEl);
+    } catch (e) {}
+    var padT = cs ? parseFloat(cs.paddingTop) || 0 : 8;
+    var padB = cs ? parseFloat(cs.paddingBottom) || 0 : 8;
+    var contentH = mainEl.clientHeight - padT - padB;
+    if (!(contentH > 0)) return;
+    var docEl = $('docCard');
+    var needsEl = $('needsCard');
+    var ordersEl = $('ordersCard');
+    if (!docEl || !needsEl || !ordersEl) return;
+    docEl.style.height = '';
+    needsEl.style.height = '';
+    ordersEl.style.height = '';
+    var gap = 8;
+    try {
+      var mt = parseFloat(getComputedStyle(needsEl).marginTop);
+      if (mt >= 0) gap = mt;
+    } catch (e) {}
+    var docH = Math.ceil(docEl.getBoundingClientRect().height);
+    var extraH = 0;
+    var extras = [$('notice'), $('diagPanel')];
+    for (var e = 0; e < extras.length; e++) {
+      var el = extras[e];
+      if (!el || el.hasAttribute('hidden')) continue;
+      var mt2 = 0;
+      try {
+        mt2 = parseFloat(getComputedStyle(el).marginTop) || 0;
+      } catch (err) {}
+      extraH += Math.ceil(mt2 + el.getBoundingClientRect().height);
+    }
+    var avail = contentH - docH - gap - gap - extraH;
+    var minNeeds = contentH <= 520 ? 56 : 88;
+    var minOrders = contentH <= 520 ? 48 : 72;
+    if (avail < minNeeds + minOrders) {
+      needsEl.style.height = '';
+      ordersEl.style.height = '';
+      return;
+    }
+    var needsH = Math.round(avail * 0.55);
+    if (needsH < minNeeds) needsH = minNeeds;
+    if (needsH > avail - minOrders) needsH = avail - minOrders;
+    var ordersH = avail - needsH;
+    needsEl.style.height = needsH + 'px';
+    ordersEl.style.height = ordersH + 'px';
+    needsEl.style.flex = '0 0 auto';
+    ordersEl.style.flex = '0 0 auto';
+
+    /* 第二遍：文档卡/提示条可能在本函数取过尺寸之后才变高（例如 #docMatch 刚显示），
+       所以用真实边界再验一次，把溢出量从两张滚动卡里收回来，保证永不裁切。 */
+    var over = 0;
+    try {
+      var padB2 = cs ? parseFloat(cs.paddingBottom) || 0 : 8;
+      var limit = mainEl.getBoundingClientRect().bottom - padB2;
+      over = Math.ceil(ordersEl.getBoundingClientRect().bottom - limit);
+      if (over > 0) {
+        var reduceNeeds = Math.ceil(over / 2);
+        var reduceOrders = over - reduceNeeds;
+        var nh = needsH - reduceNeeds;
+        var oh = ordersH - reduceOrders;
+        if (nh < minNeeds) {
+          oh -= minNeeds - nh;
+          nh = minNeeds;
+        }
+        if (oh < minOrders) {
+          nh -= minOrders - oh;
+          oh = minOrders;
+        }
+        if (nh > minNeeds) nh = Math.max(nh, needsH - over);
+        if (oh > minOrders) oh = Math.max(oh, ordersH - over);
+        if (nh >= minNeeds && oh >= minOrders && nh + oh < needsH + ordersH) {
+          needsH = nh;
+          ordersH = oh;
+          needsEl.style.height = needsH + 'px';
+          ordersEl.style.height = ordersH + 'px';
+        }
+      }
+    } catch (e) {}
+
+    state.lastLayout = { contentH: contentH, docH: docH, gap: gap, extraH: extraH, needsH: needsH, ordersH: ordersH, over: over, at: Date.now() };
+    state.layoutLog = state.layoutLog || [];
+    state.layoutLog.push({ docH: docH, contentH: contentH, needsH: needsH, ordersH: ordersH, over: over });
+    if (state.layoutLog.length > 20) state.layoutLog.shift();
   }
 
   function renderSegments() {
@@ -1060,8 +1405,11 @@
       if (seq !== state.seq) return;
       state.loading = false;
       var kind = err instanceof BridgeError ? err.kind : 'unknown';
-      state.conn = kind === 'desktop_off' ? 'off' : kind === 'not_logged_in' ? 'unauth' : 'error';
+      if (err && err.httpBlocked) kind = 'http_blocked';
+      state.conn = kind === 'desktop_off' || kind === 'http_blocked' ? 'off' : kind === 'not_logged_in' ? 'unauth' : 'error';
       state.error = errorCopy(kind);
+      state.error.detail = attemptSummary(err);
+      state.connDetail = state.error.detail;
       state.docMatchOrder = null;
       state.docMatchDone = true;
       renderAll();
@@ -1147,6 +1495,36 @@
         openDesktop();
       });
     }
+
+    var diagBtn = $('diagBtn');
+    if (diagBtn) {
+      diagBtn.addEventListener('click', function () {
+        openDiagnostics();
+      });
+    }
+    var diagCopy = $('diagCopy');
+    if (diagCopy) {
+      diagCopy.addEventListener('click', function () {
+        copyDiagnostics();
+      });
+    }
+    var diagClose = $('diagClose');
+    if (diagClose) {
+      diagClose.addEventListener('click', function () {
+        closeDiagnostics();
+      });
+    }
+
+    if (window.addEventListener) {
+      var layoutTimer = null;
+      window.addEventListener('resize', function () {
+        if (layoutTimer) clearTimeout(layoutTimer);
+        layoutTimer = setTimeout(function () {
+          layoutTimer = null;
+          applyLayout();
+        }, 120);
+      });
+    }
   }
 
   function selectView(view) {
@@ -1223,10 +1601,11 @@
   }
 
   /* ---------- 剪贴板 ---------- */
-  function copyText(text) {
+  function copyText(text, label) {
     if (!text) return;
+    var what = label ? label : '单号 ' + text;
     var done = function () {
-      showNotice({ kind: 'info', text: '已复制单号 ' + text });
+      showNotice({ kind: 'info', text: '已复制' + what });
     };
     var fail = function () {
       showNotice({ kind: 'error', text: '复制失败：可以手动选中单号复制。' });
@@ -1289,7 +1668,9 @@
       showNotice({ kind: 'info', text: '桌面端已经连上了。要打开它的窗口，点任务栏里的「两小只摄影」。' });
       return;
     }
-    bridgeGet('/plugin/open?path=' + encodeURIComponent(APP_DIR), 4000).then(function (res) {
+    discoverBridge().then(function () {
+      return bridgeGet('/plugin/open?path=' + encodeURIComponent(APP_DIR), 4000);
+    }).then(function (res) {
       if (res.ok) {
         showNotice({ kind: 'info', text: '已打开桌面端所在文件夹：双击 FastAPP_Console 启动，再回来点刷新。' });
       } else {
@@ -1611,6 +1992,30 @@
     if (mainRect && maxBottom && maxBottom > mainRect.bottom + 1) {
       issues.push('卡片被裁切：bottom=' + Math.round(maxBottom) + ' > main.bottom=' + Math.round(mainRect.bottom));
     }
+    /* 整数像素布局：卡片/行/消息/分段块的 top 与 height 都应是整数（1.25/1.5 缩放下的锯齿来源之一） */
+    var fracSel = '#docCard,#needsCard,#ordersCard,.cardhead,.msg,.order,.orderitem,.seg,.statusbar,.matchmain';
+    var fracEls = document.querySelectorAll(fracSel);
+    var fractionalRects = 0;
+    var fracSamples = [];
+    for (i = 0; i < fracEls.length; i++) {
+      var fr = fracEls[i].getBoundingClientRect();
+      if (!fr || !fr.height) continue;
+      var dTop = Math.abs(fr.top - Math.round(fr.top));
+      var dH = Math.abs(fr.height - Math.round(fr.height));
+      if (dTop > 0.01 || dH > 0.01) {
+        fractionalRects++;
+        if (fracSamples.length < 8) fracSamples.push((fracEls[i].id || fracEls[i].className) + ' top=' + fr.top.toFixed(2) + ' h=' + fr.height.toFixed(2));
+      }
+    }
+    layout.alloc = state.lastLayout || null;
+    layout.allocLog = state.layoutLog || [];
+    layout.mainClientHeight = $('main') ? $('main').clientHeight : null;
+    layout.needsInline = $('needsCard') ? $('needsCard').style.height : null;
+    layout.ordersInline = $('ordersCard') ? $('ordersCard').style.height : null;
+    layout.docRectH = $('docCard') ? Math.round($('docCard').getBoundingClientRect().height) : null;
+    layout.fractionalRects = fractionalRects;
+    layout.fractionalSamples = fracSamples;
+    if (fractionalRects > 0) warnings.push('非整数像素布局 ' + fractionalRects + ' 处：' + fracSamples.join('；'));
 
     /* 按钮高度 ≥24、字号 ≥11 */
     var btns = document.querySelectorAll('button');
@@ -1665,7 +2070,7 @@
     if (!counts.expandedOrders) warnings.push('没有展开的订单行（文档匹配成功时应自动展开一单）');
 
     var statusText = $('statusText') ? $('statusText').textContent : '';
-    if (state.conn === 'ok' && statusText.indexOf('已连接 127.0.0.1:17321') !== 0) {
+    if (state.conn === 'ok' && statusText.indexOf('已连接 ') !== 0) {
       issues.push('底部状态行文案不对：' + statusText);
     }
 
@@ -1673,6 +2078,9 @@
       ok: issues.length === 0,
       issues: issues,
       warnings: warnings,
+      version: PANEL_VERSION,
+      transport: state.transport || '',
+      bridge: { host: state.host, port: state.port, base: bridgeBase() },
       theme: state.theme,
       mode: useMock ? 'mock' : 'live',
       view: state.view,
@@ -1694,6 +2102,201 @@
     return state.selfcheck;
   }
 
+  /* ================= 连接诊断（UXP 本地 http 限制排查） ================= */
+
+  function featureProbe() {
+    var out = {};
+    try {
+      out.globalFetch = typeof fetch;
+    } catch (e) {
+      out.globalFetch = 'throw';
+    }
+    try {
+      out.xhr = typeof XMLHttpRequest;
+    } catch (e) {
+      out.xhr = 'throw';
+    }
+    try {
+      var net = require('uxp').network;
+      out.uxpNetwork = net && typeof net.fetch === 'function' ? 'function' : net ? 'object(无 fetch)' : 'missing';
+    } catch (e) {
+      out.uxpNetwork = 'require 失败：' + errMsg(e);
+    }
+    try {
+      out.clipboard = typeof (navigator && navigator.clipboard);
+    } catch (e) {
+      out.clipboard = 'throw';
+    }
+    try {
+      out.localStorage = typeof localStorage;
+    } catch (e) {
+      out.localStorage = 'throw';
+    }
+    return out;
+  }
+
+  function readManifestPermissions() {
+    var out = { method: '', permissions: null, host: null, version: '', error: '' };
+    var lfs = null;
+    try {
+      lfs = require('uxp').storage.localFileSystem;
+    } catch (e) {
+      out.error = 'require("uxp").storage 不可用：' + errMsg(e);
+      return Promise.resolve(out);
+    }
+    if (!lfs || typeof lfs.getEntryWithUrl !== 'function') {
+      out.error = 'localFileSystem.getEntryWithUrl 不可用';
+      return Promise.resolve(out);
+    }
+    out.method = 'plugin:/manifest.json';
+    return lfs.getEntryWithUrl('plugin:/manifest.json').then(function (entry) {
+      return entry.read().then(function (text) {
+        try {
+          var m = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
+          out.permissions = m.requiredPermissions || null;
+          out.host = m.host || null;
+          out.version = m.version || '';
+        } catch (e) {
+          out.error = 'JSON.parse 失败：' + errMsg(e);
+        }
+        return out;
+      });
+    }, function (err) {
+      out.error = errMsg(err);
+      return out;
+    });
+  }
+
+  function diagProbe(url) {
+    var order = ['fetch', 'xhr', 'uxp'];
+    var tasks = order.map(function (name) {
+      var ts = Date.now();
+      return TRANSPORTS[name](url, 2500).then(function (r) {
+        return { transport: name, ok: true, status: r.status, ms: Date.now() - ts, body: String(r.text || '').slice(0, 500), errorName: '', errorMessage: '' };
+      }, function (err) {
+        return { transport: name, ok: false, status: 0, ms: Date.now() - ts, body: '', errorName: errName(err), errorMessage: errMsg(err) };
+      });
+    });
+    return Promise.all(tasks);
+  }
+
+  function runDiagnostics() {
+    var fixedUrl = 'http://127.0.0.1:17321/plugin/ping';
+    var host = state.host || '127.0.0.1';
+    var port = state.port || 17321;
+    var env = { ua: '', uxp: '', ps: '', features: featureProbe() };
+    try {
+      env.ua = (navigator && navigator.userAgent) || '';
+    } catch (e) {}
+    try {
+      var v = require('uxp').versions || {};
+      env.uxp = v.uxp || '';
+      env.ps = v.host || '';
+    } catch (e) {
+      env.uxp = 'require("uxp").versions 不可用：' + errMsg(e);
+    }
+    return readManifestPermissions().then(function (perm) {
+      return diagProbe(fixedUrl).then(function (probes) {
+        var diag = {
+          at: new Date().toISOString(),
+          version: PANEL_VERSION,
+          status: state.conn,
+          statusText: $('statusText') ? $('statusText').textContent : '',
+          bridge: { base: bridgeBase(), host: host, port: port, transport: state.transport || '', bridgeVersion: state.bridgeVersion || '' },
+          discovery: (state.discovery || []).slice(-20),
+          probes: probes,
+          manifest: perm,
+          env: env,
+          attempts: state.attempts.slice(-12)
+        };
+        state.diag = diag;
+        state.diagText = formatDiag(diag);
+        return diag;
+      });
+    });
+  }
+
+  function formatDiag(d) {
+    var lines = [];
+    lines.push('两小只摄影 · Photoshop 面板连接诊断');
+    lines.push('面板版本：' + d.version);
+    lines.push('时间：' + d.at);
+    lines.push('当前状态：' + (d.statusText || d.status));
+    lines.push('当前桥：' + d.bridge.base + '（transport=' + (d.bridge.transport || '未确定') + '，桌面端版本=' + (d.bridge.bridgeVersion || '未知') + '）');
+    if (d.discovery && d.discovery.length) {
+      var okOnes = d.discovery.filter(function (x) {
+        return x.ok;
+      });
+      lines.push('端口发现：尝试 ' + d.discovery.length + ' 个地址，命中 ' + (okOnes.length ? okOnes[0].host + ':' + okOnes[0].port + '（' + okOnes[0].transport + '）' : '无'));
+      var fails = d.discovery.filter(function (x) {
+        return !x.ok;
+      }).slice(0, 6);
+      fails.forEach(function (x) {
+        lines.push('  ✗ ' + x.host + ':' + x.port + '  ' + (x.httpBlocked ? '[http被拦] ' : '') + (x.errorName || '') + ' ' + (x.errorMessage || ''));
+      });
+    }
+    lines.push('');
+    lines.push('① 对 http://127.0.0.1:17321/plugin/ping 的三种请求：');
+    (d.probes || []).forEach(function (p) {
+      lines.push('  ' + (p.transport === 'uxp' ? 'uxp.network' : p.transport) + '：' + (p.ok ? '成功 status=' + p.status : '失败 ' + p.errorName + '：' + p.errorMessage) + '（' + p.ms + 'ms）');
+      if (p.ok && p.body) lines.push('    返回体：' + p.body.replace(/\s+/g, ' ').slice(0, 300));
+    });
+    lines.push('');
+    lines.push('② manifest 权限读回（' + (d.manifest.method || '不可读') + '）：');
+    if (d.manifest.permissions) {
+      lines.push('  ' + JSON.stringify(d.manifest.permissions));
+      lines.push('  host=' + JSON.stringify(d.manifest.host) + ' version=' + (d.manifest.version || ''));
+    } else {
+      lines.push('  读取失败：' + (d.manifest.error || '未知原因') + '（不影响面板使用，仅用于确认 network 权限是否生效）');
+    }
+    lines.push('');
+    lines.push('③ 环境：');
+    lines.push('  UA：' + (d.env.ua || '未知'));
+    lines.push('  UXP：' + (d.env.uxp || '未知') + ' / 宿主：' + (d.env.ps || '未知'));
+    var f = d.env.features || {};
+    lines.push('  global fetch=' + f.globalFetch + '，XMLHttpRequest=' + f.xhr + '，uxp.network=' + f.uxpNetwork + '，localStorage=' + f.localStorage + '，clipboard=' + f.clipboard);
+    lines.push('');
+    lines.push('④ 最近请求尝试（transport / 错误名 / 错误信息）：');
+    (d.attempts || []).forEach(function (a) {
+      lines.push('  ' + a.transport + ' ' + (a.ok ? 'HTTP ' + a.status : (a.errorName || '') + '：' + (a.errorMessage || '')) + '（' + a.ms + 'ms）');
+    });
+    return lines.join('\n');
+  }
+
+  function openDiagnostics() {
+    var panel = $('diagPanel');
+    var pre = $('diagText');
+    if (!panel || !pre) return;
+    pre.textContent = '正在诊断：会依次尝试 fetch / XMLHttpRequest / require("uxp").network 三种请求，并尝试读回 manifest 权限…';
+    show(panel);
+    applyLayout();
+    runDiagnostics().then(function (diag) {
+      pre.textContent = state.diagText || formatDiag(diag);
+      applyLayout();
+      showNotice({ kind: 'info', text: '诊断完成：点「复制」把结果发给工作室。' });
+    }, function (err) {
+      pre.textContent = '诊断失败：' + errMsg(err);
+      applyLayout();
+      showNotice({ kind: 'error', text: '诊断失败：' + errMsg(err) });
+    });
+  }
+
+  function closeDiagnostics() {
+    var panel = $('diagPanel');
+    if (panel) hide(panel);
+    state.diagText = '';
+    state.diag = null;
+    applyLayout();
+  }
+
+  function copyDiagnostics() {
+    if (!state.diagText) {
+      showNotice({ kind: 'info', text: '先点「诊」跑一次诊断，再复制。' });
+      return;
+    }
+    copyText(state.diagText, '诊断结果');
+  }
+
   /* ================= 启动 ================= */
 
   function boot() {
@@ -1706,6 +2309,7 @@
     renderNeeds();
     renderNotice();
 
+    applyLayout();
     pollDocument();
     refreshAll();
 

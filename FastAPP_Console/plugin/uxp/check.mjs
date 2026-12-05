@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.0', 'version = 0.1.0', String(m.version));
+  ok(m.version === '0.1.1', 'version = 0.1.1', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -105,9 +105,26 @@ if (manifest) {
   const perm = m.requiredPermissions || {};
   ok(perm.localFileSystem === 'fullAccess', 'localFileSystem = fullAccess', String(perm.localFileSystem));
   const domains = perm.network && Array.isArray(perm.network.domains) ? perm.network.domains : [];
-  ok(domains.length === 1 && domains[0] === 'http://127.0.0.1:17321', 'network.domains = [http://127.0.0.1:17321]', JSON.stringify(domains));
-  ok(domains.every((d) => /^https?:\/\//.test(d)), 'network 域名为完整 origin', JSON.stringify(domains));
-  ok(!domains.some((d) => /\*/.test(d)), 'network 域名无通配符（最小权限）', JSON.stringify(domains));
+  const expectedDomains = [];
+  for (const h of ['127.0.0.1', 'localhost']) {
+    for (let port = 17321; port <= 17329; port++) expectedDomains.push(`http://${h}:${port}`);
+  }
+  const missingDomains = expectedDomains.filter((d) => !domains.includes(d));
+  const unexpectedDomains = domains.filter((d) => !expectedDomains.includes(d));
+  ok(
+    missingDomains.length === 0 && unexpectedDomains.length === 0,
+    `network.domains = 127.0.0.1 + localhost × 17321–17329（${domains.length} 条）`,
+    missingDomains.length || unexpectedDomains.length
+      ? '缺：' + missingDomains.join(', ') + '；多：' + unexpectedDomains.join(', ')
+      : 'ok'
+  );
+  ok(
+    domains.every((d) => /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/.test(d)),
+    'network 域名为精确 origin（协议+主机+端口逐条匹配，不含路径）',
+    JSON.stringify(domains.slice(0, 3)) + ' …'
+  );
+  ok(!domains.some((d) => /[\s*]/.test(d) || d.endsWith('/')), 'network 域名无通配符 / 空格 / 尾斜杠（最小权限）', JSON.stringify(domains));
+  ok(domains.length <= 40, 'network.domains 数量在 UXP 允许范围内（≤40）', String(domains.length));
   ok(perm.clipboard === 'readAndWrite', 'clipboard = readAndWrite', String(perm.clipboard));
 
   const eps = Array.isArray(m.entrypoints) ? m.entrypoints : [];
@@ -126,7 +143,7 @@ if (manifest) {
   ok(!!maxS, 'maximumSize 存在且为 {width,height}', JSON.stringify(ep.maximumSize));
   ok(!!dockS, 'preferredDockedSize 存在且为 {width,height}', JSON.stringify(ep.preferredDockedSize));
   ok(!!floatS, 'preferredFloatingSize 存在且为 {width,height}', JSON.stringify(ep.preferredFloatingSize));
-  if (minS) ok(minS.width === 300 && minS.height === 400, 'minimumSize = 300×400', JSON.stringify(minS));
+  if (minS) ok(minS.width === 240 && minS.height === 400, 'minimumSize = 240×400（PS 里可拖到 240 宽）', JSON.stringify(minS));
   if (maxS) ok(maxS.width === 600 && maxS.height === 2000, 'maximumSize = 600×2000', JSON.stringify(maxS));
   if (dockS) ok(dockS.width === 320 && dockS.height === 900, 'preferredDockedSize = 320×900', JSON.stringify(dockS));
   if (minS && maxS) {
@@ -195,15 +212,16 @@ if (!htmlRaw) {
   ok(!/<svg[\s>]/i.test(htmlRaw), '没有内联 SVG（UXP 支持不确定）');
 
   const requiredIds = [
-    'app', 'connDot', 'themeBtn', 'refreshBtn',
+    'app', 'connDot', 'themeBtn', 'refreshBtn', 'diagBtn',
     'segToday', 'segAll', 'segRecent', 'segDate', 'dateRow', 'dateInput', 'dateGo',
     'docCard', 'docName', 'docDim', 'docMatch', 'docMeta',
     'needsCard', 'needsList', 'needsMeta',
     'ordersCard', 'orderList', 'ordersMeta',
-    'notice', 'statusDot', 'statusText', 'openDesktopBtn', 'selfcheck'
+    'notice', 'diagPanel', 'diagText', 'diagCopy', 'diagClose',
+    'statusDot', 'statusText', 'openDesktopBtn', 'selfcheck'
   ];
   const missing = requiredIds.filter((id) => !new RegExp(`id="${id}"`).test(htmlRaw));
-  ok(missing.length === 0, '必备节点齐全（27 个 id）', missing.length ? '缺：' + missing.join(', ') : requiredIds.length + ' 个');
+  ok(missing.length === 0, `必备节点齐全（${requiredIds.length} 个 id）`, missing.length ? '缺：' + missing.join(', ') : requiredIds.length + ' 个');
 
   const segCount = (htmlRaw.match(/class="seg"/g) || []).length;
   ok(segCount === 4, '分段控件 4 个视图按钮', String(segCount));
@@ -223,7 +241,10 @@ if (!htmlRaw) {
   pass('按钮可访问名（图标按钮靠 aria-label）', `${labelled}/${btnTags.length} 个按钮带 aria-label 或 title；其余按钮有可见文字`);
 
   /* 文案契约 */
-  ok(/今天/.test(htmlRaw) && /全部/.test(htmlRaw) && /近 7 天/.test(htmlRaw) && /选日期/.test(htmlRaw), '四个视图文案：今天 / 全部 / 近 7 天 / 选日期');
+  ok(/今天/.test(htmlRaw) && /全部/.test(htmlRaw) && /近 7 天/.test(htmlRaw) && /日期/.test(htmlRaw), '四个视图文案：今天 / 全部 / 近 7 天 / 日期（窄面板用短文案）');
+  ok(/id="diagBtn"[^>]*aria-label="[^"]+"/.test(htmlRaw), '诊断按钮有 aria-label（图标按钮契约）');
+  ok(/id="diagPanel"[^>]*hidden/.test(htmlRaw), '诊断面板默认收起');
+  ok(/id="diagText"[^>]*tabindex="0"/.test(htmlRaw), '诊断输出可键盘聚焦（便于复制）');
   ok(/当前文档/.test(htmlRaw), '当前文档卡标题');
   ok(/客户需求/.test(htmlRaw), '客户需求卡标题');
   ok(/未打开文档/.test(htmlRaw), '无文档占位文案「未打开文档」');
@@ -372,6 +393,21 @@ if (!cssRaw) {
   const hitUnsupported = hardUnsupported.filter((u) => u.re.test(css)).map((u) => u.label);
   ok(hitUnsupported.length === 0, '未使用 UXP 不支持的硬性 CSS 特性', hitUnsupported.length ? hitUnsupported.join(', ') : 'ok（gap 用 margin 代替、无动画/无 grid）');
 
+  /* 0.1.1：防溢出 / 整数行高 / 无 transform */
+  ok(/box-sizing:\s*border-box/.test(css), '全局 box-sizing: border-box（宽度不再被 padding 撑破）');
+  ok(/overflow-x:\s*hidden/.test(css), '横向溢出一律裁掉（overflow-x: hidden）');
+  ok(!/\btransform\s*:/.test(css), '没有 transform（避免非整数坐标/缩放发虚）');
+  const halfPx = [...css.matchAll(/([a-z-]+)\s*:\s*([^;]+);/g)]
+    .filter((m) => m[1] !== 'font-size' && /\d+\.5px/.test(m[2]))
+    .map((m) => `${m[1]}: ${m[2].trim()}`);
+  ok(halfPx.length === 0, '没有 0.5px 半整数尺寸（字号阶 11.5px 除外）', halfPx.length ? halfPx.join('；') : 'ok');
+  ok(/\.seg\s*\{[^}]*flex:\s*1 1 0/.test(css), '分段控件等分（.seg flex: 1 1 0）');
+  ok(/\.seg\s*\{[^}]*min-width:\s*0/.test(css), '分段控件可被压缩（min-width: 0）');
+  ok(/\.card\s*\{[^}]*min-width:\s*0/.test(css), '卡片 min-width: 0（不许撑破容器）');
+  ok(!/line-height:\s*1(\.\d+)?\s*[;}]/.test(css), '行高全部用整数 px（不用无单位 1.x，避免半像素行盒）');
+  ok(/@media \(max-width: 270px\)/.test(css), '240px 极窄面板有专门媒体查询');
+  ok(/\.diagpre\s*\{[^}]*white-space:\s*pre-wrap/.test(css), '诊断输出可换行（pre-wrap，不产生横向滚动）');
+
   const softUnsupported = [];
   if (/box-shadow\s*:/.test(css)) softUnsupported.push('box-shadow');
   if (/outline-offset/.test(css)) softUnsupported.push('outline-offset');
@@ -398,8 +434,12 @@ if (!jsRaw) {
     fail('JS 语法合法', e.message);
   }
   const httpMatches = [...jsRaw.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]);
-  const badOrigins = httpMatches.filter((u) => !u.startsWith('http://127.0.0.1:17321'));
-  ok(badOrigins.length === 0, '唯一网络源为 http://127.0.0.1:17321', badOrigins.length ? badOrigins.join(', ') : 'ok');
+  const originRe = /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/;
+  const badOrigins = httpMatches.filter((u) => {
+    const m = u.match(/^https?:\/\/[^\/]+/);
+    return !m || !originRe.test(m[0]);
+  });
+  ok(badOrigins.length === 0, '网络源只指向本机桥（127.0.0.1/localhost × 17321–17329）', badOrigins.length ? badOrigins.join(', ') : 'ok');
   ok(jsRaw.includes('/plugin/orders'), '调用 /plugin/orders');
   ok(jsRaw.includes('/plugin/ping'), '调用 /plugin/ping');
   ok(jsRaw.includes('/plugin/orders/'), '调用 /plugin/orders/:id（详情）');
@@ -418,11 +458,27 @@ if (!jsRaw) {
   if (/document\.write/.test(jsRaw)) risky.push('document.write');
   ok(risky.length === 0, '无已知 UXP 风险 API', risky.length ? risky.join(', ') : 'ok');
 
-  const requiredUiCopy = ['已连接 127.0.0.1:17321', '桌面端没开', '桌面端还没登录', '未打开文档', '复制单号', '今天没有订单'];
+  const requiredUiCopy = ['已连接 ', '桌面端没开', '桌面端还没登录', '未打开文档', '复制单号', '今天没有订单', '连接诊断'];
   const missingCopy = requiredUiCopy.filter((c) => !jsRaw.includes(c));
   ok(missingCopy.length === 0, '状态/空态文案齐全', missingCopy.length ? '缺：' + missingCopy.join('；') : requiredUiCopy.length + ' 条');
   ok(/NEEDS_LIMIT\s*=\s*20/.test(jsRaw), '客户需求最多 20 条（NEEDS_LIMIT=20）');
   ok(/POLL_MS\s*=\s*1500/.test(jsRaw), '文档轮询 1500ms');
+
+  /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.1'/.test(jsRaw), '面板版本 0.1.1');
+  ok(
+    /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
+    '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
+  );
+  ok(/function requestChain/.test(jsRaw) && /attempts\.push/.test(jsRaw), '请求链依次降级并记录每一步错误');
+  ok(/BRIDGE_PORTS\s*=\s*\[17321,[^\]]*17329\]/.test(jsRaw), '端口发现覆盖 17321–17329');
+  ok(/BRIDGE_HOSTS[^\n]*localhost/.test(jsRaw), '端口发现同时试 127.0.0.1 与 localhost');
+  ok(/function discoverBridge/.test(jsRaw), '端口发现逻辑存在（不写死一个端口）');
+  ok(/function runDiagnostics/.test(jsRaw) && /function formatDiag/.test(jsRaw), '诊断可运行且能格式化为可复制文本');
+  ok(/getEntryWithUrl\('plugin:\/manifest\.json'\)/.test(jsRaw), '诊断会读回 manifest 权限');
+  ok(/http_blocked/.test(jsRaw), '三种请求都被 http 拦截时给出专门错误与说明');
+  ok(/function applyLayout/.test(jsRaw) && /style\.height\s*=\s*\w+H\s*\+\s*'px'/.test(jsRaw), '滚动卡高度按整数像素分配（applyLayout）');
+  ok(/fractionalRects/.test(jsRaw), '运行时自检统计非整数像素布局');
 }
 
 /* ---------------- 对比度 ---------------- */
@@ -518,6 +574,7 @@ const passes = results.filter((r) => r.type === 'pass');
 
 let out = '\n两小只摄影 · PS UXP 面板静态校验\n';
 out += '面板目录：' + panelDir + '\n';
+out += '面板版本：' + ((manifest && manifest.version) || '未知') + '（manifest.json）\n';
 out += '='.repeat(72) + '\n';
 let lastSection = '';
 for (const r of results) {

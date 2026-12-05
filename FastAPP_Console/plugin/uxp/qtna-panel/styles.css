@@ -5,6 +5,10 @@
  */
 
 /* ---------- §1 语义色 token：唯一允许出现十六进制色值的地方 ---------- */
+* {
+  box-sizing: border-box;
+}
+
 :root,
 [data-theme="light"] {
   --bg: #F5F6F8;
@@ -48,14 +52,19 @@ body {
   height: 100%;
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  font-family: "Segoe UI", "Microsoft YaHei", -apple-system, "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
-  background: var(--bg);
-  color: var(--ink);
-  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  font-size: 12px;
-  line-height: 1.35;
   overflow: hidden;
 }
 
@@ -88,6 +97,8 @@ body {
   height: 100vh;
   min-height: 100%;
   overflow: hidden;
+  width: 100%
+  max-width: 100%;
 }
 
 /* ---------- 品牌行 ---------- */
@@ -124,7 +135,7 @@ body {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 17px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -134,7 +145,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.25;
+  line-height: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -173,7 +184,7 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 15px;
   font-weight: 400;
-  line-height: 1;
+  line-height: 22px;
   text-align: center;
 }
 
@@ -203,7 +214,7 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 11.5px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 22px;
   white-space: nowrap;
 }
 
@@ -244,7 +255,7 @@ body {
   color: var(--ink);
   font-size: 11px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 16px;
   white-space: nowrap;
 }
 
@@ -259,6 +270,7 @@ body {
 .views {
   flex: 0 0 auto;
   padding: 8px 12px 0 12px;
+  min-width: 0;
 }
 
 .segmented {
@@ -268,6 +280,8 @@ body {
   padding: 4px;
   background: var(--surface-2);
   border-radius: 8px;
+  width: 100%
+  overflow: hidden;
 }
 
 .seg {
@@ -282,9 +296,12 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 11.5px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 24px;
   text-align: center;
   white-space: nowrap;
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis;
 }
 
 .seg:hover {
@@ -305,6 +322,7 @@ body {
   display: flex;
   align-items: center;
   margin-top: 8px;
+  min-width: 0;
 }
 
 .field {
@@ -320,7 +338,7 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 12px;
   font-weight: 400;
-  line-height: 1;
+  line-height: 22px;
 }
 
 .field:focus {
@@ -341,6 +359,8 @@ body {
   min-height: 0;
   padding: 8px 12px;
   overflow: hidden;
+  min-width: 0
+  overflow-x: hidden;
 }
 
 .card {
@@ -352,6 +372,9 @@ body {
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow);
+  min-width: 0
+  max-width: 100%
+  overflow: hidden;
 }
 
 .card + .card {
@@ -364,6 +387,7 @@ body {
   justify-content: space-between;
   flex: 0 0 auto;
   margin-bottom: 8px;
+  min-width: 0;
 }
 
 .cardtitle {
@@ -371,8 +395,11 @@ body {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 17px;
   white-space: nowrap;
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis;
 }
 
 .cardmeta {
@@ -381,7 +408,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -395,7 +422,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.35;
+  line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -411,7 +438,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -423,11 +450,14 @@ body {
   padding: 8px;
   border-radius: 8px;
   background: var(--surface-2);
+  max-width: 100%
+  overflow: hidden;
 }
 
 .matchmain {
   display: flex;
   align-items: center;
+  min-width: 0;
 }
 
 .matchmain .dot {
@@ -440,7 +470,7 @@ body {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -459,7 +489,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -470,7 +500,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.4;
+  line-height: 15px;
 }
 
 /* ---------- 客户需求（全面板唯一高亮块） ---------- */
@@ -486,6 +516,7 @@ body {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  width: 100%;
 }
 
 .needslist:focus {
@@ -497,6 +528,7 @@ body {
   padding: 8px;
   margin-bottom: 8px;
   border-radius: 8px;
+  max-width: 100%;
 }
 
 .msg:last-child {
@@ -517,6 +549,7 @@ body {
   display: flex;
   align-items: center;
   margin-bottom: 4px;
+  min-width: 0;
 }
 
 .msgsender {
@@ -525,7 +558,7 @@ body {
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -541,7 +574,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -550,7 +583,7 @@ body {
   font-size: 12px;
   font-weight: 400;
   color: var(--ink);
-  line-height: 1.4;
+  line-height: 16px;
   word-wrap: break-word;
 }
 
@@ -569,6 +602,7 @@ body {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  width: 100%;
 }
 
 .orderlist:focus {
@@ -594,6 +628,8 @@ body {
   background: transparent;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   text-align: left;
+  max-width: 100%
+  overflow: hidden;
 }
 
 .order:hover {
@@ -612,6 +648,7 @@ body {
 .ordertop {
   display: flex;
   align-items: center;
+  min-width: 0;
 }
 
 .ordertime {
@@ -620,7 +657,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -631,7 +668,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -645,6 +682,7 @@ body {
   display: flex;
   align-items: center;
   margin-top: 2px;
+  min-width: 0;
 }
 
 .orderpkg {
@@ -653,7 +691,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -665,7 +703,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -679,14 +717,16 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
 }
 
 .filelist {
   margin: 0;
   padding: 0;
   list-style: none;
+  max-width: 100%;
 }
 
 .file {
@@ -701,7 +741,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 15px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -718,7 +758,7 @@ body {
   font-size: 11px;
   font-weight: 600;
   color: var(--ok);
-  line-height: 1.3;
+  line-height: 15px;
 }
 
 /* ---------- 空状态 / 加载 / 错误（§5.8 §5.9） ---------- */
@@ -727,7 +767,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
-  line-height: 1.4;
+  line-height: 16px;
 }
 
 .emptydesc {
@@ -735,7 +775,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.4;
+  line-height: 15px;
 }
 
 .loading,
@@ -744,7 +784,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.4;
+  line-height: 15px;
 }
 
 .notice {
@@ -757,7 +797,7 @@ body {
   color: var(--ink-2);
   font-size: 11px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 15px;
 }
 
 .notice.is-error {
@@ -774,6 +814,7 @@ body {
   padding: 0 12px;
   background: var(--surface);
   border-top: 1px solid var(--line);
+  min-width: 0;
 }
 
 .statusbar .dot {
@@ -787,7 +828,7 @@ body {
   font-size: 11px;
   font-weight: 400;
   color: var(--ink-2);
-  line-height: 1.3;
+  line-height: 24px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -848,5 +889,94 @@ body {
 
   .statusbar {
     height: 32px;
+  }
+}
+
+/* ---------- 连接诊断卡（0.1.1 新增，排查 UXP 本地 http 限制用） ---------- */
+.diag {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.diaghead {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.diagtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--ink);
+}
+
+.diaghead .btn + .btn {
+  margin-left: 4px;
+}
+
+.diagpre {
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  font-family: "Consolas", "Cascadia Mono", "Courier New", monospace;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+/* ---------- 极窄面板（PS 里可以拖到 240px） ---------- */
+@media (max-width: 270px) {
+  .brandbar {
+    padding: 0 8px;
+  }
+
+  .brandsub {
+    display: none;
+  }
+
+  .views {
+    padding: 4px 8px 0;
+  }
+
+  .main {
+    padding: 8px;
+  }
+
+  .card {
+    padding: 8px;
+  }
+
+  .ordertime {
+    width: 64px;
+  }
+
+  .matchcopy {
+    padding: 0 4px;
+  }
+
+  .statusbar {
+    padding: 0 8px;
+  }
+}
+
+@media (max-height: 460px) {
+  .diagpre {
+    max-height: 120px;
   }
 }
