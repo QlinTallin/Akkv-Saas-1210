@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>两小只摄影</title>
+    <script>
+      // Taro H5 的 rem 适配：设计稿 375，1rem = 40px（与 weapp 端 rpx 语义对齐）
+      ;(function () {
+        function setRoot() {
+          var w = document.documentElement.clientWidth || 375
+          var scale = Math.min(w, 750) / 375
+          document.documentElement.style.fontSize = 40 * scale + 'px'
+        }
+        setRoot()
+        window.addEventListener('resize', setRoot)
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script><%= htmlWebpackPlugin.options.script %></script>
+  </body>
+</html>

@@ -1,0 +1,461 @@
+FILES: 24
+TABLES: 39
+
+### users  (from 001_schema.sql)  // 用户
+  - id CHAR(26) NOT NULL
+  - openid VARCHAR(64)  // 微信 openid
+  - unionid VARCHAR(64)
+  - nickname VARCHAR(64) NOT NULL DEFAULT ''
+  - avatar_url VARCHAR(512)
+  - phone VARCHAR(20)
+  - role ENUM('admin','photographer','customer') NOT NULL DEFAULT 'customer'
+  - photographer VARCHAR(32)  // role=photographer 时对应 photographers.value
+  - is_guest TINYINT(1) NOT NULL DEFAULT 0
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  - updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  - username VARCHAR(32)  [014_backfill.sql]
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_users_openid (openid)
+  * KEY idx_users_phone (phone)
+
+### photographers  (from 001_schema.sql)  // 摄影师名单
+  - value VARCHAR(32) NOT NULL
+  - label VARCHAR(32) NOT NULL
+  - intro VARCHAR(255)
+  - avatar_url VARCHAR(512)
+  - active TINYINT(1) NOT NULL DEFAULT 1
+  - sort INT NOT NULL DEFAULT 0
+  * PRIMARY KEY (value)
+
+### packages  (from 001_schema.sql)  // 拍摄套餐
+  - id VARCHAR(40) NOT NULL
+  - name VARCHAR(64) NOT NULL
+  - description VARCHAR(255) NOT NULL DEFAULT ''
+  - price INT NOT NULL  // 单价（分），团片为每人价
+  - price_xiaqi INT  // 夏七的差异价（分），NULL=同价
+  - duration VARCHAR(32) NOT NULL DEFAULT ''
+  - tags JSON
+  - service_type ENUM('zhengpian','changzhao') NOT NULL
+  - per_person TINYINT(1) NOT NULL DEFAULT 0
+  - min_guests INT NOT NULL DEFAULT 1
+  - active TINYINT(1) NOT NULL DEFAULT 1
+  - sort INT NOT NULL DEFAULT 0
+  - headcount_band ENUM('single','double','group')  [004_product_spec.sql]
+  * PRIMARY KEY (id)
+
+### photos  (from 001_schema.sql)  // 客片
+  - id VARCHAR(40) NOT NULL
+  - url VARCHAR(512) NOT NULL
+  - title VARCHAR(64) NOT NULL DEFAULT ''
+  - category VARCHAR(32) NOT NULL DEFAULT ''
+  - brand_id VARCHAR(40)  // = partners.id
+  - featured TINYINT(1) NOT NULL DEFAULT 0
+  - hero TINYINT(1) NOT NULL DEFAULT 0
+  - ratio DECIMAL(4,3)  // 宽/高，瀑布流占位用
+  - sort INT NOT NULL DEFAULT 0
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (id)
+  * KEY idx_photos_brand (brand_id)
+
+### comic_cons  (from 001_schema.sql)  // 漫展计划
+  - id VARCHAR(40) NOT NULL
+  - name VARCHAR(64) NOT NULL
+  - cover_url VARCHAR(512) NOT NULL DEFAULT ''
+  - start_date DATE NOT NULL
+  - end_date DATE NOT NULL
+  - location VARCHAR(128) NOT NULL DEFAULT ''
+  - description VARCHAR(512)
+  - sort INT NOT NULL DEFAULT 0
+  * PRIMARY KEY (id)
+
+### equipment  (from 001_schema.sql)  // 设备清单
+  - id VARCHAR(40) NOT NULL
+  - name VARCHAR(64) NOT NULL
+  - category ENUM('body','lens','light','gear') NOT NULL
+  - brand VARCHAR(32) NOT NULL DEFAULT ''
+  - icon VARCHAR(64)
+  - sort INT NOT NULL DEFAULT 0
+  - purchase_price INT  [011_equipment_value.sql]
+  - status ENUM('in_use','repairing','sold')  [013_equipment_status.sql]
+  * PRIMARY KEY (id)
+
+### partners  (from 001_schema.sql)  // 合作品牌
+  - id VARCHAR(40) NOT NULL
+  - name VARCHAR(64) NOT NULL
+  - category VARCHAR(64) NOT NULL DEFAULT ''
+  - logo_url VARCHAR(512)
+  - icon VARCHAR(64)
+  - sort INT NOT NULL DEFAULT 0
+  * PRIMARY KEY (id)
+
+### notices  (from 001_schema.sql)  // 公告
+  - id VARCHAR(40) NOT NULL
+  - title VARCHAR(128) NOT NULL
+  - content TEXT NOT NULL
+  - published_at DATE NOT NULL
+  - pinned TINYINT(1) NOT NULL DEFAULT 0
+  * PRIMARY KEY (id)
+
+### texts  (from 001_schema.sql)  // 站点文案
+  - k VARCHAR(64) NOT NULL
+  - v TEXT NOT NULL
+  * PRIMARY KEY (k)
+
+### settings  (from 001_schema.sql)  // 运营配置
+  - k VARCHAR(64) NOT NULL
+  - v JSON NOT NULL
+  * PRIMARY KEY (k)
+
+### schedule_days  (from 001_schema.sql)  // 排期日
+  - id CHAR(26) NOT NULL
+  - date DATE NOT NULL
+  - photographer VARCHAR(32) NOT NULL
+  - mode ENUM('zhengpian','changzhao')
+  - status ENUM('open','full','rest') NOT NULL DEFAULT 'open'
+  - location VARCHAR(128)
+  - note VARCHAR(128)  [006_schedule_note.sql]
+  - kind ENUM(''zhengpian'',''changzhao'')  [023_day_kind.sql]
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_day (date, photographer)
+
+### schedule_slots  (from 001_schema.sql)  // 排期时段
+  - id CHAR(26) NOT NULL
+  - date DATE NOT NULL
+  - photographer VARCHAR(32) NOT NULL
+  - start_time VARCHAR(5) NOT NULL  // HH:mm
+  - end_time VARCHAR(5) NOT NULL
+  - capacity INT NOT NULL DEFAULT 1
+  - booked INT NOT NULL DEFAULT 0
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_slot (date, photographer, start_time)
+  * KEY idx_slot_date (date)
+
+### orders  (from 001_schema.sql)  // 订单
+  - id CHAR(26) NOT NULL
+  - order_no VARCHAR(32) NOT NULL
+  - user_id CHAR(26) NOT NULL
+  - photographer VARCHAR(32) NOT NULL
+  - status ENUM('pending_deposit','waiting_shoot','waiting_retouch','retouch_review','pending_balance','delivered','cancelled') NOT NULL DEFAULT 'pending_deposit'
+  - service_type ENUM('zhengpian','changzhao') NOT NULL
+  - package_id VARCHAR(40) NOT NULL
+  - package_name VARCHAR(64) NOT NULL
+  - package_price INT NOT NULL  // 下单时的单价快照（分）
+  - guest_count INT NOT NULL DEFAULT 1
+  - total_amount INT NOT NULL  // 应收（分，已扣优惠）
+  - deposit_amount INT NOT NULL
+  - balance_amount INT NOT NULL
+  - discount_amount INT NOT NULL DEFAULT 0
+  - paid_amount INT NOT NULL DEFAULT 0
+  - scheduled_date DATE NOT NULL
+  - slot_start VARCHAR(5) NOT NULL
+  - slot_end VARCHAR(5) NOT NULL
+  - location_type ENUM('outdoor','comic_con') NOT NULL DEFAULT 'outdoor'
+  - location_detail VARCHAR(255) NOT NULL DEFAULT ''
+  - contact_name VARCHAR(64) NOT NULL
+  - contact_phone VARCHAR(20) NOT NULL
+  - contact_wechat VARCHAR(64)
+  - coupon_id VARCHAR(40)
+  - download_url VARCHAR(512)
+  - site_map_url VARCHAR(512)
+  - retouch_images JSON
+  - note VARCHAR(512)
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  - duration_min INT  [004_product_spec.sql]
+  - is_demo TINYINT  [011_equipment_value.sql]
+  - is_backfill TINYINT(1)  [014_backfill.sql]
+  - delivered_at DATETIME(3)  [015_delivery_plan.sql]
+  - copy_folder VARCHAR(255)  [017_delivery_flow.sql]
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_orders_no (order_no)
+  * KEY idx_orders_user (user_id)
+  * KEY idx_orders_date (scheduled_date)
+  * KEY idx_orders_status (status)
+
+### order_logs  (from 001_schema.sql)  // 订单操作日志
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - action VARCHAR(32) NOT NULL
+  - actor_id CHAR(26)
+  - payload JSON
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (id)
+  * KEY idx_logs_order (order_id)
+
+### coupons  (from 001_schema.sql)  // 优惠券模板
+  - id VARCHAR(40) NOT NULL
+  - name VARCHAR(64) NOT NULL
+  - type ENUM('amount','percent') NOT NULL
+  - value INT NOT NULL  // amount=立减(分)；percent=折扣百分比，88 表示 88 折
+  - min_amount INT NOT NULL DEFAULT 0  // 门槛（分）
+  - valid_from DATE NOT NULL
+  - valid_to DATE NOT NULL
+  - target_type ENUM('zhengpian','changzhao','all') NOT NULL DEFAULT 'all'
+  - stock INT NOT NULL DEFAULT 0  // 0=不限量
+  - claimed INT NOT NULL DEFAULT 0
+  - active TINYINT(1) NOT NULL DEFAULT 1
+  - code_only TINYINT  [007_coupon_code_only.sql]
+  * PRIMARY KEY (id)
+
+### coupon_codes  (from 001_schema.sql)  // CDK 券码
+  - code VARCHAR(32) NOT NULL
+  - coupon_id VARCHAR(40) NOT NULL
+  - status ENUM('unused','used') NOT NULL DEFAULT 'unused'
+  - used_at DATETIME
+  - used_by CHAR(26)
+  - order_id CHAR(26)
+  * PRIMARY KEY (code)
+  * KEY idx_code_coupon (coupon_id)
+
+### user_coupons  (from 001_schema.sql)  // 用户优惠券
+  - id CHAR(26) NOT NULL
+  - user_id CHAR(26) NOT NULL
+  - coupon_id VARCHAR(40) NOT NULL
+  - code VARCHAR(32)  // 由 CDK 兑换得到时记录
+  - status ENUM('unused','used') NOT NULL DEFAULT 'unused'
+  - claimed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  - used_at DATETIME
+  - order_id CHAR(26)
+  * PRIMARY KEY (id)
+  * KEY idx_uc_user (user_id, status)
+  * UNIQUE KEY uk_uc_user_coupon (user_id, coupon_id)
+
+### payments  (from 001_schema.sql)  // 支付流水
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - stage ENUM('deposit','balance') NOT NULL
+  - amount INT NOT NULL
+  - provider ENUM('wechat','offline') NOT NULL DEFAULT 'wechat'
+  - status ENUM('created','paid','failed') NOT NULL DEFAULT 'created'
+  - prepay_id VARCHAR(128)
+  - transaction_id VARCHAR(64)
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  - paid_at DATETIME
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_pay_order_stage (order_id, stage)
+  * KEY idx_pay_txn (transaction_id)
+
+### feedback  (from 001_schema.sql)  // 反馈
+  - id CHAR(26) NOT NULL
+  - user_id CHAR(26)
+  - type VARCHAR(32) NOT NULL DEFAULT 'other'
+  - content TEXT NOT NULL
+  - contact VARCHAR(64)
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (id)
+
+### phone_codes  (from 001_schema.sql)  // 手机验证码
+  - phone VARCHAR(20) NOT NULL
+  - code VARCHAR(6) NOT NULL
+  - expires_at DATETIME NOT NULL
+  - attempts INT NOT NULL DEFAULT 0
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (phone)
+
+### uploads  (from 001_schema.sql)  // 上传记录
+  - id CHAR(26) NOT NULL
+  - user_id CHAR(26)
+  - path VARCHAR(512) NOT NULL
+  - url VARCHAR(512) NOT NULL
+  - size INT NOT NULL DEFAULT 0
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (id)
+
+### schema_migrations  (from 001_schema.sql)  // 迁移记录
+  - version VARCHAR(128) NOT NULL
+  - applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (version)
+
+### tenants  (from 003_tenancy.sql)  // 租户（工作室）
+  - id VARCHAR(32) NOT NULL  // 租户 id，同时是对象存储的键前缀
+  - name VARCHAR(64) NOT NULL  // 工作室名称
+  - status ENUM('active','suspended') NOT NULL DEFAULT 'active'
+  - plan VARCHAR(32) NOT NULL DEFAULT 'basic'
+  - note VARCHAR(255)
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  - updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+### content_drafts  (from 009_content_versions.sql)
+  - id TINYINT NOT NULL DEFAULT 1
+  - payload LONGTEXT NOT NULL
+  - updated_by VARCHAR(26)
+  - updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (`id`)
+
+### content_versions  (from 009_content_versions.sql)
+  - id BIGINT NOT NULL
+  - version INT NOT NULL
+  - payload LONGTEXT NOT NULL
+  - note VARCHAR(200)
+  - created_by VARCHAR(26)
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (`id`)
+  * UNIQUE KEY `uk_content_versions_version` (`version`)
+
+### schedule_windows  (from 010_schedule_windows.sql)
+  - id VARCHAR(40) NOT NULL
+  - tenant_id VARCHAR(32) NOT NULL DEFAULT 't-default'
+  - date DATE NOT NULL
+  - photographer ENUM('qinglin','xiaqi') NOT NULL
+  - start_time CHAR(5) NOT NULL
+  - end_time CHAR(5) NOT NULL
+  - capacity INT NOT NULL DEFAULT 1
+  - created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (`id`)
+  * UNIQUE KEY `uk_window` (`date`, `photographer`, `start_time`)
+  * KEY `idx_window_lookup` (`tenant_id`, `date`, `photographer`)
+
+### equipment_usage  (from 011_equipment_value.sql)  // 订单用了哪台设备（设备收益的唯一数据源）
+  - order_id CHAR(26) NOT NULL
+  - equipment_id VARCHAR(40) NOT NULL
+  - role ENUM('primary','extra','backup') NOT NULL DEFAULT 'primary'
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * PRIMARY KEY (order_id, equipment_id)
+  * KEY idx_usage_equip (equipment_id)
+
+### user_prefs  (from 012_user_prefs.sql)  // 个人偏好（视图/口径/布局）
+  - user_id CHAR(26) NOT NULL
+  - payload JSON NOT NULL
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * PRIMARY KEY (user_id)
+
+### order_files  (from 015_delivery_plan.sql)  // 订单文件（原图/试修/终稿/方案）
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - kind ENUM('raw','retouch','final','plan','other') NOT NULL DEFAULT 'other'
+  - name VARCHAR(160) NOT NULL
+  - url VARCHAR(800) NOT NULL
+  - size BIGINT NOT NULL DEFAULT 0
+  - note VARCHAR(200)
+  - created_by CHAR(26)
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  - fs_name VARCHAR(255)  [024_plugin.sql]
+  * PRIMARY KEY (id)
+  * KEY idx_order_files_order (order_id, kind)
+
+### order_messages  (from 015_delivery_plan.sql)  // 订单阶段留言（沟通过程）
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - stage ENUM('brief','prepare','shoot','retouch','deliver','after') NOT NULL DEFAULT 'retouch'
+  - sender ENUM('customer','studio') NOT NULL
+  - body VARCHAR(2000) NOT NULL
+  - created_by CHAR(26)
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * PRIMARY KEY (id)
+  * KEY idx_order_messages_order (order_id, created_at)
+
+### order_plans  (from 015_delivery_plan.sql)  // 拍摄计划
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - kind ENUM('client_brief','studio_plan') NOT NULL
+  - status ENUM('draft','sent','approved','rejected') NOT NULL DEFAULT 'draft'
+  - note VARCHAR(1000)
+  - pdf_url VARCHAR(800)
+  - sent_at DATETIME(3)
+  - approved_at DATETIME(3)
+  - created_by CHAR(26)
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * PRIMARY KEY (id)
+  * UNIQUE KEY uk_order_plans (order_id, kind)
+
+### plan_equipment  (from 015_delivery_plan.sql)  // 计划里的设备（含自定义件）
+  - id CHAR(26) NOT NULL
+  - plan_id CHAR(26) NOT NULL
+  - equipment_id CHAR(26)  // NULL = 摄影自定义的一件（没进台账）
+  - custom_label VARCHAR(64)  // 自定义设备名，比如"备用电池 x2"
+  - role ENUM('must','optional','spare') NOT NULL DEFAULT 'must'
+  - check_state ENUM('none','packed','on_site','missing') NOT NULL DEFAULT 'none'
+  - check_note VARCHAR(200)
+  - checked_at DATETIME(3)
+  - checked_by CHAR(26)
+  - sort INT NOT NULL DEFAULT 0
+  * PRIMARY KEY (id)
+  * KEY idx_plan_equipment_plan (plan_id)
+
+### platform_users  (from 016_platform.sql)
+  - id CHAR(26) NOT NULL
+  - phone VARCHAR(20) NOT NULL
+  - name VARCHAR(32) NOT NULL
+  - role ENUM('owner','ops','support') NOT NULL DEFAULT 'ops'
+  - status ENUM('active','disabled') NOT NULL DEFAULT 'active'
+  - last_login_at DATETIME(3)
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * UNIQUE KEY uk_platform_phone (phone)
+
+### tenant_plans  (from 016_platform.sql)
+  - tenant_id CHAR(26) NOT NULL
+  - plan VARCHAR(16) NOT NULL DEFAULT 'free'
+  - limits JSON
+  - trial_ends_at DATE
+  - note VARCHAR(255)
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+
+### usage_counters  (from 016_platform.sql)
+  - id CHAR(26) NOT NULL
+  - tenant_id CHAR(26) NOT NULL
+  - metric VARCHAR(24) NOT NULL
+  - period VARCHAR(10) NOT NULL DEFAULT '-'
+  - value INT NOT NULL DEFAULT 0
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * UNIQUE KEY uk_usage (tenant_id, metric, period)
+
+### platform_audit  (from 016_platform.sql)
+  - id CHAR(26) NOT NULL
+  - actor_id CHAR(26) NOT NULL
+  - actor_name VARCHAR(32) NOT NULL
+  - action VARCHAR(48) NOT NULL
+  - target VARCHAR(64) NOT NULL
+  - detail JSON
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * KEY idx_platform_audit_time (created_at)
+
+### order_selections  (from 017_delivery_flow.sql)
+  - id CHAR(26) NOT NULL
+  - order_id CHAR(26) NOT NULL
+  - file_name VARCHAR(255) NOT NULL
+  - picked TINYINT(1) NOT NULL DEFAULT 0
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  * UNIQUE KEY uk_selection (order_id, file_name)
+  * KEY idx_selection_order (order_id)
+  * CONSTRAINT fk_selection_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE
+
+### schedule_templates  (from 019_staff_templates.sql)
+  - id CHAR(26)
+  - name VARCHAR(32) NOT NULL
+  - photographer VARCHAR(24)
+  - windows JSON NOT NULL
+  - sort INT NOT NULL DEFAULT 0
+  - created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+  - updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+
+### comic_media  (from 021_comic_media.sql)  // 漫展宣传图
+  - id CHAR(26) NOT NULL
+  - con_id VARCHAR(40) NOT NULL
+  - url VARCHAR(1024) NOT NULL
+  - kind ENUM('poster','banner') NOT NULL DEFAULT 'poster'
+  - sort INT NOT NULL DEFAULT 0
+  - created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  * PRIMARY KEY (id)
+  * KEY idx_comic_media_con (con_id, sort)
+  * CONSTRAINT fk_comic_media_con FOREIGN KEY (con_id) REFERENCES comic_cons (id) ON DELETE CASCADE
+
+
+## ALTER 摘要
+- 004_product_spec.sql: ALTER packages ADD COLUMN headcount_band ENUM('single','double','group') NOT NULL DEFAULT 'single' COMMENT '人数档：仅用于展示与筛选，不参与计价' AFTER service_type, ADD COLUMN duration_min INT NOT NULL DEFAULT 120 COMMENT '拍摄时长（分钟），排期按它推时段' AFTER duration, ADD COLUMN buffer_min INT NOT NULL DEFAULT 30 COMMENT '拍完后的缓冲（分钟），交通/换装/收拾不计入档期但必须留' AFTER duration_min, ADD COLUMN retouch_count INT NULL COMMENT '精修张数，NULL=该租户尚未配置' AFTER buffer_min, ADD COLUMN selector ENUM('workshop','customer') NOT NULL DEFAULT 'workshop' COMMENT '谁选片：工作室选 / 客户选' AFTER retouch_count
+- 004_product_spec.sql: ALTER orders ADD COLUMN duration_min INT NOT NULL DEFAULT 0 COMMENT '下单时的拍摄时长快照（分钟），0=未记录' AFTER slot_end, ADD COLUMN buffer_min INT NOT NULL DEFAULT 0 COMMENT '下单时的缓冲快照（分钟）' AFTER duration_min
+- 006_schedule_note.sql: ALTER schedule_days ADD COLUMN note VARCHAR(128) NULL COMMENT '备注：请假/不可约原因/漫展说明' AFTER location
+- 007_coupon_code_only.sql: ALTER coupons ADD COLUMN code_only TINYINT NOT NULL DEFAULT 0 AFTER target_type, ADD COLUMN code VARCHAR(32) NULL AFTER code_only
+- 007_coupon_code_only.sql: ALTER coupons ADD UNIQUE KEY uk_coupons_code (code)
+- 011_equipment_value.sql: ALTER equipment ADD COLUMN purchase_price INT NULL COMMENT '购入价（分），NULL = 没登记', ADD COLUMN purchased_at DATE NULL COMMENT '购入日期，用来算折旧月数', ADD COLUMN expect_months SMALLINT NULL DEFAULT 48 COMMENT '预计折旧月数：机身 48、镜头 60、灯 60', ADD COLUMN maintenance_cost INT NOT NULL DEFAULT 0 COMMENT '累计维修保养（分）', ADD COLUMN retired_at DATE NULL COMMENT '退役/卖出日期，NULL = 在用'
+- 011_equipment_value.sql: ALTER orders ADD COLUMN is_demo TINYINT NOT NULL DEFAULT 0 COMMENT '1 = 演示数据，可整批删除'
+- 013_equipment_status.sql: ALTER equipment ADD COLUMN status ENUM('in_use','repairing','sold') NOT NULL DEFAULT 'in_use' AFTER category, ADD COLUMN status_note VARCHAR(64) NULL COMMENT '如"送修 Sony 换快门"、"2026-03 出给同行"'
+- 014_backfill.sql: ALTER users ADD COLUMN username VARCHAR(32) NULL AFTER phone, ADD COLUMN is_placeholder TINYINT(1) NOT NULL DEFAULT 0 AFTER is_guest, ADD COLUMN placeholder_note VARCHAR(128) NULL AFTER is_placeholder, ADD UNIQUE KEY uk_users_username (username)
+- 014_backfill.sql: ALTER orders ADD COLUMN is_backfill TINYINT(1) NOT NULL DEFAULT 0 AFTER note, ADD COLUMN backfill_by CHAR(26) NULL AFTER is_backfill, ADD KEY idx_orders_backfill (is_backfill)
+- 015_delivery_plan.sql: ALTER orders ADD COLUMN delivered_at DATETIME(3) NULL AFTER updated_at, ADD COLUMN finalized_at DATETIME(3) NULL AFTER delivered_at, ADD COLUMN export_key VARCHAR(800) NULL AFTER finalized_at
+- 017_delivery_flow.sql: ALTER orders MODIFY COLUMN status ENUM( 'pending_deposit', 'waiting_shoot', 'waiting_retouch', 'copying', 'copied', 'selecting', 'retouch_review', 'pending_balance', 'delivered', 'cancelled' ) NOT NULL DEFAULT 'pending_deposit'
+- 017_delivery_flow.sql: ALTER orders MODIFY COLUMN status ENUM( 'pending_deposit', 'waiting_shoot', 'copying', 'copied', 'selecting', 'retouch_review', 'pending_balance', 'delivered', 'cancelled' ) NOT NULL DEFAULT 'pending_deposit'
+- 017_delivery_flow.sql: ALTER orders ADD COLUMN copy_folder VARCHAR(255) NULL COMMENT ''摄影电脑上的拷贝目录'', ADD COLUMN copied_at DATETIME(3) NULL COMMENT ''标记拷贝完成的时间'', ADD COLUMN select_opened_at DATETIME(3) NULL COMMENT ''开放选图的时间'', ADD COLUMN select_closed_at DATETIME(3) NULL COMMENT ''关闭选图的时间'', ADD COLUMN revision_count INT NOT NULL DEFAULT 0 COMMENT ''客户提出的修改意见次数''', 'DO 0' )
+- 018_file_kinds.sql: ALTER order_files MODIFY COLUMN kind ENUM('raw', 'retouch', 'final', 'preview', 'plan', 'other') NOT NULL DEFAULT 'other'
+- 023_day_kind.sql: ALTER schedule_days ADD COLUMN kind ENUM(''zhengpian'',''changzhao'') NULL DEFAULT NULL COMMENT ''当天可约的套系类型：正片日 / 场照日；NULL = 未指定（两种都能约）'' AFTER mode', 'DO 0' )
+- 024_plugin.sql: ALTER order_files ADD COLUMN fs_name VARCHAR(255) NULL COMMENT ''上传时的原始文件名（用于和 LrC 本地文件名匹配）'' AFTER `name`', 'DO 0' )

@@ -1,0 +1,315 @@
+/* ============================================================================
+   tokens.css — QTNA 设计 token 层（0.6.1 阶段 A）
+   ----------------------------------------------------------------------------
+   规范：文档/QTNA-设计规范-v1.md §1（色彩表）/ §10（阶段 A）。
+   本文件是唯一的变量定义处：其它 styles*.css 只允许 var(...) 引用。
+
+   阶段 A 约定（视觉零变化）：
+   · 桌面浅色/深色两套皮肤 = 0.6.0 现行生效值（逐字节一致）；规范 §1 的目标值
+     在下方注释里给出，阶段 B 统一切换（切肤是独立一步，便于回滚与截图对比）。
+   · 旧变量名全部保留别名（--card/--border/--ink2/--sage/--lavender/--mist/--info …），
+     防止任何漏改导致 "变量未定义 = 透明"。
+   · 语义键严格使用规范 §1 的 16 个：--bg --surface --surface-2 --line --ink --ink-2
+     --ink-3 --primary --primary-ink --primary-soft --secondary --ok --warn --danger --shadow。
+   · --x-* 是组件级补充 token：从原样式里的硬编码色值原样搬入（阶段 B 再收敛到语义色）。
+   ========================================================================== */
+
+/* ── §1 语义色板：桌面浅色（Windows / 浅色主题）── */
+:root {
+  --primary: #c84b70;
+  --primary-dark: #a83a5b;
+  --primary-soft: rgba(200, 75, 112, 0.1);
+  --secondary: #4e5d94;
+  --bg: #f4f6fb;
+  --surface: #ffffff;
+  --surface-2: #eef1f7;
+  --lavender-soft: rgba(78, 93, 148, .10);
+  --mist-soft: rgba(78, 93, 148, .08);
+  --ink: #181c28;
+  --ink-2: #4b5468;
+  --muted: #3f4759;
+  --line: #e3e7f0;
+  --border-strong: #d2d8e4;
+  --ok: #26936a;
+  --ok-soft: rgba(38, 147, 106, .10);
+  --warn: #c78124;
+  --warn-soft: rgba(199, 129, 36, .12);
+  --danger: #d4465c;
+  --danger-soft: rgba(212, 70, 92, .10);
+  --info-soft: rgba(78, 93, 148, .08);
+  --nav-bg: #ffffff;
+  --nav-ink: #4b5468;
+  --nav-muted: #6b7383;
+  --nav-active: rgba(200, 75, 112, .10);
+  --shadow: 0 1px 2px rgba(24, 28, 40, .04), 0 8px 20px -12px rgba(24, 28, 40, .10);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --sidebar-w: 214px;
+  --minimal-sheet: rgba(244, 246, 251, 0.9);
+  --glass-rgb: 255, 253, 249;
+  --glass-border: rgba(255, 255, 255, 0.55);
+  --ink-3: #5e6779;
+  --primary-ink: #ffffff;
+}
+
+/* ── §1 语义色板：桌面深色 ── */
+:root[data-theme='dark'] {
+  --primary: #f47296;
+  --primary-dark: #ff90ae;
+  --primary-soft: rgba(244, 114, 150, 0.16);
+  --secondary: #8ba0e6;
+  --bg: #0e1017;
+  --surface: #171a24;
+  --surface-2: #1f2330;
+  --lavender-soft: rgba(139, 160, 230, .14);
+  --mist-soft: rgba(139, 160, 230, .12);
+  --ink: #eef1f8;
+  --ink-2: #b9c0d2;
+  --muted: #c3cad8;
+  --line: #242a38;
+  --nav-bg: #141722;
+  --nav-ink: #c3cad9;
+  --nav-muted: #a9afa0;
+  --nav-active: rgba(244, 114, 150, .18);
+  --border-strong: #303848;
+  --ok: #50c898;
+  --ok-soft: rgba(80, 200, 152, .14);
+  --warn: #ebb054;
+  --warn-soft: rgba(235, 176, 84, .14);
+  --danger: #f26d82;
+  --danger-soft: rgba(242, 109, 130, .14);
+  --info-soft: rgba(139, 160, 230, .12);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .30), 0 10px 24px -14px rgba(0, 0, 0, .55);
+  --minimal-sheet: rgba(14, 16, 23, 0.9);
+  --glass-rgb: 26, 27, 22;
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --ink-3: #8d96a8;
+  --primary-ink: #2a0e18;
+}
+
+/* ── 旧变量名 → 语义键别名（0.5.x 及以前的样式仍在用这些名字）── */
+:root {
+  --card: var(--surface);
+  --border: var(--line);
+  --ink2: var(--ink-2);
+  --sage: var(--ok);
+  --sage-soft: var(--ok-soft);
+  --lavender: var(--secondary);
+  --mist: var(--secondary);
+  --info: var(--secondary);
+}
+
+/* （--muted 是 0.5.1 可读性校准值，比 --ink-2 更深/更亮，暂不并入 --ink-3；阶段 B 复核）
+
+   ── --ink-3 的使用边界（0.6.5 明确）──
+   --ink-3 只是"卡片/面板内的三级文字"颜色（hint、卡片说明）。它**不能**直接用在
+   落在壁纸透明层上的文字：那里背景是 --bd-dim 压暗后的壁纸（浅色下实测底色可能亮到
+   rgb(224,211,211)），#5E6779 的对比度只有 3.91:1，达不到正文 4.5:1。
+   这种"直接落在页面透明层"的场景一律用 --ink-2（实测 5.2:1），不要为了统一去加深 --ink-3。
+   参考：styles-pages.css 里 .ui-section-desc 就是按这条边界用 --ink-2 的。 */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+:root[data-font='harmony'] {
+  --font-ui: 'HarmonyOS Sans SC', 'HarmonyOS Sans', 'HarmonyOS_Sans_SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+:root[data-font='sourcehan'] {
+  --font-ui: 'Source Han Sans SC', 'Source Han Sans CN', 'Source Han Sans', '思源黑体', 'Noto Sans SC', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+
+/* ── 壁纸开启（[data-backdrop="on"]）时的玻璃映射 ── */
+:root[data-backdrop='on'] {
+  --glass-bg: rgba(var(--glass-rgb), var(--glass-alpha, 0.62));
+  --glass-bg-2: rgba(var(--glass-rgb), calc(var(--glass-alpha, 0.62) * 0.42));
+  --glass-bg-3: rgba(var(--glass-rgb), calc(var(--glass-alpha, 0.62) * 0.2));
+  --glass-filter: blur(var(--bd-blur, 16px)) saturate(140%);
+  --glass-shadow: 0 10px 30px -14px rgba(20, 22, 26, 0.28);
+  --surface: var(--glass-bg-2);
+  --surface-2: var(--glass-bg-3);
+  --bg: transparent;
+  --nav-bg: transparent;
+  --shadow: var(--glass-shadow);
+}
+
+/* 壁纸开启 + 浅色：soft 色改半透明 tint（深色主题本来就是 rgba） */
+:root[data-backdrop='on']:not([data-theme='dark']) {
+  --sage-soft: rgba(111, 143, 106, 0.2);
+  --lavender-soft: rgba(139, 127, 184, 0.18);
+  --mist-soft: rgba(109, 142, 168, 0.18);
+  --ok-soft: rgba(111, 143, 106, 0.18);
+  --warn-soft: rgba(224, 165, 95, 0.2);
+  --danger-soft: rgba(196, 92, 108, 0.16);
+  --info-soft: rgba(109, 142, 168, 0.16);
+  --primary-soft: rgba(169, 78, 102, 0.14);
+}
+
+/* ============================================================================
+   §1 其它皮肤（规范值；当前页面未挂 data-skin，写在这里备阶段 B 使用）
+   ========================================================================== */
+/* 壁纸遮罩 / 薄玻璃 tint：依赖 --bd-dim 与 --glass-rgb，主题无关，必须定义在 :root
+   （否则深色主题下 var() 失效 → 遮罩整层丢失，页面变亮） */
+:root {
+  --x-scrim-light: rgba(244, 246, 251, var(--bd-dim, 0.25));
+  --x-scrim-dark: rgba(0, 0, 0, var(--bd-dim, 0.25));
+  --x-glass-tint-weak: rgba(var(--glass-rgb), 0.26);
+  --x-scrim-page-light: rgba(233, 230, 223, max(0.42, var(--bd-dim, 0.35)));
+  --x-scrim-page-dark: rgba(9, 10, 14, max(0.5, var(--bd-dim, 0.35)));
+}
+
+/* 移动 / 小程序浅色：--bg #F6F7FA, --surface #FFFFFF, --surface-2 #EEF0F5, --line #E4E7EE,
+   --ink #1A1D26, --ink-2 #4E5566, --ink-3 #6E7585, --primary #C84B70, --primary-ink #FFFFFF,
+   --primary-soft #FBEEF2, --secondary #4E5D94, --ok #26936A, --warn #C78124, --danger #D4465C,
+   --shadow 0 2px 8px rgba(24,28,40,.06) */
+[data-skin='mobile'] {
+  --bg: #f6f7fa;
+  --surface: #ffffff;
+  --surface-2: #eef0f5;
+  --line: #e4e7ee;
+  --ink: #1a1d26;
+  --ink-2: #4e5566;
+  --ink-3: #6e7585;
+  --primary: #c84b70;
+  --primary-ink: #ffffff;
+  --primary-soft: #fbeef2;
+  --secondary: #4e5d94;
+  --ok: #26936a;
+  --warn: #c78124;
+  --danger: #d4465c;
+  --shadow: 0 2px 8px rgba(24, 28, 40, 0.06);
+}
+
+/* Adobe 面板浅色 */
+[data-skin='adobe'] {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #edeff2;
+  --line: #d8dce3;
+  --ink: #1f2329;
+  --ink-2: #4a5159;
+  --ink-3: #6b7280;
+  --primary: #b8436a;
+  --primary-ink: #ffffff;
+  --primary-soft: #f7e9ee;
+  --secondary: #44527f;
+  --ok: #1f7a57;
+  --warn: #a96a15;
+  --danger: #c2354b;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* Adobe 面板深色 */
+[data-skin='adobe'][data-theme='dark'] {
+  --bg: #232323;
+  --surface: #2a2a2a;
+  --surface-2: #333333;
+  --line: #3a3a3a;
+  --ink: #e8e8e8;
+  --ink-2: #b4b4b4;
+  --ink-3: #8c8c8c;
+  --primary: #e46a90;
+  --primary-ink: #2a0e18;
+  --primary-soft: #3a2029;
+  --secondary: #8ba0e6;
+  --ok: #50c898;
+  --warn: #e5a63f;
+  --danger: #f26d82;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+
+/* ============================================================================
+   组件级补充 token（--x-*）
+   ----------------------------------------------------------------------------
+   这些值原本是四个 styles*.css 里的硬编码色值/半透明遮罩，阶段 A 原样搬入以保证
+   视觉零变化；命名按"组件/用途 + 颜色角色"，阶段 B 会收敛到 §1 语义色或删除。
+   ========================================================================== */
+:root {
+  --x-white: #fff;
+  --x-comic-kind-bg: rgba(20, 24, 34, 0.58);
+  --x-white-a14: rgba(255,255,255,.14);
+  --x-white-a07: rgba(255,255,255,.07);
+  --x-black-a4: rgba(0,0,0,.4);
+  --x-alert-danger-bg: rgba(200,70,70,.08);
+  --x-alert-danger-line: rgba(200,70,70,.25);
+  --x-alert-danger-ink: #a63232;
+  --x-pill-dot-tone-warn-ink: #a86a1f;
+  --x-pill-dot-tone-warn-bg: rgba(224,165,95,.14);
+  --x-pill-dot-tone-info-ink: #4a6f92;
+  --x-pill-dot-tone-info-bg: rgba(109,142,168,.14);
+  --x-pill-dot-tone-ok-ink: #4a7a5c;
+  --x-pill-dot-tone-ok-bg: rgba(111,143,106,.14);
+  --x-dark-pill-dot-ink: #e0b071;
+  --x-dark-pill-dot-bg: rgba(224,165,95,.16);
+  --x-dark-pill-dot-ink-1: #9dbad0;
+  --x-dark-pill-dot-bg-1: rgba(109,142,168,.18);
+  --x-dark-pill-dot-ink-2: #9dbb95;
+  --x-dark-pill-dot-bg-2: rgba(111,143,106,.18);
+  --x-dark-alert-ink: #ef9a9a;
+  --x-dark-alert-bg: rgba(200,70,70,.14);
+  --x-dark-alert-line: rgba(200,70,70,.3);
+  --x-mc-day-booked-line: rgba(111,143,106,.5);
+  --x-mc-day-full-bg: rgba(224,165,95,.16);
+  --x-mc-day-full-ink: #a86a1f;
+  --x-dot-full-bg: #e0a55f;
+  --x-black-a35: rgba(0,0,0,.35);
+  --x-black-a12: rgba(0,0,0,.12);
+  --x-phone-shadow: rgba(20,24,32,.08);
+  --x-black-a62: rgba(0,0,0,.62);
+  --x-dark-phone-bg: #16181d;
+  --x-dark-blk-bg: rgba(109,142,168,.16);
+  --x-dark-blk-bg-1: rgba(157,187,149,.16);
+  --x-flow-span-ink: #4a7a5c;
+  --x-mini-cell-busy-line: rgba(111,143,106,.45);
+  --x-mini-cell-full-bg: rgba(224,165,95,.16);
+  --x-mini-cell-full-ink: #a86a1f;
+  --x-dark-mini-cell-bg: rgba(224,165,95,.14);
+  --x-dark-mini-cell-ink: #e0b273;
+  --x-mini-legend-lg-bg: #e0a55f;
+  --x-black-a14: rgba(0,0,0,.14);
+  --x-pe-mask-bg: rgba(20, 18, 14, .28);
+  --x-black-a22: rgba(0, 0, 0, .22);
+  --x-prefs-mask-bg: rgba(20, 22, 26, 0.36);
+  --x-black-a04: rgba(0, 0, 0, 0.4);
+  --x-dev-sheet-mask-bg: rgba(20, 18, 14, .3);
+  --x-dev-sheet-shadow: rgba(20, 18, 14, .16);
+  --x-warn-text-ink: #b0571f;
+  --x-link-danger-ink: #b04a4a;
+  --x-alert-bg: rgba(169,78,102,.08);
+  --x-alert-line: rgba(169,78,102,.22);
+  --x-draft-bar-dirty-line: #e6c9a8;
+  --x-draft-bar-dirty-bg: #fdf6ec;
+  --x-draft-dot-bg: #c98a3c;
+  --x-slot-row-booked-line: #e3c2cb;
+  --x-tag-off-bg: #f3e2e2;
+  --x-tag-off-ink: #a44;
+  --x-black-a16: rgba(0, 0, 0, .16);
+  --x-backdrop-bg: #0d0e12;
+  --x-white-a055: rgba(255, 255, 255, 0.55);
+  --x-white-a0: rgba(255, 255, 255, 0);
+  --x-white-a026: rgba(255, 255, 255, 0.26);
+  --x-white-a016: rgba(255, 255, 255, 0.16);
+  --x-wp-head-wp-block-head-bg: rgba(128, 128, 128, 0.07);
+  --x-wp-block-bg: rgba(128, 128, 128, 0.045);
+  --x-wp-kind-bg: rgba(169, 78, 102, 0.14);
+  --x-black: #000;
+  --x-backdrop-scene-fail-ink: #f2f2f5;
+  --x-backdrop-scene-fail-bg: #0d0d10;
+  --x-backdrop-scene-fail-span-ink: #b9b9c2;
+  --x-wp-steam-warn-line: rgba(196, 106, 74, 0.45);
+  --x-wp-steam-warn-bg: rgba(196, 106, 74, 0.12);
+  --x-wp-empty-code-bg: rgba(127, 127, 141, 0.16);
+  --x-wp-steam-thumb-bg: #101014;
+  --x-wp-badge-bg: rgba(127, 127, 141, 0.12);
+  --x-wp-badge-video-line: rgba(96, 150, 220, 0.5);
+  --x-wp-badge-video-bg: rgba(96, 150, 220, 0.14);
+  --x-wp-badge-scene-line: rgba(150, 120, 220, 0.5);
+  --x-wp-badge-scene-bg: rgba(150, 120, 220, 0.14);
+  --x-wp-badge-web-line: rgba(90, 180, 150, 0.5);
+  --x-wp-badge-web-bg: rgba(90, 180, 150, 0.14);
+  --x-wp-badge-application-line: rgba(196, 106, 74, 0.5);
+  --x-wp-badge-application-bg: rgba(196, 106, 74, 0.12);
+}

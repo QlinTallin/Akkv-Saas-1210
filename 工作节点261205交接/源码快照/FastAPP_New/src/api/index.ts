@@ -1,0 +1,90 @@
+import type {
+  AuthResult,
+  Coupon,
+  CouponCode,
+  CreateOrderInput,
+  DayDetail,
+  Order,
+  OrderStatus,
+  PayParams,
+  Photo,
+  ScheduleDay,
+  SiteContent,
+  User,
+} from '@/shared/types'
+import { EP } from './endpoints'
+import { withPreviewDraft } from '@/lib/preview'
+import { request } from './http'
+
+/** 领域 API —— 页面只调这些函数，永远不直接写 URL */
+export const api = {
+  // ---------- 认证 ----------
+  wechatLogin: (code: string) => request<AuthResult>('POST', EP.auth.wechatLogin, { data: { code }, auth: false }),
+
+  sendPhoneCode: (phone: string) =>
+    request<{ sent: boolean; devCode?: string }>('POST', EP.auth.phoneCode, { data: { phone }, auth: false }),
+
+  phoneLogin: (phone: string, code: string) =>
+    request<AuthResult>('POST', EP.auth.phoneLogin, { data: { phone, code }, auth: false }),
+
+  guestLogin: () => request<AuthResult>('POST', EP.auth.guest, { auth: false }),
+
+  me: () => request<User>('GET', EP.auth.me),
+
+  // ---------- 站点内容 ----------
+  // 注意：H5 预览模式（后台 iframe 带 ?pt=token）会把草稿叠上来，见 lib/preview.ts
+  site: async () => withPreviewDraft(await request<SiteContent>('GET', EP.site, { auth: false })),
+
+  // ---------- 排期 ----------
+  schedules: (month: string, photographer: string) =>
+    request<ScheduleDay[]>('GET', EP.schedules, { query: { month, photographer }, auth: false }),
+
+  /** 某天某摄影师在某个套系时长下的可用时段（时段依赖套系，故必须带 packageId） */
+  schedulesDay: (date: string, photographer: string, packageId: string) =>
+    request<DayDetail>('GET', EP.scheduleDay, { query: { date, photographer, packageId }, auth: false }),
+
+  // ---------- 优惠券 ----------
+  coupons: () => request<{ available: Coupon[]; mine: Coupon[] }>('GET', EP.coupons),
+
+  claimCoupon: (id: string) => request<{ available: Coupon[]; mine: Coupon[] }>('POST', EP.couponClaim(id)),
+
+  redeemCoupon: (code: string) =>
+    request<CouponCode>('POST', EP.couponRedeem, { data: { code } }),
+
+  // ---------- 订单 ----------
+  orders: (status?: OrderStatus) => request<Order[]>('GET', EP.orders, { query: { status } }),
+
+  order: (id: string) => request<Order>('GET', EP.order(id)),
+
+  createOrder: (input: CreateOrderInput) => request<Order>('POST', EP.orders, { data: input }),
+
+  pay: (id: string, stage: 'deposit' | 'balance') =>
+    request<PayParams>('POST', EP.orderPay(id), { data: { stage } }),
+
+  updateOrder: (id: string, patch: Partial<Order>) =>
+    request<Order>('PATCH', EP.order(id), { data: patch }),
+
+  confirmRetouch: (id: string) => request<Order>('POST', EP.orderRetouchConfirm(id)),
+
+  bindPhone: (phone: string) => request<User>('POST', EP.bindPhone, { data: { phone } }),
+
+  sendFeedback: (input: { type: string; content: string; contact?: string }) =>
+    request<{ ok: boolean }>('POST', EP.feedback, { data: input }),
+
+  // ---------- 商家端 ----------
+  adminOrders: (params: { date?: string; status?: OrderStatus }) =>
+    request<Order[]>('GET', EP.admin.orders, { query: params }),
+
+  adminOrderAction: (id: string, action: string, payload: Record<string, unknown> = {}) =>
+    request<Order>('PATCH', EP.admin.orderAction(id), { data: { action, ...payload } }),
+
+  adminSchedules: (month: string, photographer: string) =>
+    request<ScheduleDay[]>('GET', EP.admin.schedules, { query: { month, photographer } }),
+
+  adminPhotos: () => request<Photo[]>('GET', EP.admin.photos),
+
+  adminCreatePhoto: (input: Pick<Photo, 'url' | 'title' | 'category'>) =>
+    request<Photo>('POST', EP.admin.photos, { data: input }),
+
+  adminDeletePhoto: (id: string) => request<{ ok: boolean }>('DELETE', EP.admin.photo(id)),
+}

@@ -1,0 +1,1365 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { requireAdmin, requireAuth, requireMerchant } from '../auth'
+import { exec, one, query, tx } from '../db'
+import { ApiError, h, ok } from '../http'
+import { newId, newOrderNo } from '../lib/id'
+import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
+import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
+import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
+import {
+  buildPluginBundle,
+  PLUGIN_MESSAGE_LIMIT,
+  pluginBundleToRecords,
+  pluginOrderListToRecords,
+  parseOrderListQuery,
+  toPluginLines,
+  type PluginFileRowLike,
+  type PluginMessageRowLike,
+} from '../lib/plugin'
+import { assertQuota } from '../lib/quota'
+import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../services/schedule'
+import { addMinutes, isDate, isMonth } from '../lib/time'
+import { buildZip } from '../lib/zip'
+import { keyFromUrl, storage } from '../storage'
+
+async function loadPaymentRule(): Promise<DepositRule> {
+  const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
+  if (!row) return { rate: 0.3, minDepositCents: 5000 }
+  const raw = typeof row.v === 'string' ? JSON.parse(row.v) : row.v
+  const o = (raw ?? {}) as { depositRate?: number; minDepositCents?: number }
+  return {
+    rate: typeof o.depositRate === 'number' ? o.depositRate : 0.3,
+    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 5000,
+  }
+}
+
+export const adminRouter = Router()
+
+adminRouter.use(requireAuth, requireMerchant)
+
+const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type, package_id, package_name,
+  package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
+  scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
+  contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
+  copy_folder, copied_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count, created_at, updated_at`
+
+async function loadOrder(id: string): Promise<OrderRow | null> {
+  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+}
+
+/** 状态 → 中文标签，给插件行协议用（插件端不自己维护一份状态表） */
+function statusLabel(status: string): string {
+  const meta = ORDER_STATUS_META[status as OrderStatus]
+  return meta ? meta.label : status
+}
+
+async function log(orderId: string, action: string, actorId: string, payload?: unknown): Promise<void> {
+  await exec('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+    newId(),
+    orderId,
+    action,
+    actorId,
+    payload ? JSON.stringify(payload) : null,
+  ])
+}
+
+/**
+ * 商家只能改自己摄影师的单（admin 不限）。
+ * 这条检查老系统没有 —— 结果是夏七能看到并改青麟的订单。
+ */
+function assertOwnOrder(row: OrderRow, actor: { role: string; photographer: string | null }): void {
+  if (actor.role === 'admin') return
+  if (actor.photographer && row.photographer !== actor.photographer) {
+    throw ApiError.forbidden('不是你负责的订单', 'NOT_YOUR_ORDER')
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/admin/orders?date=&status=&filter=today|all|recent7&limit=
+//   date  按拍摄日期精确过滤（后台日历用）
+//   filter 相对视图（插件面板用）：today=今天、recent7=近 7 天（含今天）、all=全部
+//   limit 条数，默认 300（旧行为）；filter 视图默认 40，上限 100
+// ------------------------------------------------------------
+adminRouter.get(
+  '/orders',
+  h(async (req, res) => {
+    const { status } = req.query as { status?: string }
+    const listQuery = parseOrderListQuery(req.query as Record<string, unknown>)
+    const params: unknown[] = []
+    const where: string[] = []
+    if (listQuery.date) {
+      where.push('scheduled_date = ?')
+      params.push(listQuery.date)
+    } else if (listQuery.filter === 'today') {
+      // 由数据库按服务器时区算今天，避免插件/桌面端时区不一致
+      where.push('scheduled_date = CURDATE()')
+    } else if (listQuery.filter === 'recent7') {
+      where.push('scheduled_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND CURDATE()')
+    }
+    if (status) {
+      where.push('status = ?')
+      params.push(status)
+    }
+    if (req.user!.role === 'photographer' && req.user!.photographer) {
+      where.push('photographer = ?')
+      params.push(req.user!.photographer)
+    }
+    const sql =
+      `SELECT ${ORDER_FIELDS} FROM orders` +
+      (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
+      ' ORDER BY scheduled_date DESC, slot_start LIMIT ?'
+    const rows = await query<OrderRow>(sql, [...params, listQuery.limit])
+    const orders = rows.map(mapOrder)
+    // 插件（Lua 里没有 JSON 库）走纯文本行协议；后台前端仍拿 JSON
+    if (String(req.query.format ?? '') === 'lines') {
+      res.type('text/plain; charset=utf-8').send(toPluginLines(pluginOrderListToRecords(orders, statusLabel)))
+      return
+    }
+    ok(res, orders)
+  }),
+)
+
+// ------------------------------------------------------------
+// PATCH /api/admin/orders/:id { action, ...payload }
+// ------------------------------------------------------------
+const actionSchema = z.object({
+  action: z.enum([
+    'mark_shot',
+    'copy_done',
+    'open_select',
+    'close_select',
+    'upload_retouch',
+    'confirm_offline_payment',
+    'send_delivery',
+    'reschedule',
+    'cancel',
+  ]),
+  images: z.array(z.string()).max(30).optional(),
+  downloadUrl: z.string().max(512).optional(),
+  stage: z.enum(['deposit', 'balance']).optional(),
+  date: z.string().optional(),
+  slotStart: z.string().optional(),
+  slotEnd: z.string().optional(),
+  note: z.string().max(500).optional(),
+  folder: z.string().max(255).optional(),
+})
+
+adminRouter.patch(
+  '/orders/:id',
+  h(async (req, res) => {
+    const body = actionSchema.parse(req.body)
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const from = order.status as OrderStatus
+    const actorId = req.user!.id
+
+    if (body.action === 'mark_shot') {
+      // 拍完了 → 胶片还在卡里，进入「待拷贝」
+      assertTransition(from, 'copying', 'merchant')
+      await exec('UPDATE orders SET status = ? WHERE id = ?', ['copying', id])
+      await log(id, 'mark_shot', actorId)
+    }
+
+    // 拷贝完成：绑定摄影电脑上的那个文件夹。服务器只记路径，不搬原图。
+    if (body.action === 'copy_done') {
+      assertTransition(from, 'copied', 'merchant')
+      const folder = (body.folder ?? '').trim()
+      if (!folder) throw ApiError.badRequest('请先填拷贝目录（摄影电脑上的路径）', 'NO_FOLDER')
+      await exec('UPDATE orders SET status = ?, copy_folder = ?, copied_at = NOW(3) WHERE id = ?', [
+        'copied',
+        folder,
+        id,
+      ])
+      await log(id, 'copy_done', actorId, { folder })
+    }
+
+    // 开放选图：客户在小程序里看图、选图（带水印、禁止保存）
+    if (body.action === 'open_select') {
+      assertTransition(from, 'selecting', 'merchant')
+      await exec('UPDATE orders SET status = ?, select_opened_at = NOW(3) WHERE id = ?', ['selecting', id])
+      await log(id, 'open_select', actorId)
+    }
+
+    // 关闭选图：回到「拷贝完成」，之后可以再开或直接传试修
+    if (body.action === 'close_select') {
+      assertTransition(from, 'copied', 'merchant')
+      await exec('UPDATE orders SET status = ?, select_closed_at = NOW(3) WHERE id = ?', ['copied', id])
+      await log(id, 'close_select', actorId)
+    }
+
+    if (body.action === 'upload_retouch') {
+      if (from === 'copied' || from === 'selecting') {
+        assertTransition(from, 'retouch_review', 'merchant')
+      } else {
+        assertTransition(from, 'retouch_review', 'merchant')
+      }
+      const images = body.images ?? []
+      if (!images.length) throw ApiError.badRequest('请先上传试修图', 'NO_IMAGES')
+      await exec('UPDATE orders SET status = ?, retouch_images = ? WHERE id = ?', [
+        'retouch_review',
+        JSON.stringify(images),
+        id,
+      ])
+      await log(id, 'upload_retouch', actorId, { count: images.length })
+    }
+
+    if (body.action === 'confirm_offline_payment') {
+      const stage = body.stage ?? (from === 'pending_deposit' ? 'deposit' : 'balance')
+      if (stage === 'deposit') {
+        assertTransition(from, 'waiting_shoot', 'merchant')
+        await tx(async (conn) => {
+          await conn.query('UPDATE orders SET status = ?, paid_amount = paid_amount + deposit_amount WHERE id = ?', [
+            'waiting_shoot',
+            id,
+          ])
+          await conn.query(
+            `INSERT INTO payments (id, order_id, stage, amount, provider, status, paid_at)
+             VALUES (?,?,?,?,?,?,NOW())
+             ON DUPLICATE KEY UPDATE provider = 'offline', status = 'paid', amount = VALUES(amount), paid_at = NOW()`,
+            [newId(), id, 'deposit', order.deposit_amount, 'offline', 'paid'],
+          )
+        })
+      } else {
+        // 尾款线下收：钱到位后直接交付，不经过 pending_balance（客户可能没点确认收图）
+        if (from !== 'pending_balance' && from !== 'retouch_review') {
+          throw ApiError.conflict('当前状态不能收尾款', 'STAGE_CLOSED')
+        }
+        await tx(async (conn) => {
+          await conn.query('UPDATE orders SET status = ?, paid_amount = total_amount WHERE id = ?', ['delivered', id])
+          await conn.query(
+            `INSERT INTO payments (id, order_id, stage, amount, provider, status, paid_at)
+             VALUES (?,?,?,?,?,?,NOW())
+             ON DUPLICATE KEY UPDATE provider = 'offline', status = 'paid', amount = VALUES(amount), paid_at = NOW()`,
+            [newId(), id, 'balance', order.balance_amount, 'offline', 'paid'],
+          )
+        })
+      }
+      await log(id, 'confirm_offline_payment', actorId, { stage })
+    }
+
+    if (body.action === 'send_delivery') {
+      if (!body.downloadUrl) throw ApiError.badRequest('请填写网盘链接', 'NO_DOWNLOAD_URL')
+      if (from !== 'pending_balance' && from !== 'retouch_review') {
+        throw ApiError.conflict('当前状态还不能交付', 'STAGE_CLOSED')
+      }
+      if (order.paid_amount < order.total_amount) {
+        throw ApiError.conflict('还有尾款未收，请先「确认线下收款」或等客户在线支付', 'BALANCE_UNPAID')
+      }
+      await exec('UPDATE orders SET status = ?, download_url = ? WHERE id = ?', ['delivered', body.downloadUrl, id])
+      await log(id, 'send_delivery', actorId)
+    }
+
+    if (body.action === 'reschedule') {
+      if (from === 'delivered' || from === 'cancelled') throw ApiError.conflict('终态订单不能改签', 'STAGE_CLOSED')
+      if (!body.date || !body.slotStart || !body.slotEnd) {
+        throw ApiError.badRequest('改签需要 date / slotStart / slotEnd', 'BAD_RESCHEDULE')
+      }
+      const newDate = body.date
+      const newStart = body.slotStart
+      const newEnd = body.slotEnd
+      await tx(async (conn) => {
+        // 释放旧时段
+        await conn.query(
+          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ?',
+          [order.scheduled_date, order.photographer, order.slot_start],
+        )
+        const [rows] = (await conn.query(
+          'SELECT id, capacity, booked FROM schedule_slots WHERE date = ? AND photographer = ? AND start_time = ? FOR UPDATE',
+          [newDate, order.photographer, newStart],
+        )) as unknown as [Array<{ id: string; capacity: number; booked: number }>]
+        const slot = rows[0]
+        if (!slot) throw ApiError.conflict('目标时段不存在', 'SLOT_NOT_FOUND')
+        if (slot.booked >= slot.capacity) throw ApiError.conflict('目标时段已被预约', 'SLOT_FULL')
+        await conn.query('UPDATE schedule_slots SET booked = booked + 1 WHERE id = ?', [slot.id])
+        await conn.query('UPDATE orders SET scheduled_date = ?, slot_start = ?, slot_end = ? WHERE id = ?', [
+          newDate,
+          newStart,
+          newEnd,
+          id,
+        ])
+      })
+      await log(id, 'reschedule', actorId, { date: newDate, slotStart: newStart })
+    }
+
+    if (body.action === 'cancel') {
+      assertTransition(from, 'cancelled', 'merchant')
+      await tx(async (conn) => {
+        await conn.query('UPDATE orders SET status = ? WHERE id = ?', ['cancelled', id])
+        await conn.query(
+          'UPDATE user_coupons SET status = ?, used_at = NULL, order_id = NULL WHERE order_id = ? AND status = ?',
+          ['unused', id, 'used'],
+        )
+        await conn.query(
+          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ?',
+          [order.scheduled_date, order.photographer, order.slot_start],
+        )
+      })
+      await log(id, 'cancel', actorId, body.note ? { note: body.note } : undefined)
+    }
+
+    const updated = await loadOrder(id)
+    ok(res, mapOrder(updated!))
+  }),
+)
+
+// ------------------------------------------------------------
+// GET /api/admin/schedules?month=&photographer=
+// ------------------------------------------------------------
+adminRouter.get(
+  '/schedules',
+  h(async (req, res) => {
+    const month = String(req.query.month ?? '').trim()
+    const photographer = String(req.query.photographer ?? req.user!.photographer ?? 'qinglin').trim()
+    if (!isMonth(month)) throw ApiError.badRequest('month 需为 YYYY-MM', 'BAD_MONTH')
+    const days = await getMonthSchedule(month, photographer)
+    ok(res, days)
+  }),
+)
+
+// ------------------------------------------------------------
+// GET / POST / DELETE /api/admin/photos
+// ------------------------------------------------------------
+adminRouter.get(
+  '/photos',
+  h(async (_req, res) => {
+    const rows = await query<Parameters<typeof mapPhoto>[0]>(
+      'SELECT id, url, title, category, brand_id, featured, hero, ratio FROM photos ORDER BY sort, id',
+    )
+    ok(res, rows.map(mapPhoto))
+  }),
+)
+
+adminRouter.post(
+  '/photos',
+  h(async (req, res) => {
+    const input = z
+      .object({
+        url: z.string().min(1).max(512),
+        title: z.string().max(64).default(''),
+        category: z.string().max(32).default(''),
+        brandId: z.string().max(40).optional(),
+        ratio: z.number().min(0.2).max(3).optional(),
+      })
+      .parse(req.body)
+    await assertQuota('photos')
+    const id = `ph-${Date.now().toString(36)}`
+    await exec('INSERT INTO photos (id, url, title, category, brand_id, ratio, sort) VALUES (?,?,?,?,?,?,?)', [
+      id,
+      input.url,
+      input.title,
+      input.category,
+      input.brandId ?? null,
+      input.ratio ?? null,
+      999,
+    ])
+    const row = await one<Parameters<typeof mapPhoto>[0]>(
+      'SELECT id, url, title, category, brand_id, featured, hero, ratio FROM photos WHERE id = ?',
+      [id],
+    )
+    ok(res, mapPhoto(row!))
+  }),
+)
+
+adminRouter.delete(
+  '/photos/:id',
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const row = await one<{ id: string; url: string }>(
+      'SELECT id, url FROM photos WHERE id = ? LIMIT 1',
+      [id],
+    )
+    if (!row) throw ApiError.notFound('客片不存在', 'PHOTO_NOT_FOUND')
+    await exec('DELETE FROM photos WHERE id = ?', [id])
+    // 顺手删桶里的对象；删文件失败不能让接口失败（记录已经没了，留个孤儿文件比报错好）
+    const key = keyFromUrl(row.url)
+    if (key) await storage().remove(key).catch(() => undefined)
+    ok(res, { ok: true })
+  }),
+)
+
+// ------------------------------------------------------------
+// GET / PUT /api/admin/settings
+//
+// 这里只放"改了会影响全店、且运营自己会改"的配置：
+// 营业时间、定金比例、预约须知文案。商品价格在商品表里，不走这里。
+// 摄影师不能改（requireAdmin），他能改的只有自己的请假与不可约时段。
+// ------------------------------------------------------------
+const SETTING_KEYS = ['businessHours', 'payment', 'policies'] as const
+
+adminRouter.get(
+  '/settings',
+  h(async (_req, res) => {
+    const rows = await query<{ k: string; v: unknown }>(
+      `SELECT k, v FROM settings WHERE k IN (${SETTING_KEYS.map(() => '?').join(',')})`,
+      SETTING_KEYS as unknown as string[],
+    )
+    const map = new Map(rows.map((r) => [r.k, r.v]))
+    ok(res, {
+      businessHours: map.get('businessHours') ?? null,
+      payment: map.get('payment') ?? null,
+      policies: map.get('policies') ?? null,
+    })
+  }),
+)
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+
+adminRouter.put(
+  '/settings',
+  requireAdmin,
+  h(async (req, res) => {
+    const body = z
+      .object({
+        businessHours: z
+          .object({
+            opensAt: z.string().regex(HHMM, '开始时间格式应为 HH:mm'),
+            closesAt: z.string().regex(HHMM, '结束时间格式应为 HH:mm'),
+            defaultDurationMin: z.number().int().min(10).max(600),
+            defaultBufferMin: z.number().int().min(0).max(240),
+            minSellableMin: z.number().int().min(10).max(600),
+            closedWeekdays: z.array(z.number().int().min(0).max(6)).max(7),
+          })
+          .partial()
+          .optional(),
+        payment: z
+          .object({
+            depositRate: z.number().min(0).max(1),
+            minDepositCents: z.number().int().min(0).max(10_000_00),
+            onlineEnabled: z.boolean(),
+          })
+          .partial()
+          .optional(),
+        policies: z.record(z.string().max(32), z.string().max(4000)).optional(),
+      })
+      .parse(req.body)
+
+    // 收盘时间必须晚于开门时间，否则排期会算出负数时段
+    if (body.businessHours?.opensAt && body.businessHours.closesAt && body.businessHours.closesAt <= body.businessHours.opensAt) {
+      throw ApiError.badRequest('打烊时间要晚于开门时间', 'BAD_HOURS')
+    }
+
+    const patch: Array<[string, unknown]> = []
+    // 半更新：只传了一部分字段时，跟库里已有的合并，避免"改定金把营业时间清空"
+    for (const key of ['businessHours', 'payment'] as const) {
+      const part = body[key]
+      if (!part) continue
+      const cur = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', [key])
+      const prev = cur && cur.v && typeof cur.v === 'object' ? (cur.v as Record<string, unknown>) : {}
+      patch.push([key, { ...prev, ...part }])
+    }
+    if (body.policies) {
+      // 合并而不是覆盖：只改一条须知不该把别的 key 删掉
+      const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['policies'])
+      const prev = row && row.v && typeof row.v === 'object' ? (row.v as Record<string, string>) : {}
+      patch.push(['policies', { ...prev, ...body.policies }])
+    }
+    if (patch.length === 0) throw ApiError.badRequest('没有要保存的内容', 'EMPTY_PATCH')
+
+    for (const [k, v] of patch) {
+      await exec('INSERT INTO settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [
+        k,
+        JSON.stringify(v),
+      ])
+    }
+
+    const rows = await query<{ k: string; v: unknown }>(
+      `SELECT k, v FROM settings WHERE k IN (${SETTING_KEYS.map(() => '?').join(',')})`,
+      SETTING_KEYS as unknown as string[],
+    )
+    const map = new Map(rows.map((r) => [r.k, r.v]))
+    ok(res, {
+      businessHours: map.get('businessHours') ?? null,
+      payment: map.get('payment') ?? null,
+      policies: map.get('policies') ?? null,
+    })
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 排期日开关：请假 / 不可约
+ *
+ * 只允许 admin 改（摄影师本人也在 admin 之外，等角色细化后再放开）。
+ * 关键防护：当天还有没结束的订单时，默认不允许直接关掉档期 ——
+ * 那是客户已经付过定金的档期，关掉等于单方面违约，必须先改签或取消。
+ * ------------------------------------------------------------------------- */
+
+const SCHEDULE_DAY_BODY = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  status: z.enum(['open', 'rest']),
+  note: z.string().max(128).nullable().optional(),
+  mode: z.enum(['zhengpian', 'changzhao']).nullable().optional(),
+  force: z.boolean().default(false),
+})
+
+adminRouter.put(
+  '/schedule-day',
+  requireAdmin,
+  h(async (req, res) => {
+    const b = SCHEDULE_DAY_BODY.parse(req.body)
+
+    if (b.status === 'rest' && !b.force) {
+      const busy = await one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM orders
+          WHERE scheduled_date = ? AND photographer = ? AND status NOT IN ('delivered', 'cancelled')`,
+        [b.date, b.photographer],
+      )
+      const n = Number(busy?.n ?? 0)
+      if (n > 0) {
+        throw ApiError.conflict(
+          `这天还有 ${n} 张没结束的订单，先把它们改签或取消再关档期`,
+          'DAY_HAS_ACTIVE_ORDERS',
+        )
+      }
+    }
+
+    await exec(
+      `INSERT INTO schedule_days (id, date, photographer, status, note, mode)
+       VALUES (?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE status = VALUES(status),
+                               note = VALUES(note),
+                               mode = COALESCE(VALUES(mode), mode)`,
+      [newId(), b.date, b.photographer, b.status, b.note ?? null, b.mode ?? null],
+    )
+
+    ok(res, { ok: true, date: b.date, photographer: b.photographer, status: b.status })
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 日型切换：正片日 / 场照日 / 未指定
+ *
+ * 一天要么只能约正片类套系（zhengpian），要么只能约场照类（changzhao），
+ * 要么未指定（kind=null，两种都能约，保持旧行为）。
+ * 权限：店长可改所有人的；摄影师只能改自己的（跟订单的 assertOwnOrder 一个口径）。
+ * ------------------------------------------------------------------------- */
+
+const DAY_KIND_BODY = z.object({
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  kind: z.enum(['zhengpian', 'changzhao']).nullable(),
+})
+
+adminRouter.patch(
+  '/schedule-days/:date',
+  h(async (req, res) => {
+    const date = String(req.params.date ?? '').trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw ApiError.badRequest('date 需为 YYYY-MM-DD', 'BAD_DATE')
+    const b = DAY_KIND_BODY.parse(req.body)
+    const actor = req.user!
+    if (actor.role !== 'admin' && actor.photographer !== b.photographer) {
+      throw ApiError.forbidden('只能改自己的排期', 'NOT_YOUR_SCHEDULE')
+    }
+
+    // UPSERT：当天还没有行就建一条（status 默认 open），已有行只改 kind。
+    // kind 传 null 是合法值（未指定），所以不能写 COALESCE。
+    await exec(
+      `INSERT INTO schedule_days (id, date, photographer, status, kind)
+       VALUES (?,?,?,'open',?)
+       ON DUPLICATE KEY UPDATE kind = VALUES(kind)`,
+      [newId(), date, b.photographer, b.kind],
+    )
+
+    ok(res, { ok: true, date, photographer: b.photographer, kind: b.kind })
+  }),
+)
+
+/**
+ * GET /api/admin/diag —— 自检
+ *
+ * 内网部署最容易出现的不是"代码错"，而是"库里的结构/配置跟代码对不上"
+ * （少一次迁移、settings 缺 key、某个列名改过）。这些在 500 里看不出来，
+ * 每次都要 SSH 上去敲 SQL。这里一次性把关键结构吐出来，打开后台点一下就能对。
+ */
+adminRouter.get(
+  '/diag',
+  h(async (_req, res) => {
+    const tables = await query<{ name: string }>(
+      'SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME',
+    )
+    const columns = await query<{ tbl: string; col: string; typ: string }>(
+      `SELECT TABLE_NAME AS tbl, COLUMN_NAME AS col, COLUMN_TYPE AS typ
+         FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME IN ('schedule_days','orders','settings','coupons','photos','packages')
+        ORDER BY TABLE_NAME, ORDINAL_POSITION`,
+    )
+    const settings = await query<{ k: string }>('SELECT k FROM settings ORDER BY k')
+    const counts = await query<{ t: string; n: number }>(
+      `SELECT 'orders' AS t, COUNT(*) AS n FROM orders
+       UNION ALL SELECT 'schedule_days', COUNT(*) FROM schedule_days
+       UNION ALL SELECT 'photos', COUNT(*) FROM photos
+       UNION ALL SELECT 'coupons', COUNT(*) FROM coupons
+       UNION ALL SELECT 'packages', COUNT(*) FROM packages`,
+    )
+    const missing = {
+      // 006 加的列：没有它，PUT /api/admin/schedule-day 会 500
+      scheduleNote: !columns.some((c) => c.tbl === 'schedule_days' && c.col === 'note'),
+      // 004 加的列：没有它，排期算时长会退化
+      orderDuration: !columns.some((c) => c.tbl === 'orders' && c.col === 'duration_min'),
+      businessHours: !settings.some((s) => s.k === 'businessHours'),
+    }
+    ok(res, {
+      now: new Date().toISOString(),
+      tables: tables.map((t) => t.name),
+      columnCount: columns.length,
+      columns,
+      settingsKeys: settings.map((s) => s.k),
+      counts,
+      missing,
+    })
+  }),
+)
+
+/**
+ * POST /api/admin/orders —— 商家手工建单（电话单 / 到店单 / 补录）
+ *
+ * 场景：客户在微信上说定了、或者到店当面约，商家直接在排期页把这张单建出来，
+ * 时段立刻被占住，客户在小程序里就约不进来了。字段与客户自助下单一致，
+ * 只是多了一个"不用付定金也能先占档"的身份。
+ */
+
+/**
+ * 订归属：显式 userId > 手机号命中已有账号 > 建占位账号。
+ * 占位账号 is_placeholder=1，客户哪天用这个手机号登录，登录流程会把它转正并归集订单。
+ */
+async function resolveOrderOwner(input: {
+  userId?: string
+  phone?: string
+  name?: string
+  actorId: string
+}): Promise<{ userId: string; created: boolean }> {
+  if (input.userId) {
+    const u = await one<{ id: string }>('SELECT id FROM users WHERE id = ? LIMIT 1', [input.userId])
+    if (!u) throw ApiError.badRequest('指定的用户不存在', 'USER_NOT_FOUND')
+    return { userId: u.id, created: false }
+  }
+  const phone = input.phone?.trim() || ''
+  if (phone) {
+    const u = await one<{ id: string }>(
+      'SELECT id FROM users WHERE phone = ? ORDER BY is_placeholder ASC, created_at LIMIT 1',
+      [phone],
+    )
+    if (u) return { userId: u.id, created: false }
+  }
+  // 新建占位客户 = 多一个客户。店铺套餐按客户数限流，这里必须挡住
+  if (phone) await assertQuota('customers')
+
+  const id = newId()
+  const nickname = input.name?.trim() || (phone ? `客户${phone.slice(-4)}` : '到店客户')
+  await exec(
+    'INSERT INTO users (id, nickname, phone, role, is_placeholder, placeholder_note) VALUES (?,?,?,?,1,?)',
+    [id, nickname, phone || null, 'customer', '补录占位'],
+  )
+  return { userId: id, created: true }
+}
+
+const MANUAL_BODY = z.object({
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date 需为 YYYY-MM-DD'),
+  slotStart: z.string().regex(/^\d{2}:\d{2}$/, 'slotStart 需为 HH:mm'),
+  /** 指定套系；不给就按 serviceType 取第一个上架的同类型套系 */
+  packageId: z.string().trim().max(40).optional(),
+  serviceType: z.enum(['zhengpian', 'changzhao']).default('zhengpian'),
+  guestCount: z.number().int().min(1).max(30).default(1),
+  contactName: z.string().trim().max(30).optional(),
+  contactPhone: z.string().trim().max(20).optional(),
+  locationType: z.enum(['outdoor', 'comic_con']).default('outdoor'),
+  locationDetail: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(200).optional(),
+  /** 补录：挂到哪个已有用户；不给就按手机号找，找不到建占位账号 */
+  userId: z.string().trim().length(26).optional(),
+  /** 补录：历史单可能一上来就是"已交付"，允许直接指定初始状态 */
+  status: z
+    .enum([
+      'pending_deposit',
+      'waiting_shoot',
+      'copying',
+      'copied',
+      'selecting',
+      'retouch_review',
+      'pending_balance',
+      'delivered',
+    ])
+    .default('pending_deposit'),
+  /** 补录：已经收到的钱（分），如实填，别为了好看填满 */
+  paidAmount: z.number().int().min(0).max(100_000_00).default(0),
+})
+
+adminRouter.post(
+  '/orders',
+  h(async (req, res) => {
+    const input = MANUAL_BODY.parse(req.body ?? {})
+
+    const pkg = input.packageId
+      ? await one<{ id: string; name: string; price: number; price_xiaqi: number | null; per_person: number; duration_min: number | null; buffer_min: number | null; service_type: string }>(
+          `SELECT id, name, price, price_xiaqi, per_person, duration_min, buffer_min, service_type FROM packages WHERE id = ? AND active = 1 LIMIT 1`,
+          [input.packageId],
+        )
+      : await one<{ id: string; name: string; price: number; price_xiaqi: number | null; per_person: number; duration_min: number | null; buffer_min: number | null; service_type: string }>(
+          `SELECT id, name, price, price_xiaqi, per_person, duration_min, buffer_min, service_type FROM packages
+            WHERE service_type = ? AND active = 1 ORDER BY sort, id LIMIT 1`,
+          [input.serviceType],
+        )
+    if (input.packageId && !pkg) throw ApiError.badRequest('套系不存在或已下架', 'PACKAGE_NOT_FOUND')
+
+    const serviceType = (pkg?.service_type as 'zhengpian' | 'changzhao' | undefined) ?? input.serviceType
+    const durationMin = pkg?.duration_min ?? (serviceType === 'changzhao' ? 30 : 120)
+    const bufferMin = pkg?.buffer_min ?? (serviceType === 'changzhao' ? 15 : 30)
+    const slotEnd = addMinutes(input.slotStart, durationMin)
+
+    const subtotal = pkg
+      ? subtotalOf({ price: pkg.price, priceXiaqi: pkg.price_xiaqi, perPerson: pkg.per_person === 1 }, input.photographer, input.guestCount)
+      : serviceType === 'changzhao' ? 12800 : 23800
+    const amounts = calcAmounts(subtotal, 0, await loadPaymentRule())
+
+    // 订单归属：显式指定 > 按手机号命中已有账号 > 建占位账号（等客户登录后归集）
+    const target = await resolveOrderOwner({
+      userId: input.userId,
+      phone: input.contactPhone,
+      name: input.contactName,
+      actorId: req.user!.id,
+    })
+
+    const orderId = newId()
+    const orderNo = newOrderNo()
+
+    await tx(async (conn) => {
+      // 与客户下单共用一套占位逻辑：FOR UPDATE + 双边缓冲，撞了就 409
+      await bookSlot(conn, {
+        date: input.date,
+        photographer: input.photographer,
+        slotStart: input.slotStart,
+        slotEnd,
+        durationMin,
+        bufferMin,
+      })
+      await conn.query(
+        `INSERT INTO orders (
+          id, order_no, user_id, photographer, status, service_type, package_id, package_name, package_price,
+          guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
+          scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail,
+          contact_name, contact_phone, note, is_backfill, backfill_by
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          orderId,
+          orderNo,
+          req.user!.id,
+          input.photographer,
+          // 补录历史单允许直接落在目标阶段（schema 里一直有这个字段，之前被写死忽略了）
+          input.status,
+          serviceType,
+          pkg?.id ?? null,
+          pkg?.name ?? (serviceType === 'changzhao' ? '场照' : '正片'),
+          pkg?.price ?? subtotal,
+          input.guestCount,
+          amounts.total,
+          amounts.deposit,
+          amounts.balance,
+          input.paidAmount,
+          input.date,
+          input.slotStart,
+          slotEnd,
+          durationMin,
+          bufferMin,
+          input.locationType,
+          input.locationDetail ?? '',
+          input.contactName ?? '到店客户',
+          input.contactPhone ?? '',
+          input.note ?? (target.created ? '补录（占位账号）' : '商家手工建单'),
+          target.created || Boolean(input.userId) ? 1 : 0,
+          req.user!.id,
+        ],
+      )
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+        newId(),
+        orderId,
+        'create',
+        req.user!.id,
+        JSON.stringify({
+          by: 'admin',
+          manual: true,
+          total: amounts.total,
+          owner: target.userId,
+          placeholder: target.created,
+          paidAmount: input.paidAmount,
+          status: input.status,
+        }),
+      ])
+    })
+
+    const row = await one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [orderId])
+    ok(res, row ? mapOrder(row) : { id: orderId })
+  }),
+)
+
+/**
+ * 商家手排「这天能拍几场、几点到几点」。
+ *
+ * 排期页红圈那块（某天某摄影师）就是这个：增删几个时段、保存，小程序预约页立刻按它显示。
+ * 有手排就以它为准；删光了就回落到"营业时间 + 套系时长"自动切分。
+ */
+adminRouter.get(
+  '/windows',
+  h(async (req, res) => {
+    const date = String(req.query.date ?? '').trim()
+    const photographer = String(req.query.photographer ?? req.user!.photographer ?? 'qinglin').trim()
+    if (!isDate(date)) throw ApiError.badRequest('date 需为 YYYY-MM-DD', 'BAD_DATE')
+    ok(res, { date, photographer, windows: await listWindows(date, photographer) })
+  }),
+)
+
+const WINDOWS_BODY = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date 需为 YYYY-MM-DD'),
+  photographer: z.enum(['qinglin', 'xiaqi']),
+  windows: z
+    .array(
+      z.object({
+        start: z.string().regex(/^\d{2}:\d{2}$/, 'start 需为 HH:mm'),
+        end: z.string().regex(/^\d{2}:\d{2}$/, 'end 需为 HH:mm'),
+        capacity: z.number().int().min(1).max(20).optional(),
+      }),
+    )
+    .max(20),
+})
+
+adminRouter.put(
+  '/windows',
+  h(async (req, res) => {
+    const input = WINDOWS_BODY.parse(req.body ?? {})
+    try {
+      const windows = await replaceWindows(input.date, input.photographer, input.windows)
+      ok(res, { date: input.date, photographer: input.photographer, windows })
+    } catch (e) {
+      const msg = (e as Error).message
+      const map: Record<string, string> = {
+        BAD_WINDOW_TIME: '时间格式要 HH:mm',
+        BAD_WINDOW_RANGE: '结束时间要晚于开始时间',
+        WINDOW_OVERLAP: '时段之间有重叠',
+        OUT_OF_BUSINESS_HOURS: '时段超出了营业时间，先去「营业与规则」改营业时间',
+      }
+      if (map[msg]) throw ApiError.badRequest(map[msg], msg)
+      throw e
+    }
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 订单补录（把纸质单/微信聊天里的历史订单落进系统）
+ * ------------------------------------------------------------------------- */
+
+adminRouter.get(
+  '/backfill/search',
+  h(async (req, res) => {
+    const q = String(req.query.q ?? '').trim()
+    if (q.length < 2) throw ApiError.badRequest('至少输入 2 个字符（手机号后四位也行）', 'QUERY_TOO_SHORT')
+    const like = `%${q}%`
+    const rows = await query(
+      `SELECT u.id, u.nickname, u.phone, u.username, u.is_placeholder,
+              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orderCount,
+              (SELECT COALESCE(SUM(o.paid_amount), 0) FROM orders o WHERE o.user_id = u.id) AS paidSum
+         FROM users u
+        WHERE u.role = 'customer' AND (u.phone LIKE ? OR u.username LIKE ? OR u.nickname LIKE ?)
+        ORDER BY u.is_placeholder ASC, orderCount DESC
+        LIMIT 20`,
+      [like, like, like],
+    )
+    ok(res, rows.map((r) => ({
+      id: String(r.id),
+      nickname: String(r.nickname ?? ''),
+      phone: r.phone ? String(r.phone) : null,
+      username: r.username ? String(r.username) : null,
+      placeholder: Number(r.is_placeholder) === 1,
+      orderCount: Number(r.orderCount ?? 0),
+      paidSum: Number(r.paidSum ?? 0),
+    })))
+  }),
+)
+
+adminRouter.get(
+  '/backfill/placeholders',
+  h(async (_req, res) => {
+    const rows = await query(
+      `SELECT u.id, u.nickname, u.phone, u.placeholder_note, u.created_at,
+              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orderCount,
+              (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.user_id = u.id) AS totalSum
+         FROM users u
+        WHERE u.is_placeholder = 1
+        ORDER BY u.created_at DESC
+        LIMIT 50`,
+    )
+    ok(res, rows.map((r) => ({
+      id: String(r.id),
+      nickname: String(r.nickname ?? ''),
+      phone: r.phone ? String(r.phone) : null,
+      note: r.placeholder_note ? String(r.placeholder_note) : null,
+      createdAt: String(r.created_at ?? ''),
+      orderCount: Number(r.orderCount ?? 0),
+      totalSum: Number(r.totalSum ?? 0),
+    })))
+  }),
+)
+
+const MERGE_BODY = z.object({
+  fromId: z.string().trim().length(26),
+  toUserId: z.string().trim().length(26),
+})
+
+adminRouter.post(
+  '/backfill/merge',
+  requireAdmin,
+  h(async (req, res) => {
+    const { fromId, toUserId } = MERGE_BODY.parse(req.body ?? {})
+    if (fromId === toUserId) throw ApiError.badRequest('两个账号相同，不用合并', 'SAME_USER')
+    const from = await one<{ id: string; phone: string | null }>('SELECT id, phone FROM users WHERE id = ? LIMIT 1', [fromId])
+    const to = await one<{ id: string; phone: string | null }>('SELECT id, phone FROM users WHERE id = ? LIMIT 1', [toUserId])
+    if (!from) throw ApiError.notFound('来源账号不存在', 'USER_NOT_FOUND')
+    if (!to) throw ApiError.notFound('目标账号不存在', 'USER_NOT_FOUND')
+    let moved = 0
+    await tx(async (conn) => {
+      const [r] = await conn.query('UPDATE orders SET user_id = ? WHERE user_id = ?', [toUserId, fromId])
+      moved = Number((r as { affectedRows?: number }).affectedRows ?? 0)
+      await conn.query('UPDATE user_coupons SET user_id = ? WHERE user_id = ?', [toUserId, fromId]).catch(() => undefined)
+      await conn.query('DELETE FROM users WHERE id = ? AND is_placeholder = 1', [fromId])
+    })
+    ok(res, { moved, toUserId })
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 订单详情：原图 / 交付 / 沟通过程
+ * ------------------------------------------------------------------------- */
+
+adminRouter.get(
+  '/orders/:id/full',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+
+    const [files, messages, plans, logs, customer, selections] = await Promise.all([
+      query(
+        'SELECT id, order_id, kind, name, fs_name, url, size, note, created_at FROM order_files WHERE order_id = ? ORDER BY kind, created_at',
+        [order.id],
+      ),
+      query(
+        'SELECT id, stage, sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at',
+        [order.id],
+      ),
+      query('SELECT id, kind, status, note, pdf_url, sent_at, approved_at, created_at FROM order_plans WHERE order_id = ?', [
+        order.id,
+      ]),
+      query(
+        'SELECT id, action, actor_id, payload, created_at FROM order_logs WHERE order_id = ? ORDER BY created_at DESC LIMIT 60',
+        [order.id],
+      ),
+      one<{ nickname: string; phone: string | null }>('SELECT nickname, phone FROM users WHERE id = ? LIMIT 1', [
+        order.user_id,
+      ]),
+      query(
+        'SELECT id, file_name, picked, created_at FROM order_selections WHERE order_id = ? ORDER BY file_name',
+        [order.id],
+      ),
+    ])
+    const equipment = await query(
+      `SELECT e.id, e.plan_id, e.equipment_id, e.custom_label, e.role, e.check_state, e.check_note, e.checked_at,
+              COALESCE(q.name, e.custom_label) AS name, q.category, q.brand
+         FROM plan_equipment e
+         LEFT JOIN equipment q ON q.id = e.equipment_id
+        WHERE e.plan_id IN (SELECT id FROM order_plans WHERE order_id = ?)
+        ORDER BY e.sort, e.id`,
+      [order.id],
+    )
+    ok(res, {
+      order: mapOrder(order),
+      customer: { nickname: customer?.nickname ?? '', phone: customer?.phone ?? null },
+      files,
+      messages,
+      plans,
+      equipment,
+      selections,
+      logs,
+    })
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * GET /orders/:id/plugin —— LrC 插件「一次取完」的紧凑包
+ *
+ * 插件在 Lightroom 里只做 LrC 擅长的事（建收藏夹、打五星、打关键词），
+ * 所以这里把一单需要的全部数据压成一次响应：
+ *   订单头 + 最近 20 条客户意见 + 客户已选文件名 + 文件清单 {fsName,url,kind}。
+ * ?format=lines 返回纯文本行协议（Lua 里没有 JSON 库），格式见 src/lib/plugin.ts。
+ * ------------------------------------------------------------------------- */
+adminRouter.get(
+  '/orders/:id/plugin',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const [files, messages, selections] = await Promise.all([
+      query('SELECT fs_name, name, url, kind FROM order_files WHERE order_id = ? ORDER BY kind, created_at', [order.id]),
+      query(
+        'SELECT stage, sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at DESC LIMIT ?',
+        [order.id, PLUGIN_MESSAGE_LIMIT],
+      ),
+      query('SELECT file_name FROM order_selections WHERE order_id = ? AND picked = 1 ORDER BY file_name', [order.id]),
+    ])
+    const apiOrder = mapOrder(order)
+    const bundle = buildPluginBundle({
+      order: apiOrder,
+      statusText: statusLabel(String(apiOrder.status)),
+      customerName: String(apiOrder.contactName ?? ''),
+      files: files as unknown as PluginFileRowLike[],
+      // 老数据 / 手滑可能留下空文件名：buildPluginBundle 里统一过滤
+      picked: selections.map((s) => String((s as { file_name?: unknown }).file_name ?? '')),
+      // 查的是最近 20 条（DESC），给插件时按时间正序
+      messages: (messages as unknown as PluginMessageRowLike[]).slice().reverse(),
+    })
+    if (String(req.query.format ?? '') === 'lines') {
+      res.type('text/plain; charset=utf-8').send(toPluginLines(pluginBundleToRecords(bundle)))
+      return
+    }
+    ok(res, bundle)
+  }),
+)
+
+const FILE_BODY = z.object({
+  kind: z.enum(['raw', 'retouch', 'final', 'preview', 'plan', 'other']),
+  name: z.string().trim().min(1).max(160),
+  // 上传时的原始文件名；老前端不传就回退 name
+  fsName: z.string().trim().max(255).optional(),
+  url: z.string().trim().min(1).max(800),
+  size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  note: z.string().trim().max(200).optional(),
+})
+
+adminRouter.post(
+  '/orders/:id/files',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const b = FILE_BODY.parse(req.body ?? {})
+    const id = newId()
+    await exec(
+      'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+      [id, order.id, b.kind, b.name, (b.fsName ?? b.name).slice(0, 255), b.url, b.size, b.note ?? null, req.user!.id],
+    )
+    if (b.kind === 'final') {
+      await exec('UPDATE orders SET download_url = ? WHERE id = ?', [b.url, order.id])
+    }
+    await log(order.id, 'file_add', req.user!.id, { kind: b.kind, name: b.name })
+    ok(res, { id })
+  }),
+)
+
+adminRouter.delete(
+  '/orders/:id/files/:fileId',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const row = await one<{ id: string; url: string; kind: string }>(
+      'SELECT id, url, kind FROM order_files WHERE id = ? AND order_id = ? LIMIT 1',
+      [req.params.fileId as string, order.id],
+    )
+    if (!row) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
+    await exec('DELETE FROM order_files WHERE id = ?', [row.id])
+    const key = keyFromUrl(row.url)
+    if (key) await storage().remove(key).catch(() => undefined)
+    await log(order.id, 'file_remove', req.user!.id, { name: row.url })
+    ok(res, { ok: true })
+  }),
+)
+
+const MESSAGE_BODY = z.object({
+  stage: z.enum(['brief', 'prepare', 'shoot', 'retouch', 'deliver', 'after']).default('retouch'),
+  sender: z.enum(['customer', 'studio']).default('studio'),
+  body: z.string().trim().min(1).max(2000),
+})
+
+adminRouter.post(
+  '/orders/:id/messages',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const b = MESSAGE_BODY.parse(req.body ?? {})
+    const id = newId()
+    await exec('INSERT INTO order_messages (id, order_id, stage, sender, body, created_by) VALUES (?,?,?,?,?,?)', [
+      id,
+      order.id,
+      b.stage,
+      b.sender,
+      b.body,
+      req.user!.id,
+    ])
+    ok(res, { id })
+  }),
+)
+
+/**
+ * 完单：要求至少有一份终稿或一个交付链接，否则客户拿不到东西。
+ * 完单后状态进 delivered，同时记下交付时间与完单时间（两个时间不一样，别混）。
+ */
+adminRouter.post(
+  '/orders/:id/finalize',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const finals = await query('SELECT id FROM order_files WHERE order_id = ? AND kind = ? LIMIT 1', [
+      order.id,
+      'final',
+    ])
+    if (finals.length === 0 && !order.download_url) {
+      throw ApiError.badRequest('还没有终稿：先上传终稿或填交付链接，再完单', 'NO_DELIVERY_FILE')
+    }
+    await exec(
+      "UPDATE orders SET status = 'delivered', delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ?",
+      [order.id],
+    )
+
+    // 完单即清理过程沟通：按约定，服务器上只留「交付地址 + 交付文件」，
+    // 聊天内容与计划备注全部删除（客户手机上仍能看到历史，那是本地的）。
+    const purged = await exec('DELETE FROM order_messages WHERE order_id = ?', [order.id])
+    await exec('UPDATE order_plans SET note = NULL WHERE order_id = ?', [order.id])
+
+    await log(order.id, 'finalize', req.user!.id, {
+      prevStatus: order.status,
+      purgedMessages: (purged as { affectedRows?: number }).affectedRows ?? 0,
+    })
+    const row = await loadOrder(order.id)
+    ok(res, row ? mapOrder(row) : { id: order.id })
+  }),
+)
+
+/**
+ * 导出打包：把这一单的所有文件 + 一份说明打进 zip。
+ *
+ * 不压缩（jpg/pdf 本来已压缩），只为"客户要一份完整的东西"时能一次拿走。
+ * 文件走 storage 的公开地址取回，本地盘和对象存储都通。
+ */
+adminRouter.get(
+  '/orders/:id/export',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+
+    const files = await query<{ kind: string; name: string; url: string; size: number; created_at: string }>(
+      'SELECT kind, name, url, size, created_at FROM order_files WHERE order_id = ? ORDER BY kind, created_at',
+      [order.id],
+    )
+    const messages = await query<{ stage: string; sender: string; body: string; created_at: string }>(
+      'SELECT stage, sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at',
+      [order.id],
+    )
+    const plans = await query<{ kind: string; status: string; pdf_url: string | null; note: string | null }>(
+      'SELECT kind, status, pdf_url, note FROM order_plans WHERE order_id = ?',
+      [order.id],
+    )
+
+    const dirOf: Record<string, string> = {
+      raw: '01-原图',
+      retouch: '02-试修',
+      final: '03-终稿',
+      plan: '00-计划',
+      other: '04-其他',
+    }
+    const entries = []
+    const manifest: Record<string, unknown>[] = []
+    for (const f of files) {
+      const res2 = await fetch(f.url)
+      if (!res2.ok) continue
+      const buf = Buffer.from(await res2.arrayBuffer())
+      const dir = dirOf[f.kind] ?? '04-其他'
+      entries.push({ name: `${dir}/${f.name}`, data: buf })
+      manifest.push({ kind: f.kind, name: f.name, size: buf.length, url: f.url })
+    }
+
+    const summary = [
+      `订单号：${order.order_no}`,
+      `客户：${order.contact_name} ${order.contact_phone}`,
+      `套系：${order.package_name}`,
+      `拍摄：${String(order.scheduled_date).slice(0, 10)} ${order.slot_start}-${order.slot_end} · ${order.photographer}`,
+      `地点：${order.location_detail}`,
+      `金额：应收 ${(order.total_amount / 100).toFixed(2)} / 已付 ${(order.paid_amount / 100).toFixed(2)}`,
+      `状态：${order.status}`,
+      '',
+      `文件 ${files.length} 个，沟通记录 ${messages.length} 条`,
+      '',
+      '沟通过程：',
+      ...messages.map((m) => `[${m.stage}] ${m.sender === 'customer' ? '客户' : '工作室'} ${String(m.created_at).slice(0, 16)}：${m.body}`),
+      '',
+      '计划：',
+      ...plans.map((p) => `${p.kind === 'client_brief' ? '客户需求' : '拍摄计划'} · ${p.status}${p.note ? ` · ${p.note}` : ''}`),
+    ].join('\n')
+
+    entries.push({ name: '交付说明.txt', data: Buffer.from(summary, 'utf8') })
+    entries.push({
+      name: 'manifest.json',
+      data: Buffer.from(
+        JSON.stringify({ order: mapOrder(order), files: manifest, messages, plans, exportedAt: new Date().toISOString() }, null, 2),
+        'utf8',
+      ),
+    })
+
+    const zip = buildZip(entries)
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${order.order_no}.zip"; filename*=UTF-8''${encodeURIComponent(`${order.order_no}.zip`)}`,
+    )
+    res.setHeader('Content-Length', String(zip.length))
+    res.end(zip)
+  }),
+)
+
+/* ---------------------------------------------------------------------------
+ * 计划与设备确认（Windows 出计划，安卓端确认装包，回写同一批行）
+ * ------------------------------------------------------------------------- */
+
+const PLAN_BODY = z.object({
+  kind: z.enum(['client_brief', 'studio_plan']).default('studio_plan'),
+  note: z.string().trim().max(1000).optional(),
+  pdfUrl: z.string().trim().max(800).optional(),
+  status: z.enum(['draft', 'sent', 'approved', 'rejected']).default('draft'),
+})
+
+adminRouter.put(
+  '/orders/:id/plan',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const b = PLAN_BODY.parse(req.body ?? {})
+    const exist = await one<{ id: string }>('SELECT id FROM order_plans WHERE order_id = ? AND kind = ? LIMIT 1', [
+      order.id,
+      b.kind,
+    ])
+    const id = exist?.id ?? newId()
+    if (exist) {
+      await exec(
+        'UPDATE order_plans SET note = ?, pdf_url = ?, status = ?, sent_at = IF(? = \'sent\', NOW(3), sent_at), approved_at = IF(? = \'approved\', NOW(3), approved_at) WHERE id = ?',
+        [b.note ?? null, b.pdfUrl ?? null, b.status, b.status, b.status, id],
+      )
+    } else {
+      await exec(
+        'INSERT INTO order_plans (id, order_id, kind, status, note, pdf_url, sent_at, approved_at, created_by) VALUES (?,?,?,?,?,?,IF(? = \'sent\', NOW(3), NULL),IF(? = \'approved\', NOW(3), NULL),?)',
+        [id, order.id, b.kind, b.status, b.note ?? null, b.pdfUrl ?? null, b.status, b.status, req.user!.id],
+      )
+    }
+    await log(order.id, 'plan_save', req.user!.id, { kind: b.kind, status: b.status })
+    ok(res, { id })
+  }),
+)
+
+const PLAN_EQ_BODY = z.object({
+  planId: z.string().trim().length(26),
+  items: z
+    .array(
+      z.object({
+        /** 台账里的设备 */
+        equipmentId: z.string().trim().length(26).optional(),
+        /** 摄影自定义的一件（没进台账），与 equipmentId 二选一 */
+        customLabel: z.string().trim().max(64).optional(),
+        role: z.enum(['must', 'optional', 'spare']).default('must'),
+      }),
+    )
+    .max(40),
+})
+
+adminRouter.put(
+  '/orders/:id/plan/equipment',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const b = PLAN_EQ_BODY.parse(req.body ?? {})
+    const plan = await one<{ id: string }>('SELECT id FROM order_plans WHERE id = ? AND order_id = ? LIMIT 1', [
+      b.planId,
+      order.id,
+    ])
+    if (!plan) throw ApiError.notFound('计划不存在', 'PLAN_NOT_FOUND')
+    for (const it of b.items) {
+      if (!it.equipmentId && !it.customLabel) throw ApiError.badRequest('设备要么选台账，要么写自定义名称', 'EQ_EMPTY')
+    }
+    await tx(async (conn) => {
+      await conn.query('DELETE FROM plan_equipment WHERE plan_id = ?', [plan.id])
+      let i = 0
+      for (const it of b.items) {
+        await conn.query(
+          'INSERT INTO plan_equipment (id, plan_id, equipment_id, custom_label, role, sort) VALUES (?,?,?,?,?,?)',
+          [newId(), plan.id, it.equipmentId ?? null, it.customLabel ?? null, it.role, i],
+        )
+        i += 1
+      }
+    })
+    await log(order.id, 'plan_equipment_save', req.user!.id, { count: b.items.length })
+    ok(res, { count: b.items.length })
+  }),
+)
+
+/**
+ * 设备出勤确认（安卓端「今日出行」调用）。
+ *
+ * 只改勾选状态，不动清单——清单是计划定的，现场只负责"带没带、能不能用"。
+ * 幂等：同一批 id + state 重复上报，结果一样，断网重连可以放心重发。
+ */
+const CHECK_BODY = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().trim().length(26),
+        state: z.enum(['none', 'packed', 'on_site', 'missing']),
+        note: z.string().trim().max(200).optional(),
+      }),
+    )
+    .min(1)
+    .max(40),
+})
+
+adminRouter.post(
+  '/orders/:id/equipment-check',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const b = CHECK_BODY.parse(req.body ?? {})
+    const ids = b.items.map((i) => i.id)
+    const placeholders = ids.map(() => '?').join(',')
+    const rows = await query<{ id: string }>(
+      `SELECT e.id FROM plan_equipment e
+         JOIN order_plans p ON p.id = e.plan_id
+        WHERE p.order_id = ? AND e.id IN (${placeholders})`,
+      [order.id, ...ids],
+    )
+    const allowed = new Set(rows.map((r) => r.id))
+    let updated = 0
+    for (const it of b.items) {
+      if (!allowed.has(it.id)) continue
+      await exec(
+        'UPDATE plan_equipment SET check_state = ?, check_note = ?, checked_at = NOW(3), checked_by = ? WHERE id = ?',
+        [it.state, it.note ?? null, req.user!.id, it.id],
+      )
+      updated += 1
+    }
+    const missing = await query<{ name: string }>(
+      `SELECT COALESCE(q.name, e.custom_label) AS name
+         FROM plan_equipment e
+         LEFT JOIN equipment q ON q.id = e.equipment_id
+         JOIN order_plans p ON p.id = e.plan_id
+        WHERE p.order_id = ? AND e.check_state = 'missing'`,
+      [order.id],
+    )
+    if (missing.length > 0) {
+      await log(order.id, 'equipment_missing', req.user!.id, { items: missing.map((m) => m.name) })
+    }
+    ok(res, { updated, missing: missing.map((m) => m.name) })
+  }),
+)
+

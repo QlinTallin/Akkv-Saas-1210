@@ -1,0 +1,27 @@
+{
+ "FastAPP_Server": {
+  "files": 150,
+  "bytes": 1939217,
+  "sha256": "bc81a93e45c1cdfb906e58b64283e91d61d963acc88e6a721bee8d0d21d1f889"
+ },
+ "FastAPP_Console": {
+  "files": 120,
+  "bytes": 2864636,
+  "sha256": "682b24a107bcbf3c932296941def88e402bfa872ca7c716bbe1497fca8663168"
+ },
+ "FastAPP_New": {
+  "files": 114,
+  "bytes": 677608,
+  "sha256": "aae710a14ebb19b2e3113d9900f8622b742688ee83f779e0825531025dacf694"
+ },
+ "FastAPP_Merchant": {
+  "files": 49,
+  "bytes": 379729,
+  "sha256": "81aebde8ba5dd3b243e6faed1f185ec761f83ca24dc1db25eda51d90afe0830b"
+ },
+ "_zip": {
+  "path": "源码快照-20261205.zip",
+  "bytes": 2115136,
+  "sha256": "23e726922767c101775df3c40e0a25bbd63261b625c7e952cc75ef4d5c041372"
+ }
+}
