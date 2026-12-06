@@ -35,23 +35,6 @@ export default function OrderPayPage() {
 
   const actions = order ? actionsFor(order.status, 'customer') : []
   const primary = actions.find((a) => ACTION_META[a].primary)
-  /**
-   * 底栏金额必须跟"当前这一步要付什么"一致：
-   * 待付定金 → 定金 − 已付；待付尾款 → 全款 − 已付；其它阶段 → 该阶段不收款，显示 0。
-   */
-  const dueMeta = (() => {
-    if (!order) return { label: '待付金额', amount: 0 }
-    const paid = order.paidAmount || 0
-    if (order.status === 'pending_deposit') {
-      const deposit = order.depositAmount ?? Math.ceil((order.totalAmount * 30) / 100)
-      return { label: '待付定金', amount: Math.max(0, deposit - paid) }
-    }
-    if (order.status === 'pending_balance') {
-      return { label: '待付尾款', amount: Math.max(0, order.totalAmount - paid) }
-    }
-    return { label: '待付金额', amount: 0 }
-  })()
-
   const secondary = actions.filter((a) => a !== primary)
 
   if (!id) {
@@ -114,8 +97,10 @@ export default function OrderPayPage() {
           <View className="bottom-bar" style={{ paddingLeft: 16, paddingRight: 16 }}>
             <View className="flex flex-row items-center justify-between gap-3">
               <View className="min-w-0">
-                <View className="text-[11px] text-muted-foreground">{dueMeta.label}</View>
-                <View className="text-[18px] font-semibold text-primary">{formatMoney(dueMeta.amount)}</View>
+                <View className="text-[11px] text-muted-foreground">待付金额</View>
+                <View className="text-[18px] font-semibold text-primary">
+                  {formatMoney(Math.max(0, order.totalAmount - order.paidAmount))}
+                </View>
               </View>
               <View className="flex flex-row items-center gap-2">
                 {secondary.map((action) => (

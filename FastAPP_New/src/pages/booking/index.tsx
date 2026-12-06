@@ -226,7 +226,7 @@ export default function BookingPage() {
               <View className="flex items-center gap-3">
                 <View
                   className="neu-inset h-7 w-7 rounded-full text-center leading-7"
-                  onClick={() => draft.setGuestCount(Math.max(draft.pkg?.minGuests ?? 1, draft.guestCount - 1))}
+                  onClick={() => draft.setGuestCount(Math.max(1, draft.guestCount - 1))}
                 >
                   -
                 </View>
