@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express'
 import { ZodError } from 'zod'
+import { config } from './config'
 
 /**
  * 统一响应格式 —— 和小程序端 src/api/http.ts 的约定一一对应：
@@ -65,6 +66,45 @@ export function notFoundHandler(req: Request, _res: Response, next: NextFunction
   next(ApiError.notFound(`接口不存在：${req.method} ${req.path}`, 'ROUTE_NOT_FOUND'))
 }
 
+/**
+ * multer 的错误必须翻译成"请求写错了"，不能让它掉进兜底 500。
+ *
+ * 真实事故（2026-12-06 真机）：相机直出的 jpg 单张 11–25MB，超过 UPLOAD_MAX_MB，
+ * multer 抛 MulterError('LIMIT_FILE_SIZE')；以前没人翻译，客户端只拿到
+ * `500 {"message":"服务器内部错误","code":"INTERNAL"}`，以及桌面端串行上传"只能传一张"。
+ * 同理：字段名传错（Unexpected field）、单请求文件数超限、fileFilter 拒绝，
+ * 都不能是 500 —— 前端要能据 code 提示"压缩一下再传/字段名不对/类型不支持"。
+ */
+export function translateMulterError(
+  err: unknown,
+): { status: number; code: string; message: string } | null {
+  const e = err as { name?: string; code?: string; field?: string; message?: string } | undefined
+  if (!e || e.name !== 'MulterError') return null
+  switch (e.code) {
+    case 'LIMIT_FILE_SIZE':
+      return {
+        status: 413,
+        code: 'FILE_TOO_LARGE',
+        message: `文件太大，单张不能超过 ${config.upload.maxMb}MB；请压缩后重传（相机原图可先在导出时降一档）`,
+      }
+    case 'LIMIT_FILE_COUNT':
+      return { status: 400, code: 'TOO_MANY_FILES', message: '一次最多上传 20 个文件，请分批上传' }
+    case 'LIMIT_UNEXPECTED_FILE':
+      return {
+        status: 400,
+        code: 'UNEXPECTED_FIELD',
+        message: `上传字段名不对（收到 ${e.field ?? '未知字段'}）；图片字段名用 file 或 files`,
+      }
+    case 'LIMIT_PART_COUNT':
+    case 'LIMIT_FIELD_KEY':
+    case 'LIMIT_FIELD_VALUE':
+    case 'LIMIT_FIELD_COUNT':
+      return { status: 400, code: 'BAD_MULTIPART', message: '表单内容过多，请分批上传' }
+    default:
+      return { status: 400, code: 'BAD_UPLOAD', message: '上传请求格式不正确' }
+  }
+}
+
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   /**
    * 4xx 一定打一行到控制台，带上 code 与人话原因。
@@ -93,6 +133,22 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       code: 'BAD_REQUEST',
       issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
     })
+    return
+  }
+  // multer（上传）错误是"请求本身不行"，不是服务器故障：必须在兜底 500 之前翻译。
+  const multerError = translateMulterError(err)
+  if (multerError) {
+    log4xx(multerError.status, multerError.code, multerError.message)
+    res.status(multerError.status).json({ message: multerError.message, code: multerError.code })
+    return
+  }
+  // multer 的 fileFilter / 存储层抛的是普通 Error（不是 ApiError），也按"请求写错了"处理，
+  // 但只有调用方明确标了 uploadCode 的才翻译，避免把真正的服务端异常误报成 400。
+  const uploadLike = err as { uploadCode?: string; uploadStatus?: number; message?: string }
+  if (uploadLike?.uploadCode) {
+    const status = uploadLike.uploadStatus ?? 400
+    log4xx(status, uploadLike.uploadCode, uploadLike.message ?? '')
+    res.status(status).json({ message: uploadLike.message ?? '上传失败', code: uploadLike.uploadCode })
     return
   }
   const e = err as { message?: string; code?: string }

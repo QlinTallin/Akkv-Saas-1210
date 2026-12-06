@@ -67,7 +67,7 @@ services:
       JWT_TTL: ${JWT_TTL:-30d}
       PUBLIC_BASE: ${PUBLIC_BASE:-http://localhost:3000}
       UPLOAD_DIR: /app/uploads
-      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-10}
+      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-30}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       STORAGE_TENANT: ${STORAGE_TENANT:-t-default}
       S3_ENDPOINT: ${S3_ENDPOINT:-}

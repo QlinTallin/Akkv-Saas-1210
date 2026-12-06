@@ -61,60 +61,119 @@ function parseOrderFileKind(raw: unknown): OrderFileKind {
   return (ORDER_FILE_KINDS as readonly string[]).includes(v) ? (v as OrderFileKind) : 'other'
 }
 
+// 一次最多 20 张（桌面端"全选导入"一屏的量；更多请分批，multer 会回 TOO_MANY_FILES）
+const MAX_UPLOAD_FILES = 20
+
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: config.upload.maxMb * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    // 图片之外，补录/交付还要传 PDF 与压缩包（计划书、终稿包）
-    const okImage = /^image\/(jpe?g|png|webp|gif)$/i.test(file.mimetype)
-    const okDoc = /^(application\/pdf|application\/zip|application\/x-zip-compressed)$/i.test(file.mimetype)
-    if (!okImage && !okDoc) {
-      cb(new Error('只支持 jpg / png / webp / gif / pdf / zip'))
-      return
-    }
-    cb(null, true)
-  },
+  // 超限由 http.ts 的 translateMulterError 翻译成 413 FILE_TOO_LARGE：
+  // 以前这个错误没人接，客户端只看到 500「服务器内部错误」。
+  limits: { fileSize: config.upload.maxMb * 1024 * 1024, files: MAX_UPLOAD_FILES },
+  // 故意不在 fileFilter 里拒：多图上传时"其中一张类型不对"不该让整批失败。
+  // 类型在路由里逐张判定（sniffFileType 只认文件头），单张失败带自己的 code。
 })
+
+// field 'file'：老客户端（桌面 0.7.1 / 安卓 / 小程序）单张上传的字段名，保持兼容；
+// field 'files'：多图一次传，最多 20 张。两条路径都走同一套落盘逻辑。
+const uploadFields = upload.fields([
+  { name: 'file', maxCount: 1 },
+  { name: 'files', maxCount: MAX_UPLOAD_FILES },
+])
+
+/** 声明类型过滤：客户端把 type 写错（如 text/plain）要在落盘前拒掉；generic 交给文件头判定 */
+const DECLARED_OK = /^(image\/(jpe?g|png|webp|gif)|application\/(pdf|zip|x-zip-compressed))$/i
+const DECLARED_GENERIC = new Set(['', 'application/octet-stream', 'binary/octet-stream'])
+
+interface UploadContext {
+  userId: string
+  storageKind: StorageKind
+  orderFileKind: OrderFileKind
+  orderId: string | null
+}
+
+interface StoredUpload {
+  name: string
+  url: string
+  size: number
+  orderFileId?: string
+}
+
+/**
+ * 单张图落盘 —— 单张失败只影响这一张（多图接口会把它收进 errors 数组）。
+ * 只信任文件头，不信任客户端声明的 Content-Type / 扩展名。
+ */
+async function persistOneUpload(file: Express.Multer.File, ctx: UploadContext): Promise<StoredUpload> {
+  const declared = (file.mimetype ?? '').toLowerCase()
+  if (!DECLARED_GENERIC.has(declared) && !DECLARED_OK.test(declared)) {
+    throw new ApiError(400, `不支持的文件类型：${file.mimetype || '未知'}（只支持 jpg / png / webp / gif / pdf / zip）`, 'BAD_FILE_TYPE')
+  }
+  const type = sniffFileType(file.buffer)
+  if (!type) {
+    throw new ApiError(
+      400,
+      '文件内容不是支持的格式（jpg / png / webp / gif / pdf / zip）',
+      'BAD_FILE_CONTENT',
+    )
+  }
+  const key = buildKey(ctx.storageKind, extForFileType(type))
+  await storage().put({ key, body: file.buffer, contentType: mimeForFileType(type) })
+  const url = await storage().url(key)
+  await exec('INSERT INTO uploads (id, user_id, path, url, size) VALUES (?,?,?,?,?)', [
+    newId(),
+    ctx.userId,
+    key,
+    url,
+    file.size,
+  ])
+
+  // 带了 orderId 就顺手挂成订单文件（LrC 插件/桌面端上传待选、试修图时用）。
+  // fs_name 记「上传时的原始文件名」——摄影师在 LrC 里不改文件名，插件靠它比对。
+  let orderFileId: string | undefined
+  if (ctx.orderId) {
+    orderFileId = newId()
+    await exec(
+      'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, created_by) VALUES (?,?,?,?,?,?,?,?)',
+      [
+        orderFileId,
+        ctx.orderId,
+        ctx.orderFileKind,
+        file.originalname.slice(0, 160),
+        file.originalname.slice(0, 255),
+        url,
+        file.size,
+        ctx.userId,
+      ],
+    )
+  }
+  return { name: file.originalname, url, size: file.size, ...(orderFileId ? { orderFileId } : {}) }
+}
 
 miscRouter.post(
   '/upload',
   requireAuth,
   // 游客只能浏览：上传（包括往订单里传文件）必须先绑手机号
   requirePhoneBound,
-  upload.single('file'),
+  uploadFields,
   h(async (req, res) => {
-    const file = req.file
-    if (!file) throw ApiError.badRequest('没有收到文件（字段名用 file）', 'NO_FILE')
-
-    // 不看客户端声明的 mimetype / 扩展名，只认文件头：伪造 Content-Type 骗不过这里
-    const type = sniffFileType(file.buffer)
-    if (!type) {
-      throw ApiError.badRequest(
-        '文件内容不是支持的格式（jpg / png / webp / gif / pdf / zip）',
-        'BAD_FILE_CONTENT',
-      )
+    const byField = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>
+    const single = byField.file ?? []
+    const many = byField.files ?? []
+    const all = [...single, ...many]
+    if (!all.length) {
+      throw ApiError.badRequest('没有收到文件（字段名用 file 或 files）', 'NO_FILE')
     }
-    const kind = parseKind(req.body?.kind)
-    const key = buildKey(kind, extForFileType(type))
-    await storage().put({ key, body: file.buffer, contentType: mimeForFileType(type) })
-    const url = await storage().url(key)
-    await exec('INSERT INTO uploads (id, user_id, path, url, size) VALUES (?,?,?,?,?)', [
-      newId(),
-      req.user!.id,
-      key,
-      url,
-      file.size,
-    ])
+    // 'file' 单张 → 保持老契约（data 直接是 URL 字符串）；
+    // 'files' 多图 → 返回逐张结果（前端 uploadMany 可据此显示"成功 N 张 / 失败 M 张"）。
+    const multiMode = many.length > 0
 
-    // 带了 orderId 就顺手挂成订单文件（LrC 插件/桌面端上传待选、试修图时用）。
-    // 不带 orderId 的老调用完全不变，前端 uploadFile() 仍然只拿 URL。
-    // fs_name 记「上传时的原始文件名」——摄影师在 LrC 里不改文件名，插件靠它比对。
-    const orderId = String(req.body?.orderId ?? '').trim()
-    if (orderId) {
-      if (orderId.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
+    // orderId 只解析/鉴权一次，避免 20 张图查 20 次订单
+    const orderIdRaw = String(req.body?.orderId ?? '').trim()
+    let orderId: string | null = null
+    if (orderIdRaw) {
+      if (orderIdRaw.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
       const row = await one<{ id: string; user_id: string; photographer: string }>(
         'SELECT id, user_id, photographer FROM orders WHERE id = ? LIMIT 1',
-        [orderId],
+        [orderIdRaw],
       )
       if (!row) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
       const isMerchant = req.user!.role === 'admin' || req.user!.role === 'photographer'
@@ -124,23 +183,37 @@ miscRouter.post(
       } else if (row.user_id !== req.user!.id) {
         throw ApiError.forbidden('不能往别人的订单里传文件', 'FORBIDDEN')
       }
-      await exec(
-        'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, created_by) VALUES (?,?,?,?,?,?,?,?)',
-        [
-          newId(),
-          orderId,
-          parseOrderFileKind(req.body?.fileKind),
-          file.originalname.slice(0, 160),
-          file.originalname.slice(0, 255),
-          url,
-          file.size,
-          req.user!.id,
-        ],
-      )
+      orderId = row.id
     }
 
-    // 前端 uploadFile() 期望直接拿到一个字符串地址
-    ok(res, url)
+    const ctx: UploadContext = {
+      userId: req.user!.id,
+      storageKind: parseKind(req.body?.kind),
+      orderFileKind: parseOrderFileKind(req.body?.fileKind),
+      orderId,
+    }
+
+    if (!multiMode) {
+      const stored = await persistOneUpload(all[0], ctx)
+      ok(res, stored.url)
+      return
+    }
+
+    // 逐张落库：一张失败不影响其它张，errors 里带上每张自己的 code + message
+    const files: StoredUpload[] = []
+    const errors: { name: string; code: string; message: string }[] = []
+    for (const file of all) {
+      try {
+        files.push(await persistOneUpload(file, ctx))
+      } catch (err) {
+        const e = err as { code?: string; message?: string }
+        errors.push({ name: file.originalname, code: e.code ?? 'UPLOAD_FAILED', message: e.message ?? '上传失败' })
+      }
+    }
+    if (!files.length) {
+      throw new ApiError(400, errors[0]?.message ?? '全部文件上传失败', errors[0]?.code ?? 'UPLOAD_FAILED')
+    }
+    ok(res, { files, errors })
   }),
 )
 

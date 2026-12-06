@@ -47,7 +47,9 @@ export const config = {
 
   upload: {
     dir: str(process.env.UPLOAD_DIR, 'uploads'),
-    maxMb: num(process.env.UPLOAD_MAX_MB, 10),
+    // 真机实测：相机直出 jpg 单张 11–25MB，10MB 上限会把整批上传打成 500。
+    // 30MB 覆盖 iPhone 4800 万像素直出 + 桌面 LrC 导出的原图。
+    maxMb: num(process.env.UPLOAD_MAX_MB, 30),
   },
 
   /**
