@@ -1,5 +1,5 @@
 import { View } from '@tarojs/components'
-import Taro, { useRouter } from '@tarojs/taro'
+import { useRouter } from '@tarojs/taro'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/api'
 import { SelectionWatermark } from '@/components/biz/SelectionWatermark'
@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/Button'
 import { invalidate, useMutation, useQuery } from '@/hooks/useQuery'
 import { toast } from '@/lib/feedback'
 import { back } from '@/lib/navigate'
-import { absoluteUrl } from '@/lib/url'
 import { FEATURES } from '@/shared/features'
 import type { OrderFile } from '@/shared/types'
 
@@ -38,6 +37,8 @@ export default function SelectPhotosPage() {
 
   const [picked, setPicked] = useState<string[]>([])
   const [initialized, setInitialized] = useState(false)
+  /** 页内大图预览（带水印）：不用 Taro.previewImage —— 它没法叠水印，也拦不住长按保存 */
+  const [previewFile, setPreviewFile] = useState<OrderFile | null>(null)
 
   // 首次拿到数据时回填已提交的选择（从详情页再次进来能看到上次选的）
   useEffect(() => {
@@ -70,14 +71,7 @@ export default function SelectPhotosPage() {
   }
 
   function preview(file: OrderFile) {
-    // 大图同样走 absoluteUrl：previewImage 对相对路径/协议相对地址不认
-    const current = absoluteUrl(file.url)
-    const urls = files.map((item) => absoluteUrl(item.url)).filter(Boolean)
-    if (!current) return
-    void Taro.previewImage({ current, urls: urls.length ? urls : [current] }).catch((error) => {
-      console.warn('[select-photos] 打开大图失败', { current, error })
-      toast.error('大图打不开，可能是图片地址无法访问')
-    })
+    setPreviewFile(file)
   }
 
   async function finish() {
@@ -196,6 +190,38 @@ export default function SelectPhotosPage() {
           </>
         )
       ) : null}
+
+      {previewFile ? <SelectPhotoPreview file={previewFile} onClose={() => setPreviewFile(null)} /> : null}
     </PageShell>
+  )
+}
+
+/**
+ * 选图页大图预览：全屏 view + 水印 + 关闭按钮。
+ * 不用 Taro.previewImage —— 系统预览层没法叠水印，也挡不住长按保存。
+ */
+function SelectPhotoPreview({ file, onClose }: { file: OrderFile; onClose: () => void }) {
+  return (
+    <View className="fixed inset-0 z-50 flex flex-col bg-black" style={{ zIndex: 100 }}>
+      <View className="flex flex-row items-center justify-between gap-3 px-4 pb-2 pt-4">
+        <View className="min-w-0 flex-1">
+          <View className="truncate text-[12px] font-medium text-white/85">{file.fileName}</View>
+          <View className="mt-1 text-[11px] text-white/55">预览图带水印，不提供保存</View>
+        </View>
+        <View
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15"
+          onClick={onClose}
+        >
+          <View className="i-mdi-close text-[16px] text-white" />
+        </View>
+      </View>
+      <View className="relative flex-1 overflow-hidden" onClick={onClose}>
+        <RemoteImage className="absolute inset-0" src={file.url} mode="aspectFit" fallbackText="大图加载失败" />
+        {FEATURES.selectionWatermark ? <SelectionWatermark variant="overlay" /> : null}
+      </View>
+      <View className="px-4 pb-6 pt-2 text-center text-[11px] text-white/55">
+        点空白处关闭 · 水印图仅供选片，不要保存
+      </View>
+    </View>
   )
 }
