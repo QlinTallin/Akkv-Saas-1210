@@ -1265,8 +1265,12 @@ adminRouter.delete(
     )
     if (!row) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
     await exec('DELETE FROM order_files WHERE id = ?', [row.id])
+    // 默认只删记录、保留底层文件：同一个对象可能被别的订单/参考资料/插件引用，
+    // 历史上就因为复用了 URL 而误删过用户的真图（2026-12-06）。
+    // 真要清盘时显式带 ?purge=1。
+    const purge = String(req.query.purge ?? '') === '1'
     const key = keyFromUrl(row.url)
-    if (key) await storage().remove(key).catch(() => undefined)
+    if (purge && key) await storage().remove(key).catch(() => undefined)
     // bug3：删掉的正是当前交付链接（orders.download_url）指向的文件时，必须把链接一起清掉。
     // 真机：商家先传 final 生成 download_url，再删掉该文件，url 残留 → 客户选图阶段就看到取件链接。
     if (order.download_url && order.download_url === row.url) {
