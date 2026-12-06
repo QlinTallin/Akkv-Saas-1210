@@ -22,6 +22,7 @@ import { copyText, toast } from '@/lib/feedback'
 import { runOrderAction } from '@/lib/order-actions'
 import { getMessageReadAt, latestMessageAt, markMessagesRead } from '@/lib/order-messages'
 import { go, routes } from '@/lib/navigate'
+import { isHttpUrl, loadHttpImageTempPath } from '@/lib/image'
 import { absoluteUrl } from '@/lib/url'
 import { formatDate, formatDateTime, formatMessageTime, formatMoney } from '@/shared/format'
 import { FEATURES } from '@/shared/features'
@@ -31,6 +32,30 @@ import type { Order } from '@/shared/types'
 
 /** 订单相关接口在"会话不完整"时返回的错误码：统一转成登录/绑定引导，不显示后端原文 */
 const LOGIN_CODES = ['UNAUTHORIZED', 'TOKEN_EXPIRED', 'USER_NOT_FOUND', 'LOGIN_REQUIRED']
+
+/**
+ * 试修图大图预览。
+ * 微信新基础库同样禁止 previewImage 打开 http 地址（缩略图已走 downloadFile 临时文件，
+ * 大图也得走同一条链路），所以先统一转成本地临时文件再 previewImage。
+ */
+async function previewRetouchImages(images: string[] | undefined, currentUrl: string): Promise<void> {
+  const all = (images ?? []).map((item) => absoluteUrl(item)).filter(Boolean)
+  const target = absoluteUrl(currentUrl)
+  try {
+    const localUrls = await Promise.all(
+      all.map((item) => (process.env.TARO_ENV === 'weapp' && isHttpUrl(item) ? loadHttpImageTempPath(item) : item)),
+    )
+    if (localUrls.length === 0) return
+    const index = all.indexOf(target)
+    await Taro.previewImage({
+      current: localUrls[index >= 0 ? index : 0],
+      urls: localUrls,
+    })
+  } catch (error) {
+    console.warn('[order-pay] 预览试修图失败', { current: target, error })
+    toast.error('大图打不开，可能是图片地址无法访问')
+  }
+}
 
 /**
  * 订单详情 + 支付
@@ -388,15 +413,7 @@ export default function OrderPayPage() {
                       src={url}
                       fallbackText="试修图加载失败"
                       onClick={() => {
-                        const current = absoluteUrl(url)
-                        const urls = (order.retouchImages ?? []).map((item) => absoluteUrl(item)).filter(Boolean)
-                        void Taro.previewImage({
-                          current,
-                          urls: urls.length > 0 ? urls : [current],
-                        }).catch((error: unknown) => {
-                          console.warn('[order-pay] 预览试修图失败', { current, error })
-                          toast.error('大图打不开，可能是图片地址无法访问')
-                        })
+                        void previewRetouchImages(order.retouchImages, url)
                       }}
                     />
                   </View>

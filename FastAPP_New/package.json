@@ -13,6 +13,7 @@
     "build": "taro build --type weapp",
     "dev:h5": "taro build --type h5 --watch",
     "build:h5": "taro build --type h5",
+    "test:url": "node --test tests/",
     "typecheck": "tsc --noEmit"
   },
   "browserslist": [
