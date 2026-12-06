@@ -128,4 +128,9 @@ export const STORAGE_KEYS = {
   /** 游客去绑手机号前暂存的预约草稿（见 lib/booking-draft.ts） */
   bookingDraft: 'fastapp_booking_draft',
   privacyAccepted: 'fastapp_privacy_accepted',
+  /**
+   * 订单留言"已读到哪一条"：实际 key 是 `qtna.msgread.<orderId>`。
+   * 存的是最新已读消息的 createdAt（服务端时间），不用本地 Date.now()，避免手机时钟偏了漏红点。
+   */
+  msgReadPrefix: 'qtna.msgread.',
 } as const

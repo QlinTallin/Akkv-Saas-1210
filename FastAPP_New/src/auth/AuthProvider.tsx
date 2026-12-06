@@ -3,6 +3,7 @@ import type { PropsWithChildren } from 'react'
 import Taro from '@tarojs/taro'
 import { api } from '@/api'
 import { clearToken, getToken, setToken } from '@/api/http'
+import { invalidate } from '@/hooks/useQuery'
 import { STORAGE_KEYS } from '@/shared/constants'
 import type { AuthResult, User } from '@/shared/types'
 
@@ -41,11 +42,20 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [ready, setReady] = useState(false)
 
   const apply = useCallback((result: AuthResult): User => {
+    // 换账号（游客→微信、账号 A→B）时上一账号的订单缓存必须作废，否则会短暂显示别人的订单
+    invalidate()
     setToken(result.token)
     setTokenState(result.token)
     Taro.setStorageSync(STORAGE_KEYS.user, result.user)
     setUser(result.user)
     return result.user
+  }, [])
+
+  /** 清 token + 用户 + 所有查询缓存：退出登录 / 登录过期都走这里 */
+  const resetClientState = useCallback(() => {
+    invalidate()
+    setTokenState('')
+    setUser(undefined)
   }, [])
 
   const refresh = useCallback(async () => {
@@ -56,10 +66,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setUser(me)
     } catch {
       clearToken()
-      setTokenState('')
-      setUser(undefined)
+      resetClientState()
     }
-  }, [])
+  }, [resetClientState])
 
   useEffect(() => {
     let alive = true
@@ -74,14 +83,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const onExpired = () => {
-      setTokenState('')
-      setUser(undefined)
+      // 401 之后缓存里的订单/详情也属于失效会话，一并清掉
+      clearToken()
+      resetClientState()
     }
     Taro.eventCenter.on('auth:expired', onExpired)
     return () => {
       Taro.eventCenter.off('auth:expired', onExpired)
     }
-  }, [])
+  }, [resetClientState])
 
   const loginWithWechat = useCallback(async () => {
     const { code } = await Taro.login()
@@ -104,9 +114,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const logout = useCallback(() => {
     clearToken()
-    setTokenState('')
-    setUser(undefined)
-  }, [])
+    resetClientState()
+  }, [resetClientState])
 
   const value = useMemo<AuthValue>(
     () => ({

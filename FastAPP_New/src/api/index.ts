@@ -5,6 +5,7 @@ import type {
   CreateOrderInput,
   DayDetail,
   Order,
+  OrderMessage,
   OrderStatus,
   PayParams,
   Photo,
@@ -72,6 +73,10 @@ export const api = {
   /** 客户申请改期：note 进 order_messages（sender customer），订单标记 promise_change_at */
   requestPromiseChange: (id: string, note: string) =>
     request<Order>('POST', EP.orderRequestChange(id), { data: { note } }),
+
+  /** 客户给工作室留言（小程序「与工作室沟通」），后端按订单当前状态自动归 stage */
+  sendOrderMessage: (id: string, body: string) =>
+    request<OrderMessage>('POST', EP.orderMessages(id), { data: { body } }),
 
   bindPhone: (phone: string) => request<User>('POST', EP.bindPhone, { data: { phone } }),
 

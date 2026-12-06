@@ -13,6 +13,14 @@ import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
 import { bookSlot, releaseSlot } from '../services/schedule'
 import { buildPayParams, createJsapiPrepay, isWxpayConfigured } from '../lib/wxpay'
 import { sendOrderCreatedMail } from '../lib/mail'
+import {
+  assertCustomerOwnsOrder,
+  customerMessageSchema,
+  messageStageOf,
+  toCustomerMessage,
+  toCustomerMessages,
+  type CustomerMessageView,
+} from '../lib/orderMessages'
 
 export const ordersRouter = Router()
 
@@ -24,6 +32,29 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+}
+
+/** 客户视角的单条订单留言（只查客户需要的三列，created_by 等内部字段不外泄） */
+async function messagesOfOrder(orderId: string): Promise<CustomerMessageView[]> {
+  const rows = await query<{ sender: string; body: string; created_at: string }>(
+    'SELECT sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at ASC, id ASC',
+    [orderId],
+  )
+  return toCustomerMessages(rows)
+}
+
+/** 订单列表一次取回所有单的留言（避免 N+1），给小程序算"有 N 条新回复"红点 */
+async function messagesOfOrders(orderIds: string[]): Promise<Map<string, CustomerMessageView[]>> {
+  const map = new Map<string, CustomerMessageView[]>()
+  for (const id of orderIds) map.set(id, [])
+  if (!orderIds.length) return map
+  const rows = await query<{ order_id: string; sender: string; body: string; created_at: string }>(
+    `SELECT order_id, sender, body, created_at FROM order_messages
+     WHERE order_id IN (${orderIds.map(() => '?').join(',')}) ORDER BY created_at ASC, id ASC`,
+    orderIds,
+  )
+  for (const row of rows) map.get(row.order_id)?.push(toCustomerMessage(row))
+  return map
 }
 
 /** 工作室「客户约定」：交期默认天数从这里取（套系没单独配时回落到这里） */
@@ -65,8 +96,14 @@ ordersRouter.get(
     }
     sql += ' ORDER BY created_at DESC LIMIT 100'
     const rows = await query<OrderRow>(sql, params)
-    // deadlineState 是派生值（不落库）：列表和详情用同一套算法
-    ok(res, rows.map((row) => withDeadline(mapOrder(row))))
+    // deadlineState 是派生值（不落库）：列表和详情用同一套算法；
+    // messages 给小程序算"有 N 条新回复"红点（客户视角只有 sender/body/createdAt）
+    const orders = rows.map((row) => withDeadline(mapOrder(row)))
+    const messages = await messagesOfOrders(orders.map((order) => order.id))
+    ok(
+      res,
+      orders.map((order) => ({ ...order, messages: messages.get(order.id) ?? [] })),
+    )
   }),
 )
 
@@ -83,7 +120,48 @@ ordersRouter.get(
     if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
       throw ApiError.forbidden('无权查看这个订单', 'NOT_ORDER_OWNER')
     }
-    ok(res, withDeadline(mapOrder(order)))
+    ok(res, { ...withDeadline(mapOrder(order)), messages: await messagesOfOrder(order.id) })
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders/:id/messages —— 客户给工作室留言（小程序「与工作室沟通」）
+//
+// 后台的 /api/admin/orders/:id/messages 是工作室视角；这条是客户视角：
+//   - 只能发给自己的单（别人的单一律 403，不区分"不存在"，避免探测单号）；
+//   - stage 由服务端按订单当前状态映射，不让前端传；
+//   - 返回客户视角消息（sender/body/createdAt），并写一条 order_logs 供后台时间线。
+// ------------------------------------------------------------
+ordersRouter.post(
+  '/:id/messages',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const { body } = customerMessageSchema.parse(req.body ?? {})
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertCustomerOwnsOrder(order.user_id, req.user!)
+    const stage = messageStageOf(order.status)
+    const messageId = newId()
+    await tx(async (conn) => {
+      await conn.query(
+        'INSERT INTO order_messages (id, order_id, stage, sender, body, created_by) VALUES (?,?,?,?,?,?)',
+        [messageId, id, stage, 'customer', body, req.user!.id],
+      )
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+        newId(),
+        id,
+        'customer_message',
+        req.user!.id,
+        JSON.stringify({ stage }),
+      ])
+    })
+    const row = await one<{ sender: string; body: string; created_at: string }>(
+      'SELECT sender, body, created_at FROM order_messages WHERE id = ?',
+      [messageId],
+    )
+    ok(res, toCustomerMessage(row ?? { sender: 'customer', body, created_at: '' }))
   }),
 )
 
@@ -447,14 +525,6 @@ ordersRouter.post(
 // 客户觉得日期不合适可以 request-change：写一条 order_messages + promise_change_at，
 // 商家改期后 accepted_at 会清空（那条规则在 admin 路由里），客户重新确认。
 // ------------------------------------------------------------
-
-/** 订单状态 → order_messages.stage，客户申请改期时按当前阶段归类 */
-function messageStageOf(status: string): 'brief' | 'prepare' | 'shoot' | 'retouch' | 'deliver' | 'after' {
-  if (status === 'pending_deposit') return 'brief'
-  if (status === 'waiting_shoot' || status === 'copying' || status === 'copied' || status === 'selecting') return 'shoot'
-  if (status === 'retouch_review' || status === 'pending_balance') return 'retouch'
-  return 'deliver'
-}
 
 ordersRouter.post(
   '/:id/accept-promise',

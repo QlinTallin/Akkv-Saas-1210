@@ -1,4 +1,6 @@
 import { View } from '@tarojs/components'
+import { useDidShow } from '@tarojs/taro'
+import { useRef } from 'react'
 import { api } from '@/api'
 import { OrderCard } from '@/components/biz/OrderCard'
 import { PageShell } from '@/components/layout/PageShell'
@@ -27,6 +29,17 @@ export default function ContactPage() {
   const { data: site } = useQuery('site', () => api.site())
   const orders = useQuery('orders', () => api.orders(), { enabled: Boolean(user) })
   const list = orders.data ?? []
+  const needBind = Boolean(user) && (orders.errorCode === 'LOGIN_REQUIRED' || !user?.phone)
+
+  // 从详情页返回时重新拉订单：刚在详情页看过消息，列表要刷新才能消掉红点
+  const firstShow = useRef(true)
+  useDidShow(() => {
+    if (firstShow.current) {
+      firstShow.current = false
+      return
+    }
+    if (user) void orders.reload()
+  })
 
   const login = async () => {
     try {
@@ -70,31 +83,57 @@ export default function ContactPage() {
           ) : null}
         </View>
 
-        {user ? (
-          <View className="flex flex-col gap-3">
-            <View className="flex flex-row items-center justify-between px-1">
-              <View className="text-[18px] font-bold text-foreground">我的订单</View>
-              {list.length > 0 ? (
-                <View className="text-[13px] text-primary" onClick={() => go(routes.orders)}>
-                  全部 {list.length} 单
-                </View>
-              ) : null}
+        <View className="flex flex-col gap-3">
+          <View className="flex flex-row items-center justify-between px-1">
+            <View className="text-[18px] font-bold text-foreground">我的订单</View>
+            {user && !needBind && list.length > 0 ? (
+              <View className="text-[13px] text-primary" onClick={() => go(routes.orders)}>
+                全部 {list.length} 单
+              </View>
+            ) : null}
+          </View>
+          {!user ? (
+            <View className="neu-card flex flex-col items-center gap-3 p-6">
+              <View className="i-mdi-account-lock-outline text-[28px] text-muted-foreground/50" />
+              <View className="text-[14px] text-muted-foreground">登录后查看你的订单</View>
+              <Button size="sm" variant="primary" onClick={login}>
+                微信登录
+              </Button>
             </View>
-            {list.length === 0 ? (
-              <View className="neu-card flex flex-col items-center gap-3 p-6">
-                <View className="i-mdi-calendar-blank-outline text-[28px] text-muted-foreground/50" />
-                <View className="text-[14px] text-muted-foreground">还没有订单，挑一个套系吧</View>
-                <Button size="sm" variant="primary" onClick={() => goTab(routes.booking)}>
-                  去预约
+          ) : needBind ? (
+            <View className="neu-card flex flex-col items-center gap-3 p-6">
+              <View className="i-mdi-cellphone-key text-[28px] text-muted-foreground/50" />
+              <View className="text-[14px] text-muted-foreground">绑定手机号后，订单和工作室回复才会跟到你的账号上</View>
+              <View className="flex flex-row gap-2">
+                <Button size="sm" variant="primary" onClick={() => go(routes.loginBind)}>
+                  绑定手机号
+                </Button>
+                <Button size="sm" variant="ghost" onClick={logout}>
+                  换账号
                 </Button>
               </View>
-            ) : (
-              list.slice(0, 3).map((order) => (
-                <OrderCard key={order.id} order={order} onClick={() => go(routes.orderPay(order.id))} />
-              ))
-            )}
-          </View>
-        ) : null}
+            </View>
+          ) : orders.error ? (
+            <View className="neu-card flex flex-col items-center gap-3 p-6">
+              <View className="text-center text-[13px] text-muted-foreground">{orders.error}</View>
+              <Button size="sm" onClick={() => void orders.reload()}>
+                重试
+              </Button>
+            </View>
+          ) : list.length === 0 ? (
+            <View className="neu-card flex flex-col items-center gap-3 p-6">
+              <View className="i-mdi-calendar-blank-outline text-[28px] text-muted-foreground/50" />
+              <View className="text-[14px] text-muted-foreground">当前账号没有订单，挑一个套系吧</View>
+              <Button size="sm" variant="primary" onClick={() => goTab(routes.booking)}>
+                去预约
+              </Button>
+            </View>
+          ) : (
+            list.slice(0, 3).map((order) => (
+              <OrderCard key={order.id} order={order} onClick={() => go(routes.orderPay(order.id))} />
+            ))
+          )}
+        </View>
 
         <View className="neu-card overflow-hidden">
           {MENUS.map((menu, index) => (

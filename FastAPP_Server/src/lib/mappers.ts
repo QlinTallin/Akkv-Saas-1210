@@ -8,6 +8,7 @@
  * 这里只做「改名 + 类型收拾」，不做业务计算（金额、状态在别处）。
  */
 import { asBool, asJson, asNumber } from '../db'
+import type { CustomerMessageView } from './orderMessages'
 
 // ---------------------------------------------------------------- packages
 
@@ -269,6 +270,11 @@ export interface ApiOrder {
   promisedAt?: string
   acceptedAt?: string
   promiseChangeAt?: string
+  /**
+   * 订单留言（客户视角）。列表/详情由路由层填充，不在 mapOrder 里查库；
+   * 后台 full 接口仍返回完整 messages（含 stage/sender 等）。
+   */
+  messages?: CustomerMessageView[]
   createdAt: string
   updatedAt: string
 }

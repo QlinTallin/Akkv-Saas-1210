@@ -128,6 +128,23 @@ export const formatDate = formatDateCN
 /** '2026-11-28' → '2026年11月28日'；带时间的字符串原样返回日期部分 */
 export const formatDateTime = formatDateFullCN
 
+/**
+ * 订单留言时间：服务端 DATETIME(3) 字符串 → 聊天气泡旁的短时间。
+ * '2026-12-06 17:15:04.123' → '今天 17:15' / '昨天 09:02' / '12-06 17:15' / 跨年则带年份。
+ * 不用 relative 秒数：订单沟通的节奏是小时/天级，精确到分钟就够。
+ */
+export function formatMessageTime(value: string): string {
+  const text = String(value ?? '')
+  const datePart = text.slice(0, 10)
+  const timePart = text.slice(11, 16)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart) || !/^\d{2}:\d{2}$/.test(timePart)) return text
+  const today = todayStr()
+  if (datePart === today) return `今天 ${timePart}`
+  if (datePart === addDays(today, -1)) return `昨天 ${timePart}`
+  const [, m, d] = datePart.split('-')
+  return datePart.slice(0, 4) === today.slice(0, 4) ? `${m}-${d} ${timePart}` : `${datePart} ${timePart}`
+}
+
 export function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }

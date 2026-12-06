@@ -220,6 +220,16 @@ export interface CouponCode {
 
 export type DeadlineState = 'none' | 'promised' | 'accepted' | 'overdue' | 'change_requested'
 
+/**
+ * 订单留言 —— 客户与工作室的沟通。
+ * 客户视角只会有 sender/body/createdAt 三个字段（后端按此裁剪，见 orderMessages.ts）。
+ */
+export interface OrderMessage {
+  sender: 'customer' | 'studio'
+  body: string
+  createdAt: string
+}
+
 export interface Order {
   id: string
   orderNo: string
@@ -273,6 +283,11 @@ export interface Order {
   promiseChangeAt?: string | null
   /** 后端算好的派生状态，前端只展示 */
   deadlineState?: DeadlineState
+  /**
+   * 订单留言（客户视角）。列表与详情接口都会带上：
+   * 列表用来算"有 N 条新回复"红点，详情页用来渲染聊天记录。
+   */
+  messages?: OrderMessage[]
 }
 
 export interface OrderDelivery {
