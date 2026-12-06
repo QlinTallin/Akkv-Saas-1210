@@ -30,7 +30,9 @@ export async function runOrderAction(action: OrderAction, order: Order): Promise
         toast.error('工作室还没给出下载链接，出片后会更新到这张订单')
         return order
       }
-      copyText(order.downloadUrl, '链接已复制')
+      await copyText(order.downloadUrl, '链接已复制', {
+        fallbackTip: '微信不允许写入剪贴板，请长按订单里的链接手动复制',
+      })
       return order
     case 'cancel':
       if (

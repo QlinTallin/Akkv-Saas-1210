@@ -1,13 +1,17 @@
-import { Image, View } from '@tarojs/components'
+import { View } from '@tarojs/components'
 import Taro, { useRouter } from '@tarojs/taro'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/api'
+import { SelectionWatermark } from '@/components/biz/SelectionWatermark'
+import { RemoteImage } from '@/components/common/RemoteImage'
 import { EmptyState } from '@/components/common/States'
 import { PageShell } from '@/components/layout/PageShell'
 import { Button } from '@/components/ui/Button'
 import { invalidate, useMutation, useQuery } from '@/hooks/useQuery'
 import { toast } from '@/lib/feedback'
 import { back } from '@/lib/navigate'
+import { absoluteUrl } from '@/lib/url'
+import { FEATURES } from '@/shared/features'
 import type { OrderFile } from '@/shared/types'
 
 /**
@@ -66,7 +70,14 @@ export default function SelectPhotosPage() {
   }
 
   function preview(file: OrderFile) {
-    Taro.previewImage({ current: file.url, urls: files.map((item) => item.url) })
+    // 大图同样走 absoluteUrl：previewImage 对相对路径/协议相对地址不认
+    const current = absoluteUrl(file.url)
+    const urls = files.map((item) => absoluteUrl(item.url)).filter(Boolean)
+    if (!current) return
+    void Taro.previewImage({ current, urls: urls.length ? urls : [current] }).catch((error) => {
+      console.warn('[select-photos] 打开大图失败', { current, error })
+      toast.error('大图打不开，可能是图片地址无法访问')
+    })
   }
 
   async function finish() {
@@ -128,35 +139,37 @@ export default function SelectPhotosPage() {
                       className="relative overflow-hidden rounded-xl bg-border/40"
                       style={{ width: 'calc((100% - 16px) / 3)' }}
                       onClick={() => toggle(file.fileName)}
-                      onLongPress={() => preview(file)}
                     >
                       <View style={{ paddingBottom: '100%' }} />
-                      <Image
-                        className="absolute inset-0 h-full w-full"
+                      {/* 缩略图统一走 RemoteImage：固定正方形 + aspectFill + 失败占位/重载 */}
+                      <RemoteImage
+                        className="absolute inset-0"
                         src={file.url}
-                        mode="aspectFill"
-                        lazyLoad
-                      />
-                      {selected ? <View className="absolute inset-0 bg-black/35" /> : null}
-                      {selected ? (
-                        <View className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary">
-                          <View className="i-mdi-check text-[12px] text-white" />
-                        </View>
-                      ) : null}
-                      {selected ? (
-                        <View className="absolute bottom-1 left-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-black/60 px-1 text-[11px] text-white">
-                          {order}
-                        </View>
-                      ) : null}
-                      <View
-                        className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/40"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          preview(file)
-                        }}
+                        fallbackText="待选图加载失败"
+                        onLongPress={() => preview(file)}
                       >
-                        <View className="i-mdi-magnify text-[14px] text-white" />
-                      </View>
+                        {selected ? <View className="absolute inset-0 bg-black/35" /> : null}
+                        {FEATURES.selectionWatermark ? <SelectionWatermark /> : null}
+                        {selected ? (
+                          <View className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-primary">
+                            <View className="i-mdi-check text-[12px] text-white" />
+                          </View>
+                        ) : null}
+                        {selected ? (
+                          <View className="absolute bottom-1 left-1 z-10 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-black/60 px-1 text-[11px] text-white">
+                            {order}
+                          </View>
+                        ) : null}
+                        <View
+                          className="absolute bottom-1 right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/40"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            preview(file)
+                          }}
+                        >
+                          <View className="i-mdi-magnify text-[14px] text-white" />
+                        </View>
+                      </RemoteImage>
                     </View>
                   )
                 })}

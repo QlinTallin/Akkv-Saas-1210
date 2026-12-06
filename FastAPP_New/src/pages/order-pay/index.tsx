@@ -1,10 +1,11 @@
-import { Image, View } from '@tarojs/components'
+import { Text, View } from '@tarojs/components'
 import Taro, { useDidShow, useRouter } from '@tarojs/taro'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api'
 import { USE_MOCK } from '@/api/http'
 import { PageShell } from '@/components/layout/PageShell'
 import { EmptyState } from '@/components/common/States'
+import { RemoteImage } from '@/components/common/RemoteImage'
 import { OrderReferences } from '@/components/biz/OrderReferences'
 import { OrderStagePanel } from '@/components/biz/OrderStagePanel'
 import { OrderStatusCard } from '@/components/biz/OrderStatusCard'
@@ -21,7 +22,9 @@ import { copyText, toast } from '@/lib/feedback'
 import { runOrderAction } from '@/lib/order-actions'
 import { getMessageReadAt, latestMessageAt, markMessagesRead } from '@/lib/order-messages'
 import { go, routes } from '@/lib/navigate'
+import { absoluteUrl } from '@/lib/url'
 import { formatDate, formatDateTime, formatMessageTime, formatMoney } from '@/shared/format'
+import { FEATURES } from '@/shared/features'
 import { ACTION_META, actionsFor } from '@/shared/order-status'
 import type { OrderAction } from '@/shared/order-status'
 import type { Order } from '@/shared/types'
@@ -106,6 +109,8 @@ export default function OrderPayPage() {
   // 打开详情页 = 看到工作室的最新回复：推进已读游标并作废列表缓存，返回时红点消失
   useEffect(() => {
     if (!order) return
+    // 第一阶段客户侧不展示「与工作室沟通」，红点/已读也就不用管
+    if (!FEATURES.customerChat) return
     if (latestMessageAt(order.messages) > getMessageReadAt(order.id)) {
       markMessagesRead(order)
       invalidate('orders')
@@ -261,56 +266,63 @@ export default function OrderPayPage() {
             {order.note ? <InfoRow label="拍摄想法" value={order.note} /> : null}
           </FormSection>
 
-          {/* 与工作室沟通：客户侧唯一入口。消息靠右/靠左区分身份，样式参考桌面端订单详情 */}
-          <FormSection
-            title="与工作室沟通"
-            subtitle="档期、地点、修图想法都可以直接问，工作室回复会显示在这里"
-            extra={messages.length > 0 ? <Badge tone="muted">{messages.length} 条</Badge> : null}
-          >
-            <View className="flex flex-col gap-3">
-              {messages.length === 0 ? (
-                <View className="rounded-xl bg-background/60 px-3 py-3 text-center text-[12px] leading-relaxed text-muted-foreground">
-                  还没有聊过。发送后工作室会在后台看到并回复，回复会同步到这张订单。
-                </View>
-              ) : (
-                messages.map((message, index) => (
-                  <View
-                    key={`${message.createdAt}-${index}`}
-                    className={`flex flex-col ${message.sender === 'customer' ? 'items-end' : 'items-start'}`}
-                  >
-                    <View
-                      className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed ${
-                        message.sender === 'customer' ? 'bg-primary text-white' : 'bg-border/40 text-foreground'
-                      }`}
-                    >
-                      {message.body}
-                    </View>
-                    <View className="mt-1 text-[10px] text-muted-foreground">{formatMessageTime(message.createdAt)}</View>
-                  </View>
-                ))
-              )}
-              <Field
-                value={draft}
-                onChange={setDraft}
-                multiline
-                maxlength={1000}
-                placeholder="例如：12-24 那天几点到合适？修图想保留一点胶片颗粒感"
-                hint={`${draft.trim().length}/1000`}
-              />
-              <Button
-                variant="primary"
-                block
-                loading={sendMessage.submitting}
-                disabled={!draft.trim()}
-                onClick={() => void submitMessage()}
+          {/* 与工作室沟通 + 拍摄参考：第一阶段客户侧先整体关掉（FEATURES.customerChat）。
+              真机反馈「点拍摄参考不会唤起图片上传」，且客户现阶段没必要和工作室沟通；
+              代码保留不删，要恢复把 shared/features.ts 的开关改回 true 即可。商家侧不受影响。 */}
+          {FEATURES.customerChat ? (
+            <>
+              {/* 与工作室沟通：客户侧唯一入口。消息靠右/靠左区分身份，样式参考桌面端订单详情 */}
+              <FormSection
+                title="与工作室沟通"
+                subtitle="档期、地点、修图想法都可以直接问，工作室回复会显示在这里"
+                extra={messages.length > 0 ? <Badge tone="muted">{messages.length} 条</Badge> : null}
               >
-                发送给工作室
-              </Button>
-            </View>
-          </FormSection>
+                <View className="flex flex-col gap-3">
+                  {messages.length === 0 ? (
+                    <View className="rounded-xl bg-background/60 px-3 py-3 text-center text-[12px] leading-relaxed text-muted-foreground">
+                      还没有聊过。发送后工作室会在后台看到并回复，回复会同步到这张订单。
+                    </View>
+                  ) : (
+                    messages.map((message, index) => (
+                      <View
+                        key={`${message.createdAt}-${index}`}
+                        className={`flex flex-col ${message.sender === 'customer' ? 'items-end' : 'items-start'}`}
+                      >
+                        <View
+                          className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed ${
+                            message.sender === 'customer' ? 'bg-primary text-white' : 'bg-border/40 text-foreground'
+                          }`}
+                        >
+                          {message.body}
+                        </View>
+                        <View className="mt-1 text-[10px] text-muted-foreground">{formatMessageTime(message.createdAt)}</View>
+                      </View>
+                    ))
+                  )}
+                  <Field
+                    value={draft}
+                    onChange={setDraft}
+                    multiline
+                    maxlength={1000}
+                    placeholder="例如：12-24 那天几点到合适？修图想保留一点胶片颗粒感"
+                    hint={`${draft.trim().length}/1000`}
+                  />
+                  <Button
+                    variant="primary"
+                    block
+                    loading={sendMessage.submitting}
+                    disabled={!draft.trim()}
+                    onClick={() => void submitMessage()}
+                  >
+                    发送给工作室
+                  </Button>
+                </View>
+              </FormSection>
 
-          {/* 拍摄参考：客户传参考图 + 想拍的东西，工作室也能回；后端未上线时降级提示 */}
-          <OrderReferences orderId={order.id} />
+              {/* 拍摄参考：客户传参考图 + 想拍的东西，工作室也能回；后端未上线时降级提示 */}
+              <OrderReferences orderId={order.id} />
+            </>
+          ) : null}
 
           {/* 交期承诺：工作室确认日期 → 客户点确认；双方都点了才算"说好" */}
           <FormSection
@@ -370,12 +382,23 @@ export default function OrderPayPage() {
             <FormSection title="试修图" subtitle="点开看大图，确认后进入尾款">
               <View className="flex flex-row gap-2">
                 {order.retouchImages.map((url) => (
-                  <View
-                    key={url}
-                    className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-border/40"
-                    onClick={() => Taro.previewImage({ current: url, urls: order.retouchImages ?? [] })}
-                  >
-                    <Image className="h-full w-full" src={url} mode="aspectFill" lazyLoad />
+                  <View key={url} className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-border/40">
+                    <RemoteImage
+                      className="h-full w-full"
+                      src={url}
+                      fallbackText="试修图加载失败"
+                      onClick={() => {
+                        const current = absoluteUrl(url)
+                        const urls = (order.retouchImages ?? []).map((item) => absoluteUrl(item)).filter(Boolean)
+                        void Taro.previewImage({
+                          current,
+                          urls: urls.length > 0 ? urls : [current],
+                        }).catch((error: unknown) => {
+                          console.warn('[order-pay] 预览试修图失败', { current, error })
+                          toast.error('大图打不开，可能是图片地址无法访问')
+                        })
+                      }}
+                    />
                   </View>
                 ))}
               </View>
@@ -384,8 +407,27 @@ export default function OrderPayPage() {
 
           {order.downloadUrl ? (
             <FormSection title="成片下载" subtitle="链接 30 天有效，建议转存网盘">
-              <View className="break-all text-[12px] text-primary" onClick={() => copyText(order.downloadUrl ?? '')}>
-                {order.downloadUrl}
+              {/* 微信小程序里 setClipboardData 可能被安全策略拒绝，所以链接做成可选中的文本兜底 */}
+              <View className="rounded-xl bg-background/60 px-3 py-3">
+                <View className="break-all text-[12px] leading-relaxed text-primary">
+                  <Text selectable userSelect style={{ userSelect: 'text' }}>
+                    {order.downloadUrl}
+                  </Text>
+                </View>
+                <View className="mt-2 text-[11px] text-muted-foreground">长按上面的链接可全选复制</View>
+              </View>
+              <View className="mt-2 flex flex-row">
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() =>
+                    void copyText(order.downloadUrl ?? '', '链接已复制', {
+                      fallbackTip: '微信不允许写入剪贴板，请长按上面的链接手动复制',
+                    })
+                  }
+                >
+                  复制链接
+                </Button>
               </View>
             </FormSection>
           ) : null}

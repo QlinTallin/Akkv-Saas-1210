@@ -39,6 +39,27 @@ export async function confirm(options: ConfirmOptions): Promise<boolean> {
   return Boolean(res.confirm)
 }
 
-export function copyText(text: string, tip = '已复制'): void {
-  void Taro.setClipboardData({ data: text }).then(() => toast.success(tip))
+export interface CopyTextOptions {
+  /** 写入剪贴板失败时的提示：微信可能按安全策略拒绝 setClipboardData，调用方要给可手动选中的文本兜底 */
+  fallbackTip?: string
+}
+
+/**
+ * 复制文本：成功返回 true；失败返回 false 并提示手动复制。
+ * 注意：不要静默失败——小程序端 setClipboardData 在部分环境会直接 reject。
+ */
+export async function copyText(text: string, tip = '已复制', options: CopyTextOptions = {}): Promise<boolean> {
+  if (!text.trim()) {
+    toast.info('没有可复制的内容')
+    return false
+  }
+  try {
+    await Taro.setClipboardData({ data: text })
+    toast.success(tip)
+    return true
+  } catch (error) {
+    console.warn('[copyText] 写入剪贴板失败，已降级为手动复制提示', error)
+    toast.error(options.fallbackTip ?? '微信不允许自动写入剪贴板，请长按链接手动复制')
+    return false
+  }
 }

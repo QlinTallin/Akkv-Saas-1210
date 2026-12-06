@@ -4,6 +4,7 @@ import { Price } from '@/components/ui/Price'
 import { StatusTag } from '@/components/ui/StatusTag'
 import { unreadStudioCount } from '@/lib/order-messages'
 import { PHOTOGRAPHER_LABEL, SERVICE_TYPE_LABEL } from '@/shared/constants'
+import { FEATURES } from '@/shared/features'
 import { formatDate } from '@/shared/format'
 import type { Order } from '@/shared/types'
 
@@ -19,7 +20,8 @@ export interface OrderCardProps {
 /** 订单卡：客户"我的订单"与后台"订单列表"共用，用 showCustomer 切换信息重点 */
 export function OrderCard({ order, onClick, actions, showCustomer = false }: OrderCardProps) {
   // 工作室回了消息但客户没进详情页看过 → 卡片上给红点（已读数见 lib/order-messages.ts）
-  const unread = showCustomer ? 0 : unreadStudioCount(order)
+  // 第一阶段客户侧不展示「与工作室沟通」，红点也一并关掉
+  const unread = showCustomer || !FEATURES.customerChat ? 0 : unreadStudioCount(order)
   return (
     <View className="neu-card-sm p-4" onClick={() => onClick?.(order)}>
       <View className="flex items-center justify-between">
