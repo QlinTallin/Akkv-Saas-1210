@@ -10,6 +10,7 @@ import { assertTransition, type OrderStatus } from '../lib/order-status'
 import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
 import { bookSlot, releaseSlot } from '../services/schedule'
 import { buildPayParams, createJsapiPrepay, isWxpayConfigured } from '../lib/wxpay'
+import { sendOrderCreatedMail } from '../lib/mail'
 
 export const ordersRouter = Router()
 
@@ -245,6 +246,8 @@ ordersRouter.post(
     })
 
     const created = await loadOrder(orderId)
+    // 新订单邮件通知：异步触发，SMTP 挂了/没配置都不能拖慢客户下单（内部自己吞异常 + 记 mail_skipped）
+    void sendOrderCreatedMail(orderId).catch(() => undefined)
     ok(res, mapOrder(created!))
   }),
 )

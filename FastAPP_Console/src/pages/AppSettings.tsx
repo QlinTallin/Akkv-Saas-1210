@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth'
-import { ApiError, api, getToken, type ParticleMode, type ParticlePrefs, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
+import { ApiError, api, getToken, type MailConfig, type ParticleMode, type ParticlePrefs, type ScheduleTemplate, type Settings, type UserPrefs } from '../api'
 import { Badge, Button, Card, Checkbox, Empty, Field, Segmented, SectionTitle } from '../ui'
 import { useTheme } from '../theme'
 import { clearLocalCache, allPrefs, exportPrefs, getPref, importPrefs, setPref } from '../lib/prefs'
@@ -70,6 +70,7 @@ const SETTINGS_CARD_KEYS = [
   'studio-notice',
   'studio-templates',
   'studio-backup',
+  'studio-mail',
   'me-appearance',
   'me-particle',
   'me-backdrop',
@@ -134,6 +135,24 @@ export default function AppSettings() {
   const [closedDays, setClosedDays] = useState<number[]>([])
   const [notifyRetouch, setNotifyRetouch] = useState(true)
   const [notifyDeliver, setNotifyDeliver] = useState(true)
+
+  // 邮件通知：配置存在后端 settings.mailConfig，密码永远不会回传，只回 hasPass。
+  // 摄影师也能读到状态（enabled / 主机 / 账号），但只有店长能改。
+  const [mail, setMail] = useState<MailConfig | null>(null)
+  const [mailForm, setMailForm] = useState({
+    enabled: false,
+    host: '',
+    port: 465,
+    secure: true,
+    user: '',
+    pass: '',
+    from: '',
+    fromName: '',
+  })
+  const [mailErr, setMailErr] = useState('')
+  const [mailMsg, setMailMsg] = useState('')
+  const [mailBusy, setMailBusy] = useState(false)
+  const [testBusy, setTestBusy] = useState(false)
 
   // 客户约定：影响所有单的两条规则，存在 settings.policies；店长与摄影都能改（后端同样放行）。
   // 保存时把读到的整份 policies 一起带上再覆盖这两键，别的 policies 键不会被冲掉。
@@ -370,6 +389,26 @@ export default function AppSettings() {
       .catch(() => setPrefs(allPrefs()))
   }, [])
 
+  // 读邮件配置：摄影师也能读（用于看状态），密码字段只有 hasPass。
+  useEffect(() => {
+    void api
+      .mailConfig()
+      .then((c) => {
+        setMail(c)
+        setMailForm({
+          enabled: c.enabled,
+          host: c.host,
+          port: c.port,
+          secure: c.secure,
+          user: c.user,
+          pass: '',
+          from: c.from,
+          fromName: c.fromName,
+        })
+      })
+      .catch(() => setMailErr('读不到邮件配置（可能后端还没部署这个接口）'))
+  }, [])
+
   async function saveStudio() {
     setBusy(true)
     setMsg('')
@@ -424,6 +463,54 @@ export default function AppSettings() {
       setClientErr(e instanceof ApiError ? e.message : '保存失败')
     } finally {
       setClientBusy(false)
+    }
+  }
+
+  /** 保存邮件配置：pass 留空 = 保持原密码（后端约定），所以空串照传。 */
+  async function saveMail() {
+    setMailBusy(true)
+    setMailErr('')
+    setMailMsg('')
+    try {
+      const c = await api.saveMailConfig({
+        enabled: mailForm.enabled,
+        host: mailForm.host.trim(),
+        port: Number(mailForm.port) || 465,
+        secure: mailForm.secure,
+        user: mailForm.user.trim(),
+        pass: mailForm.pass,
+        from: mailForm.from.trim(),
+        fromName: mailForm.fromName.trim(),
+      })
+      setMail(c)
+      setMailForm((f) => ({ ...f, pass: '' }))
+      setMailMsg(
+        c.hasPass
+          ? '邮件配置已保存；新订单会按这个配置发给对应摄影师。'
+          : '邮件配置已保存，但还没填密码/授权码，暂时不会发信。',
+      )
+    } catch (e) {
+      setMailErr(e instanceof ApiError ? e.message : '保存失败')
+    } finally {
+      setMailBusy(false)
+    }
+  }
+
+  /** 测试发信：弹窗问收件人，用已保存的配置真发一封（失败带回 SMTP 原始错误）。 */
+  async function testMail() {
+    const to = window.prompt('测试发信：填一个收件邮箱（先保存配置再测）', mail?.from || mail?.user || '')
+    if (!to || !to.trim()) return
+    setTestBusy(true)
+    setMailErr('')
+    setMailMsg('')
+    try {
+      const r = await api.testMailConfig(to.trim())
+      if (r.ok) setMailMsg(`测试邮件已发出：${r.message}`)
+      else setMailErr(`测试失败：${r.message}`)
+    } catch (e) {
+      setMailErr(e instanceof ApiError ? e.message : '测试失败')
+    } finally {
+      setTestBusy(false)
     }
   }
 
@@ -774,6 +861,111 @@ export default function AppSettings() {
             {dataMsg ? <div className="alert ok">{dataMsg}</div> : null}
           </Card>
           </fieldset>
+
+          {/* 邮件通知：放在 fieldset 外，摄影师也能看到当前状态（只读） */}
+          <Card collapsible open={openCards['studio-mail']} onToggle={() => toggleCard('studio-mail')} collapseKey="studio-mail" title="邮件通知" desc="工作室用一个发件邮箱发信；每位摄影师在「员工与权限」里填收件邮箱（手机端「我的」也能自己改），有新订单就发一封过去。">
+            <div className="settings-fields">
+              <div className="settings-check-line">
+                <Checkbox
+                  checked={mailForm.enabled}
+                  disabled={!isOwner}
+                  onChange={(v) => setMailForm((f) => ({ ...f, enabled: v }))}
+                  label="启用邮件通知"
+                  hint="关掉后新订单不发邮件、也不挡下单，只记一条 mail_skipped 日志。"
+                />
+              </div>
+              <Field layout="inline" label="SMTP 主机">
+                <input
+                  className="input"
+                  value={mailForm.host}
+                  disabled={!isOwner}
+                  placeholder="smtp.qq.com"
+                  onChange={(e) => setMailForm((f) => ({ ...f, host: e.target.value }))}
+                />
+              </Field>
+              <Field layout="inline" label="端口" hint="SSL 一般 465；STARTTLS 一般 587。">
+                <input
+                  className="input settings-num"
+                  type="number"
+                  value={String(mailForm.port)}
+                  disabled={!isOwner}
+                  onChange={(e) => setMailForm((f) => ({ ...f, port: Number(e.target.value) }))}
+                />
+              </Field>
+              <div className="settings-check-line">
+                <Checkbox
+                  checked={mailForm.secure}
+                  disabled={!isOwner}
+                  onChange={(v) => setMailForm((f) => ({ ...f, secure: v }))}
+                  label="SSL/TLS 加密"
+                  hint="465 端口一般要开；587 端口一般关（走 STARTTLS）。"
+                />
+              </div>
+              <Field layout="inline" label="SMTP 账号">
+                <input
+                  className="input"
+                  value={mailForm.user}
+                  disabled={!isOwner}
+                  placeholder="studio@example.com"
+                  onChange={(e) => setMailForm((f) => ({ ...f, user: e.target.value }))}
+                />
+              </Field>
+              <Field
+                layout="inline"
+                label="SMTP 密码 / 授权码"
+                hint={mail?.hasPass ? '已保存，留空不修改。' : '还没保存过密码/授权码。'}
+              >
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  value={mailForm.pass}
+                  disabled={!isOwner}
+                  placeholder={mail?.hasPass ? '已保存，留空不修改' : '邮箱授权码（不是登录密码）'}
+                  onChange={(e) => setMailForm((f) => ({ ...f, pass: e.target.value }))}
+                />
+              </Field>
+              <Field layout="inline" label="发件人名称">
+                <input
+                  className="input"
+                  value={mailForm.fromName}
+                  disabled={!isOwner}
+                  placeholder="两小只摄影"
+                  onChange={(e) => setMailForm((f) => ({ ...f, fromName: e.target.value }))}
+                />
+              </Field>
+              <Field layout="inline" label="发件人地址" hint="留空则用 SMTP 账号本身；多数邮箱要求两者一致。">
+                <input
+                  className="input"
+                  value={mailForm.from}
+                  disabled={!isOwner}
+                  placeholder="留空 = 用 SMTP 账号"
+                  onChange={(e) => setMailForm((f) => ({ ...f, from: e.target.value }))}
+                />
+              </Field>
+              {isOwner ? (
+                <div className="settings-inline-actions">
+                  <Button size="md" variant="primary" disabled={mailBusy} onClick={() => void saveMail()}>
+                    {mailBusy ? '保存中…' : '保存邮件配置'}
+                  </Button>
+                  <Button
+                    size="md"
+                    disabled={testBusy || !mail?.hasPass}
+                    onClick={() => void testMail()}
+                  >
+                    {testBusy ? '发送中…' : '测试发信'}
+                  </Button>
+                  <span className="field-hint">测试发信会弹窗问收件人；用的是已保存的配置，所以先保存再测。</span>
+                </div>
+              ) : (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  邮件服务只有店长能配置。你的收件邮箱在「员工与权限」里由店长设置，也可以在手机端「我的 → 我的收件邮箱」自己改。
+                </p>
+              )}
+              {mailErr ? <div className="alert danger">{mailErr}</div> : null}
+              {mailMsg ? <div className="alert ok">{mailMsg}</div> : null}
+            </div>
+          </Card>
           </div>
         </div>
 

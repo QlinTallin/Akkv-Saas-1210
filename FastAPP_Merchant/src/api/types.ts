@@ -44,6 +44,8 @@ export interface Me {
   phone: string
   role: 'admin' | 'photographer' | 'customer'
   photographer?: Photographer
+  /** 收件邮箱：新订单通知发到这里；null/undefined = 没绑 */
+  email?: string | null
 }
 
 export interface AuthResult {
@@ -166,6 +168,16 @@ export interface ScheduleWindow {
   start: string
   end: string
   capacity?: number
+}
+
+/** 排期模板（后端 schedule_templates；2026-12-06 起带 location） */
+export interface ScheduleTemplate {
+  id: string
+  name: string
+  photographer: string | null
+  windows: ScheduleWindow[]
+  location: string | null
+  sort: number
 }
 
 /* ---------- 营销：优惠券（后端 adminCoupons.ts 原样对齐） ---------- */

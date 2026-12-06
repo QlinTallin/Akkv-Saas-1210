@@ -21,6 +21,8 @@ import { adminCouponsRouter } from './routes/adminCoupons'
 import { adminStatsRouter } from './routes/adminStats'
 import { payRouter } from './routes/pay'
 import { miscRouter } from './routes/misc'
+import { meRouter } from './routes/me'
+import { adminMailRouter } from './routes/adminMail'
 import { platformRouter } from './routes/platform'
 import { requireAuth, requireMerchant } from './auth'
 import { permByPath } from './lib/permGuard'
@@ -96,6 +98,8 @@ app.use('/api/orders', ordersRouter)
 app.use('/api/admin', requireAuth, requireMerchant, permByPath)
 app.use('/api/admin/backup', backupRouter)
 app.use('/api/admin/staff', staffRouter)
+// 邮件通知配置：桌面上配 SMTP 发件邮箱，新订单邮件用它发（见 src/lib/mail.ts）
+app.use('/api/admin/mail-config', adminMailRouter)
 app.use('/api/admin/schedule-templates', adminTemplatesRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/admin/coupons', adminCouponsRouter)
@@ -105,6 +109,7 @@ app.use('/api/admin', adminPrefsRouter)
 app.use('/api/admin/content', adminContentRouter)
 app.use('/api/admin/stats', adminStatsRouter)
 app.use('/api/pay', payRouter)
+app.use('/api/me', meRouter)
 app.use('/api', bindPhoneRouter)
 app.use('/api', miscRouter)
 

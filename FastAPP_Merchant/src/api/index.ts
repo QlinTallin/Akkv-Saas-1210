@@ -19,6 +19,7 @@ import type {
   Photo,
   Photographer,
   ScheduleDay,
+  ScheduleTemplate,
   ScheduleWindow,
   ServiceType,
 } from './types'
@@ -43,6 +44,10 @@ export const api = {
     request<AuthResult>('POST', EP.auth.phoneLogin, { data: { phone, code }, auth: false }),
 
   me: () => request<Me>('GET', EP.auth.me),
+
+  /** 本人绑定/修改自己的收件邮箱；空字符串 = 清空 */
+  updateMyEmail: (email: string) =>
+    request<{ email: string | null }>('PUT', EP.meEmail, { data: { email } }),
 
   health: () => request<{ ok: boolean; time: string }>('GET', EP.health, { auth: false }),
 
@@ -128,6 +133,39 @@ export const api = {
     request<{ ok: boolean; kind: ServiceType | null }>('PATCH', EP.admin.scheduleDayKind(date), {
       data: { photographer, kind },
     }),
+
+  /**
+   * 当天地点（场照日专用，如"国家会展中心"）。
+   * 2026-12-06：模板套用/手改都走这里，直接落库 schedule_days.location，而不是只回填界面。
+   * 后端 PATCH /api/admin/schedule-days/:date 现在 kind 与 location 都可单独传。
+   */
+  setScheduleDayLocation: (date: string, photographer: Photographer, location: string | null) =>
+    request<{ ok: boolean; location: string | null }>('PATCH', EP.admin.scheduleDayKind(date), {
+      data: { photographer, location },
+    }),
+
+  // ---- 排期模板（带地点） ----
+  scheduleTemplates: () => request<ScheduleTemplate[]>('GET', EP.admin.scheduleTemplates),
+
+  createScheduleTemplate: (input: {
+    name: string
+    photographer?: Photographer | null
+    location?: string | null
+    windows: ScheduleWindow[]
+  }) => request<ScheduleTemplate>('POST', EP.admin.scheduleTemplates, { data: input }),
+
+  updateScheduleTemplate: (
+    id: string,
+    patch: {
+      name?: string
+      photographer?: Photographer | null
+      location?: string | null
+      windows?: ScheduleWindow[]
+    },
+  ) => request<ScheduleTemplate>('PATCH', EP.admin.scheduleTemplate(id), { data: patch }),
+
+  deleteScheduleTemplate: (id: string) =>
+    request<{ ok: boolean }>('DELETE', EP.admin.scheduleTemplate(id)),
 
   adminSettings: () =>
     request<{

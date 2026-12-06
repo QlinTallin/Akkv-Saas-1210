@@ -26,6 +26,7 @@ import { keyFromUrl, storage } from '../storage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
 import { manualOrderValues } from '../lib/manualOrder'
+import { sendOrderCreatedMail } from '../lib/mail'
 import { POLICY_KEYS, POLICY_LABELS, POLICY_LIMITS, toPolicyInt } from '../lib/policies'
 
 async function loadPaymentRule(): Promise<DepositRule> {
@@ -571,7 +572,10 @@ adminRouter.put(
 
 const DAY_KIND_BODY = z.object({
   photographer: z.enum(['qinglin', 'xiaqi']),
-  kind: z.enum(['zhengpian', 'changzhao']).nullable(),
+  /** 日型；不传 = 这次只改地点，不动日型（安卓端「场照日地点」单独保存用） */
+  kind: z.enum(['zhengpian', 'changzhao']).nullable().optional(),
+  /** 2026-12-06：场照日地点（漫展场馆等）。传 null 清空，不传不动。 */
+  location: z.string().trim().max(128).nullable().optional(),
 })
 
 adminRouter.patch(
@@ -584,17 +588,32 @@ adminRouter.patch(
     if (actor.role !== 'admin' && actor.photographer !== b.photographer) {
       throw ApiError.forbidden('只能改自己的排期', 'NOT_YOUR_SCHEDULE')
     }
+    if (b.kind === undefined && b.location === undefined) {
+      throw ApiError.badRequest('kind 或 location 至少传一个', 'NOTHING_TO_UPDATE')
+    }
 
-    // UPSERT：当天还没有行就建一条（status 默认 open），已有行只改 kind。
-    // kind 传 null 是合法值（未指定），所以不能写 COALESCE。
+    // UPSERT：当天还没有行就建一条（status 默认 open），已有行只改传进来的列。
+    // kind 传 null 是合法值（未指定），所以不能写 COALESCE；location 也一样。
+    const cols = ['id', 'date', 'photographer', 'status']
+    const vals: unknown[] = [newId(), date, b.photographer, 'open']
+    const updates: string[] = []
+    if (b.kind !== undefined) {
+      cols.push('kind')
+      vals.push(b.kind)
+      updates.push('kind = VALUES(kind)')
+    }
+    if (b.location !== undefined) {
+      cols.push('location')
+      vals.push(b.location || null)
+      updates.push('location = VALUES(location)')
+    }
     await exec(
-      `INSERT INTO schedule_days (id, date, photographer, status, kind)
-       VALUES (?,?,?,'open',?)
-       ON DUPLICATE KEY UPDATE kind = VALUES(kind)`,
-      [newId(), date, b.photographer, b.kind],
+      `INSERT INTO schedule_days (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(',')})
+       ON DUPLICATE KEY UPDATE ${updates.join(', ')}`,
+      vals,
     )
 
-    ok(res, { ok: true, date, photographer: b.photographer, kind: b.kind })
+    ok(res, { ok: true, date, photographer: b.photographer, kind: b.kind ?? null, location: b.location ?? null })
   }),
 )
 
@@ -830,6 +849,8 @@ adminRouter.post(
     })
 
     const row = await one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [orderId])
+    // 后台（含补录）建单同样通知摄影师：异步，不阻塞保存；没配 SMTP 只落 mail_skipped
+    void sendOrderCreatedMail(orderId).catch(() => undefined)
     ok(res, row ? mapOrder(row) : { id: orderId })
   }),
 )

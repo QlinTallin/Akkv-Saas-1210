@@ -6,6 +6,49 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : '出错了'
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+/**
+ * 一行账号的「收件邮箱」输入。
+ * 用 key="{id}:{email}" 在保存后重新挂载，避免父级 load() 完还留着旧草稿。
+ */
+function EmailEditor({
+  staff,
+  busy,
+  onSave,
+}: {
+  staff: StaffMember
+  busy: boolean
+  onSave: (email: string) => void
+}) {
+  const [value, setValue] = useState(staff.email ?? '')
+  const saved = staff.email ?? ''
+  const trimmed = value.trim()
+  const invalid = trimmed !== '' && !EMAIL_RE.test(trimmed)
+  return (
+    <label className="field" style={{ marginTop: 10, maxWidth: 380 }}>
+      <span className="field-label">收件邮箱（新订单通知发到这里；留空 = 不发邮件）</span>
+      <div className="row-8" style={{ marginTop: 6 }}>
+        <input
+          className="input"
+          type="email"
+          value={value}
+          disabled={busy}
+          placeholder="name@example.com"
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <Button
+          disabled={busy || invalid || trimmed === saved}
+          onClick={() => onSave(trimmed)}
+        >
+          保存邮箱
+        </Button>
+      </div>
+      {invalid ? <span className="field-hint">邮箱格式不对，检查一下 @ 和点号。</span> : null}
+    </label>
+  )
+}
+
 /**
  * 员工与权限。
  *
@@ -139,6 +182,7 @@ export default function Staff() {
                         <small>
                           {s.phone}
                           {s.photographer ? ` · 绑定 ${s.photographer}` : ''}
+                          {s.email ? ` · 邮箱 ${s.email}` : ' · 未设收件邮箱'}
                           {s.lastLoginAt ? ` · 上次登录 ${s.lastLoginAt.slice(5, 16).replace('T', ' ')}` : ' · 从未登录'}
                         </small>
                       </span>
@@ -183,6 +227,13 @@ export default function Staff() {
                             ))}
                           </select>
                         </label>
+
+                        <EmailEditor
+                          key={`${s.id}:${s.email ?? ''}`}
+                          staff={s}
+                          busy={busy}
+                          onSave={(email) => void run(() => api.setStaffEmail(s.id, email), email ? '收件邮箱已保存' : '已清空收件邮箱')}
+                        />
 
                         <div className="row" style={{ marginTop: 10 }}>
                           <Button

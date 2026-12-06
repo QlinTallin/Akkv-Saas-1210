@@ -23,6 +23,8 @@ interface UserRow {
   photographer: string | null
   is_guest: number
   disabled: number
+  /** 收件邮箱：摄影师用来收新订单通知（桌面端设置页/手机端「我的收件邮箱」维护） */
+  email: string | null
 }
 
 function toUser(r: UserRow) {
@@ -33,6 +35,7 @@ function toUser(r: UserRow) {
     role: r.role,
     ...(r.photographer ? { photographer: r.photographer } : {}),
     ...(r.phone ? { phone: r.phone } : {}),
+    ...(r.email ? { email: r.email } : {}),
     ...(r.is_guest ? { isGuest: true } : {}),
   }
 }
@@ -50,7 +53,7 @@ function toAuth(user: UserRow) {
 
 async function findById(id: string): Promise<UserRow | null> {
   return one<UserRow>(
-    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE id = ? LIMIT 1',
+    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE id = ? LIMIT 1',
     [id],
   )
 }
@@ -100,7 +103,7 @@ authRouter.post(
     }
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE openid = ? LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE openid = ? LIMIT 1',
       [openid],
     )
     if (!user) {
@@ -181,7 +184,7 @@ authRouter.post(
     await exec('DELETE FROM phone_codes WHERE phone = ?', [phone])
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
       [phone],
     )
     if (!user) {

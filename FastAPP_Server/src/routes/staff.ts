@@ -11,6 +11,7 @@ import { exec, one, query } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId } from '../lib/id'
 import { forgetPerms } from '../lib/permGuard'
+import { EMAIL_RE } from '../lib/mail'
 import { PERMISSIONS, ROLE_DEFAULTS, labelOf, normalizePerms, type Permission } from '../lib/perms'
 
 export const staffRouter = Router()
@@ -26,6 +27,7 @@ interface StaffRow {
   photographer: string | null
   permissions: unknown
   disabled: number
+  email: string | null
   last_login_at: string | null
   created_at: string
 }
@@ -40,6 +42,8 @@ function mapStaff(r: StaffRow) {
     photographer: r.photographer,
     permissions: normalizePerms(r.permissions, r.role),
     disabled: Boolean(r.disabled),
+    // 收件邮箱：新订单通知邮件的收件人（桌面端员工页可改，手机端本人也能改）
+    email: r.email ?? null,
     lastLoginAt: r.last_login_at,
     createdAt: r.created_at,
   }
@@ -50,7 +54,7 @@ staffRouter.get(
   '/',
   h(async (_req, res) => {
     const rows = await query<StaffRow>(
-      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, last_login_at, created_at
+      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, email, last_login_at, created_at
          FROM users WHERE role IN ('admin','photographer') ORDER BY role = 'admin' DESC, created_at`,
     )
     ok(res, {
@@ -91,7 +95,7 @@ staffRouter.post(
       [id, body.name, body.phone, body.role, body.title ?? null, body.photographer ?? null, JSON.stringify(perms)],
     )
     const row = await one<StaffRow>(
-      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, last_login_at, created_at FROM users WHERE id = ?`,
+      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, email, last_login_at, created_at FROM users WHERE id = ?`,
       [id],
     )
     ok(res, mapStaff(row!))
@@ -113,7 +117,7 @@ staffRouter.patch(
   h(async (req, res) => {
     const body = PATCH.parse(req.body)
     const target = await one<StaffRow>(
-      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, last_login_at, created_at FROM users WHERE id = ?`,
+      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, email, last_login_at, created_at FROM users WHERE id = ?`,
       [req.params.id],
     )
     if (!target) throw ApiError.notFound('没有这个账号', 'NO_STAFF')
@@ -144,7 +148,52 @@ staffRouter.patch(
     )
     forgetPerms(target.id)
     const row = await one<StaffRow>(
-      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, last_login_at, created_at FROM users WHERE id = ?`,
+      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, email, last_login_at, created_at FROM users WHERE id = ?`,
+      [target.id],
+    )
+    ok(res, mapStaff(row!))
+  }),
+)
+
+/**
+ * POST /api/admin/staff/:id/email { email } → 店长代改某账号的收件邮箱。
+ *
+ * 摄影师本人改自己走手机端 PUT /api/me/email；两条路写同一个 users.email，
+ * 新订单通知邮件按「该单摄影师的 email」找收件人（见 src/lib/mail.ts）。
+ * 传空字符串 = 清空绑定。同一邮箱只允许一个未停用的商家账号占用。
+ */
+const EMAIL_BODY = z.object({
+  email: z
+    .string()
+    .trim()
+    .max(160, '邮箱太长')
+    .refine((v) => v === '' || EMAIL_RE.test(v), '邮箱格式不正确'),
+})
+
+staffRouter.post(
+  '/:id/email',
+  h(async (req, res) => {
+    const { email } = EMAIL_BODY.parse(req.body ?? {})
+    const target = await one<{ id: string; role: string }>(
+      'SELECT id, role FROM users WHERE id = ? LIMIT 1',
+      [req.params.id],
+    )
+    if (!target) throw ApiError.notFound('没有这个账号', 'NO_STAFF')
+    if (target.role !== 'admin' && target.role !== 'photographer') {
+      throw ApiError.badRequest('只有员工账号能绑定收件邮箱', 'NOT_STAFF')
+    }
+    if (email) {
+      const dup = await one<{ id: string }>(
+        `SELECT id FROM users
+          WHERE email = ? AND id <> ? AND disabled = 0 AND role IN ('admin','photographer')
+          LIMIT 1`,
+        [email, target.id],
+      )
+      if (dup) throw ApiError.conflict('这个邮箱已经绑在另一个账号上了', 'EMAIL_TAKEN')
+    }
+    await exec('UPDATE users SET email = ? WHERE id = ?', [email || null, target.id])
+    const row = await one<StaffRow>(
+      `SELECT id, nickname AS name, phone, role, title, photographer, permissions, disabled, email, last_login_at, created_at FROM users WHERE id = ?`,
       [target.id],
     )
     ok(res, mapStaff(row!))

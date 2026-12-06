@@ -57,7 +57,7 @@ const AREA: Array<[RegExp, string]> = [
   [/^\/(schedules|schedule-day|schedule-days|schedule-templates|windows)/, 'schedule'],
   [/^\/equipment/, 'device'],
   [/^\/coupons/, 'coupon'],
-  [/^\/(content|photos|studio|comic-cons|prefs|settings)/, 'content'],
+  [/^\/(content|photos|studio|comic-cons|prefs|settings|mail-config)/, 'content'],
   [/^\/stats/, 'finance'],
   [/^\/staff/, 'staff'],
 ]

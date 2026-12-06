@@ -8,6 +8,8 @@ export const EP = {
     phoneLogin: '/api/auth/phone-login',
     me: '/api/auth/me',
   },
+  /** 本人改自己的收件邮箱（新订单通知地址） */
+  meEmail: '/api/me/email',
   site: '/api/site',
   health: '/api/site/health',
   schedules: '/api/schedules',
@@ -31,6 +33,8 @@ export const EP = {
     windows: '/api/admin/windows',
     scheduleDay: '/api/admin/schedule-day',
     scheduleDayKind: (date: string) => `/api/admin/schedule-days/${date}`,
+    scheduleTemplates: '/api/admin/schedule-templates',
+    scheduleTemplate: (id: string) => `/api/admin/schedule-templates/${id}`,
     settings: '/api/admin/settings',
     coupons: '/api/admin/coupons',
     coupon: (id: string) => `/api/admin/coupons/${id}`,

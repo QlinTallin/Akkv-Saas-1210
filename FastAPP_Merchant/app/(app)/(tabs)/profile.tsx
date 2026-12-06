@@ -2,9 +2,9 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useAuth } from '@/auth/AuthProvider'
 import { Button } from '@/components/ui/Button'
-import { Card, Inset } from '@/components/ui/Card'
+import { Card } from '@/components/ui/Card'
 import { Icon } from '@/components/ui/Icon'
-import { Hint, InfoRow, PageHeader, SectionTitle } from '@/components/ui/Section'
+import { InfoRow, PageHeader, SectionTitle } from '@/components/ui/Section'
 import { Screen } from '@/components/ui/Screen'
 import { ACCENT_LIST } from '@/theme/accent'
 import { c, r, s } from '@/theme/tokens'
@@ -68,7 +68,6 @@ export default function ProfileScreen() {
 
       <SectionTitle title="外观主题" action={<Text style={styles.sectionHint}>强调色即时生效</Text>} />
       <Card style={{ gap: s.md }}>
-        <Hint>强调色会应用到按钮、角标与底部导航，下次打开还记得。</Hint>
         <View style={styles.swatchRow}>
           {ACCENT_LIST.map((item) => {
             const active = item.key === accentKey
@@ -92,7 +91,12 @@ export default function ProfileScreen() {
       <Card style={styles.menuCard}>
         <InfoRow icon="hard-drive" label="我的设备" hint="公共设备库与我的器材" onPress={() => router.push('/(app)/profile/equipment')} />
         <InfoRow icon="key" label="账号安全" hint="修改用户名 / 修改密码" onPress={() => router.push('/(app)/profile/security')} />
-        <InfoRow icon="mail" label="绑定邮箱" hint="通过邮件验证码绑定" onPress={() => router.push('/(app)/profile/email-bind')} />
+        <InfoRow
+          icon="mail"
+          label="我的收件邮箱"
+          hint={user?.email ? `新订单通知发到 ${user.email}` : '未绑定 · 点这里填写，新订单会发邮件通知你'}
+          onPress={() => router.push('/(app)/profile/email-bind')}
+        />
         {isAdmin ? (
           <InfoRow
             icon="settings"
@@ -114,10 +118,6 @@ export default function ProfileScreen() {
           onPress={() => router.push('/(app)/profile/client-terms')}
         />
       </Card>
-
-      <Inset>
-        <Text style={styles.meta}>头像与昵称由管理员在桌面端维护；手机号可在登录页更换账号。</Text>
-      </Inset>
 
       {isStaff ? (
         <Button
@@ -158,7 +158,6 @@ const styles = StyleSheet.create({
   kvLabel: { fontSize: 10, color: c.muted },
   kvValue: { fontSize: 12, color: c.ink2, fontWeight: '600' },
   role: { fontSize: 12, color: c.ink2 },
-  meta: { fontSize: 12, color: c.muted, lineHeight: 18 },
   sectionHint: { fontSize: 11, color: c.muted },
   swatchRow: { flexDirection: 'row', gap: s.sm },
   swatch: {

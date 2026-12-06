@@ -307,6 +307,24 @@ const apiBase = {
 
   adminSettings: () => request<Settings>('GET', '/api/admin/settings'),
 
+  /** 邮件通知（SMTP）配置：摄影师可读状态（读不到密码），店长可改 */
+  mailConfig: () => request<MailConfig>('GET', '/api/admin/mail-config'),
+
+  saveMailConfig: (body: {
+    enabled: boolean
+    host: string
+    port: number
+    secure: boolean
+    user: string
+    /** 空字符串 = 保持原有密码不变 */
+    pass: string
+    from: string
+    fromName: string
+  }) => request<MailConfig>('PUT', '/api/admin/mail-config', { body }),
+
+  testMailConfig: (to: string) =>
+    request<MailTestResult>('POST', '/api/admin/mail-config/test', { body: { to } }),
+
   saveSettings: (patch: Partial<Settings>) =>
     pingContent(request<Settings>('PUT', ep('/api/admin/settings'), { body: patch })),
 
@@ -348,6 +366,24 @@ export interface Settings {
   } | null
   payment: { depositRate: number; minDepositCents: number; onlineEnabled: boolean } | null
   policies: Record<string, string> | null
+}
+
+/** 工作室发件邮箱（SMTP）配置：后端 settings 里的 mailConfig。pass 永不回传，只看 hasPass。 */
+export interface MailConfig {
+  enabled: boolean
+  host: string
+  port: number
+  secure: boolean
+  user: string
+  from: string
+  fromName: string
+  hasPass: boolean
+}
+
+export interface MailTestResult {
+  ok: boolean
+  message: string
+  code?: string
 }
 
 // ---------- 优惠券 / 内容 / 统计（第二批接口） ----------
@@ -464,6 +500,8 @@ export interface StaffMember {
   photographer: string | null
   permissions: string[]
   disabled: boolean
+  /** 收件邮箱：新订单通知发到这里（手机端也可自行绑定） */
+  email: string | null
   lastLoginAt: string | null
   createdAt: string
 }
@@ -793,6 +831,13 @@ const adminBatch = {
 
   updateStaff: (id: string, body: { name?: string; title?: string | null; role?: 'admin' | 'photographer'; photographer?: string | null; permissions?: string[]; disabled?: boolean }) =>
     request<StaffMember>('PATCH', `/api/admin/staff/${id}`, { body }),
+
+  /** 店长给某个账号设置收件邮箱（空字符串 = 清空） */
+  setStaffEmail: (id: string, email: string) =>
+    request<StaffMember>('POST', `/api/admin/staff/${id}/email`, { body: { email } }),
+
+  /** 本人绑定/修改自己的收件邮箱（手机端「我的收件邮箱」也走这个） */
+  updateMyEmail: (email: string) => request<{ email: string | null }>('PUT', '/api/me/email', { body: { email } }),
 
   scheduleTemplates: () => request<ScheduleTemplate[]>('GET', '/api/admin/schedule-templates'),
 
