@@ -601,7 +601,8 @@ export default function OrderDetail() {
     settle: ['pending_balance', 'delivered'].includes(status),
     files: status === 'selecting',
     retouch: status === 'retouch_review',
-    copy: ['copying', 'copied'].includes(status),
+    // 拷贝完成后选图入口自动打开，拷贝作业卡继续留在页面上显示「已自动开放选图」
+    copy: ['copying', 'copied', 'selecting'].includes(status),
     plan: ['pending_deposit', 'waiting_shoot'].includes(status),
   }
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
@@ -772,16 +773,6 @@ export default function OrderDetail() {
     }
   }
 
-  /** 试修图传完还要把状态推进到「试修待确认」，否则客户看不到进度 */
-  async function notifyRetouch() {
-    const urls = finalFiles.map((f) => f.url).filter(Boolean)
-    if (!urls.length) {
-      setMsg('先在「试修 / 终稿」里上传图，再通知客户')
-      return
-    }
-    await run('upload_retouch', { images: urls })
-  }
-
   async function doExport() {
     setBusy(true)
     try {
@@ -841,146 +832,10 @@ export default function OrderDetail() {
   const paid = o.paidAmount
   const due = o.totalAmount - o.paidAmount
 
-  return (
-    <div className="detail-page">
-      <div className="detail-head">
-        <div>
-          <Link to="/orders" className="muted-sm">
-            ← 订单管理
-          </Link>
-          <h1>
-            {o.orderNo}
-            <Badge tone={meta.tone}>{meta.label}</Badge>
-          </h1>
-          <p className="muted-sm">
-            {o.contactName} · {o.packageName} · {o.scheduledDate} {o.slotStart}–{o.slotEnd} ·{' '}
-            {o.photographer === 'qinglin' ? '青麟' : '夏七'}
-          </p>
-        </div>
-        <div className="detail-head-actions">
-          <Button onClick={() => void doExport()} disabled={busy}>
-            导出打包
-          </Button>
-          <Button variant="primary" onClick={() => void doFinalize()} disabled={busy || status === 'delivered'}>
-            完单
-          </Button>
-        </div>
-      </div>
-
-      {msg ? <div className="alert">{msg}</div> : null}
-
-      <div className={wideStage ? 'widgets widgets-wide' : 'widgets'}>
-        <div className="widgets-main">
-          {/* 1. 流程 */}
-          <Widget
-            title="交付流程"
-            hint="每一步只做一件事，做完点一次，状态就往前走一格"
-            right={<span className="muted-sm">{paid >= o.totalAmount ? '款已清' : `待收 ${yuan(due)}`}</span>}
-          >
-            <ol className="flow">
-              {FLOW.map((f, i) => (
-                <li
-                  key={f.key}
-                  className={
-                    status === 'cancelled'
-                      ? 'flow-step'
-                      : i < stepIndex
-                        ? 'flow-step done'
-                        : i === stepIndex
-                          ? 'flow-step now'
-                          : 'flow-step'
-                  }
-                >
-                  <i>{i + 1}</i>
-                  <span>{f.label}</span>
-                </li>
-              ))}
-            </ol>
-
-            <div className="flow-actions">
-              {status === 'pending_deposit' ? (
-                <Button variant="primary" disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'deposit' })}>
-                  收到定金 → 定档
-                </Button>
-              ) : null}
-
-              {status === 'waiting_shoot' ? (
-                /**
-                 * 「拍摄完成 → 待拷贝」只能由现场拍摄的人在手机端确认（2026-12-06 用户要求）：
-                 * 桌面端不再提供按钮，后端也对非移动来源返回 403 MOBILE_ONLY。
-                 * 补录历史单走后端 admin + force，不在界面上开口子。
-                 */
-                <span className="muted-sm">
-                  拍摄完成请在<b>手机端</b>确认（现场拍照的人点）——工作台不再代点，避免人还在现场、电脑先把单子推到待拷贝。
-                </span>
-              ) : null}
-
-              {status === 'copying' ? (
-                <>
-                  <input
-                    className="input"
-                    placeholder="摄影电脑上的拷贝目录，例如 D:\\2026\\1201-林同学"
-                    value={folder}
-                    onChange={(e) => setFolder(e.target.value)}
-                  />
-                  <Button variant="primary" disabled={busy || !folder.trim()} onClick={() => void run('copy_done', { folder })}>
-                    绑定文件夹，标记拷贝完成
-                  </Button>
-                </>
-              ) : null}
-
-              {status === 'copied' ? (
-                <>
-                  <Button variant="primary" disabled={busy} onClick={() => void run('open_select')}>
-                    开放客户选图
-                  </Button>
-                  <Button disabled={busy} onClick={() => finalRef.current?.click()}>
-                    跳过选图，直接传试修
-                  </Button>
-                </>
-              ) : null}
-
-              {status === 'selecting' ? (
-                <>
-                  <span className="muted-sm">
-                    选图中（{o.copiedAt ? '已开放' : '刚开放'}）· 客户看到的预览是满屏水印、禁止保存
-                  </span>
-                  <Button disabled={busy} onClick={() => void run('close_select')}>
-                    关闭选图
-                  </Button>
-                  <Button variant="primary" disabled={busy} onClick={() => void notifyRetouch()}>
-                    选完了，上传试修并通知
-                  </Button>
-                </>
-              ) : null}
-
-              {status === 'retouch_review' ? (
-                <>
-                  <Button variant="primary" disabled={busy} onClick={() => void notifyRetouch()}>
-                    通知客户确认试修
-                  </Button>
-                  <Button disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'balance' })}>
-                    线下收到尾款
-                  </Button>
-                </>
-              ) : null}
-
-              {status === 'pending_balance' ? (
-                <Button variant="primary" disabled={busy} onClick={() => void doFinalize()}>
-                  尾款已到，完单
-                </Button>
-              ) : null}
-
-              {status === 'delivered' ? (
-                <span className="muted-sm">已交付。沟通记录已按约定清理，只留交付地址与文件。</span>
-              ) : null}
-
-              {status === 'cancelled' ? <span className="muted-sm">订单已取消。</span> : null}
-            </div>
-          </Widget>
-
-          {/* 1.5 交期：说好的日子，系统盯住 —— 客户确认前 / 超期 / 申请改期都在这里看 */}
-          <Widget
+  /** 交期只占一次位置：定金阶段是主列顶部的一张卡（要确认/改期） */
+  /** 1.5 交期：说好的日子，系统盯住 —— 客户确认前 / 超期 / 申请改期都在这里看（仅定金阶段占主列） */
+  const deadlineCard = (
+    <Widget
             title="交期"
             hint="下单时按「套系值 ?? 工作室默认」自动算好；确认后客户在小程序点「确认接受」，改期会清空客户确认。"
             right={<Badge tone={dlMeta.tone}>{dlMeta.label}</Badge>}
@@ -1041,6 +896,180 @@ export default function OrderDetail() {
                 </Button>
               </div>
             )}
+          </Widget>
+  )
+
+  /** 其余阶段交期退居右栏：一行看截止日，真要改再点「改期」 */
+  const deadlineAside = (
+    <Widget title="交期" right={<Badge tone={dlMeta.tone}>{dlMeta.label}</Badge>}>
+      <div className="deadline-row">
+        <span>
+          选图截止 <b>{fmtMd(o.selectDeadline)}</b>
+        </span>
+        <span>
+          交付截止 <b>{fmtMd(o.deliverDeadline)}</b>
+        </span>
+        {dlLate > 0 ? <span className="deadline-late">已超期 {dlLate} 天</span> : null}
+      </div>
+      {status !== 'cancelled' ? (
+        <div className="flow-actions">
+          <Button size="md" disabled={busy} onClick={() => openPromise()}>
+            改期
+          </Button>
+        </div>
+      ) : null}
+    </Widget>
+  )
+
+  return (
+    <div className="detail-page">
+      <div className="detail-head">
+        <div>
+          <Link to="/orders" className="muted-sm">
+            ← 订单管理
+          </Link>
+          <h1>
+            {o.orderNo}
+            <Badge tone={meta.tone}>{meta.label}</Badge>
+          </h1>
+          <p className="muted-sm">
+            {o.contactName} · {o.packageName} · {o.scheduledDate} {o.slotStart}–{o.slotEnd} ·{' '}
+            {o.photographer === 'qinglin' ? '青麟' : '夏七'}
+          </p>
+        </div>
+        <div className="detail-head-actions">
+          <Button onClick={() => void doExport()} disabled={busy}>
+            导出打包
+          </Button>
+          <Button variant="primary" onClick={() => void doFinalize()} disabled={busy || status === 'delivered'}>
+            完单
+          </Button>
+        </div>
+      </div>
+
+      {msg ? <div className="alert">{msg}</div> : null}
+
+      <div className={wideStage ? 'widgets widgets-wide' : 'widgets'}>
+        <div className="widgets-main">
+          {status === 'pending_deposit' ? deadlineCard : null}
+
+          {/* 1. 流程 */}
+          <Widget
+            title="交付流程"
+            hint="每一步只做一件事，做完点一次，状态就往前走一格"
+            right={<span className="muted-sm">{paid >= o.totalAmount ? '款已清' : `待收 ${yuan(due)}`}</span>}
+          >
+            <ol className="flow">
+              {FLOW.map((f, i) => (
+                <li
+                  key={f.key}
+                  className={
+                    status === 'cancelled'
+                      ? 'flow-step'
+                      : i < stepIndex
+                        ? 'flow-step done'
+                        : i === stepIndex
+                          ? 'flow-step now'
+                          : 'flow-step'
+                  }
+                >
+                  <i>{i + 1}</i>
+                  <span>{f.label}</span>
+                </li>
+              ))}
+            </ol>
+
+            <div className="flow-actions">
+              {status === 'pending_deposit' ? (
+                <Button variant="primary" disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'deposit' })}>
+                  收到定金 → 定档
+                </Button>
+              ) : null}
+
+              {status === 'waiting_shoot' ? (
+                /**
+                 * 「拍摄完成 → 待拷贝」只能由现场拍摄的人在手机端确认（2026-12-06 用户要求）：
+                 * 桌面端不再提供按钮，后端也对非移动来源返回 403 MOBILE_ONLY。
+                 * 补录历史单走后端 admin + force，不在界面上开口子。
+                 */
+                <span className="muted-sm">
+                  拍摄完成请在<b>手机端</b>确认（现场拍照的人点）——工作台不再代点，避免人还在现场、电脑先把单子推到待拷贝。
+                </span>
+              ) : null}
+
+              {status === 'copying' ? (
+                <>
+                  <input
+                    className="input"
+                    placeholder="摄影电脑上的拷贝目录，例如 D:\\2026\\1201-林同学"
+                    value={folder}
+                    onChange={(e) => setFolder(e.target.value)}
+                  />
+                  <Button variant="primary" disabled={busy || !folder.trim()} onClick={() => void run('copy_done', { folder })}>
+                    绑定文件夹，标记拷贝完成
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'copied' ? (
+                <>
+                  <span className="muted-sm">选图入口已关闭 · 客户暂不可选</span>
+                  <Button disabled={busy} onClick={() => void run('open_select')}>
+                    重新开放选图
+                  </Button>
+                  <Button disabled={busy} onClick={() => retouchRef.current?.click()}>
+                    跳过选图，直接上传试修
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'selecting' ? (
+                <>
+                  <span className="muted-sm good">已自动开放选图 · 待客户选片</span>
+                  <Button variant="primary" disabled={busy} onClick={() => retouchRef.current?.click()}>
+                    上传试修图并通知客户
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'retouch_review' ? (
+                <>
+                  <span className="muted-sm good">试修图已上传并通知客户 · 等客户点「确认收图」</span>
+                  <Button disabled={busy} onClick={() => retouchRef.current?.click()}>
+                    重新上传试修图并通知
+                  </Button>
+                  <Button variant="primary" disabled={busy} onClick={() => void run('confirm_offline_payment', { stage: 'balance' })}>
+                    线下收到尾款
+                  </Button>
+                </>
+              ) : null}
+
+              {status === 'pending_balance' ? (
+                <Button variant="primary" disabled={busy} onClick={() => void doFinalize()}>
+                  尾款已到，完单
+                </Button>
+              ) : null}
+
+              {status === 'delivered' ? (
+                <span className="muted-sm">已交付。沟通记录已按约定清理，只留交付地址与文件。</span>
+              ) : null}
+
+              {status === 'cancelled' ? <span className="muted-sm">订单已取消。</span> : null}
+            </div>
+            {/* 试修图上传入口常驻在流程卡里：选图阶段也能直接选图，一次动作完成上传+通知 */}
+            <input
+              id="retouch-upload"
+              ref={retouchRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? [])
+                if (picked.length) void uploadRetouch(picked)
+                e.target.value = ''
+              }}
+            />
           </Widget>
 
           {/* 2. 交付结算：钱 → 时间 → 链接 → 本地备份 → 清单（只在交付相关阶段出现） */}
@@ -1166,11 +1195,8 @@ export default function OrderDetail() {
                 ) : (
                   <Empty title="客户还没选" />
                 )}
-                {status === 'copied' ? (
-                  <Button variant="primary" disabled={busy} onClick={() => void run('open_select')}>
-                    开放选图
-                  </Button>
-                ) : null}
+                {status === 'selecting' ? <span className="muted-sm good">已自动开放选图 · 待客户选片</span> : null}
+                {status === 'copied' ? <span className="muted-sm">选图入口已关闭</span> : null}
               </div>
             </div>
 
@@ -1204,25 +1230,13 @@ export default function OrderDetail() {
           {vis.retouch ? (
             <Widget
               title="试修图"
-              hint="传 3~5 张让客户看；客户点「确认收图」才进下一阶段"
+              hint="上传即通知客户：一次动作完成传图 + 推进「试修待确认」；客户点「确认收图」才进下一阶段"
               right={
                 <Button variant="primary" disabled={busy} onClick={() => retouchRef.current?.click()}>
-                  上传试修图
+                  上传试修图并通知客户
                 </Button>
               }
             >
-              <input
-                ref={retouchRef}
-                type="file"
-                accept="image/*"
-                multiple
-                hidden
-                onChange={(e) => {
-                  const fs = Array.from(e.target.files ?? [])
-                  if (fs.length) void uploadMany('final', fs)
-                  e.target.value = ''
-                }}
-              />
               <div className="shot-grid">
                 {(data?.files ?? [])
                   .filter((f) => f.kind === 'final')
@@ -1235,7 +1249,7 @@ export default function OrderDetail() {
                   ))}
               </div>
               {!(data?.files ?? []).some((f) => f.kind === 'final') ? (
-                <Empty title="还没传试修图" hint="传完点右上「通知客户确认」" />
+                <Empty title="还没传试修图" hint="点右上「上传试修图并通知客户」，传完客户立刻能看" />
               ) : null}
               <div className="settle-row">
                 <span className="muted-sm">客户确认</span>
@@ -1379,6 +1393,27 @@ export default function OrderDetail() {
                 <span className="muted-sm">{o?.copiedAt ? new Date(o.copiedAt).toLocaleString('zh-CN', { hour12: false }) : ''}</span>
               </div>
             </div>
+            {/* 拷贝完成即自动开放选图：这里不再有「开放选图」按钮，只留一句结论 + 手动关/重开的口子 */}
+            {o?.copyFolder && (status === 'selecting' || status === 'copied') ? (
+              <div className="settle-row copy-select-row">
+                <span className="muted-sm">选图入口</span>
+                {status === 'selecting' ? (
+                  <>
+                    <Badge tone="ok">已自动开放选图 · 待客户选片</Badge>
+                    <Button disabled={busy} onClick={() => void run('close_select')}>
+                      关闭选图
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Badge tone="muted">已关闭</Badge>
+                    <Button disabled={busy} onClick={() => void run('open_select')}>
+                      重新开放选图
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
             {!o?.copyFolder ? (
               <>
                 <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'center' }}>
@@ -1553,6 +1588,8 @@ export default function OrderDetail() {
 
 
 
+
+          {status !== 'pending_deposit' ? deadlineAside : null}
 
           <Widget title="操作记录">
             <ul className="log-list">

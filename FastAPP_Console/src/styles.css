@@ -2794,3 +2794,5 @@ body {
 .plan-file-tag { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 8px; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; color: var(--muted); background: var(--surface-2); }
 .plan-file-name { flex: 1 1 auto; min-width: 0; }
 .plan-file-row .icon-btn { flex: 0 0 auto; width: 24px; height: 24px; font-size: 12px; }
+/* 拷贝作业卡里的"选图入口已自动打开"一行 */
+.copy-select-row { align-items: center; }
