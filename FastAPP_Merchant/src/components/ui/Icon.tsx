@@ -26,6 +26,7 @@ import {
   Monitor,
   Moon,
   Package,
+  Pencil,
   Play,
   Plus,
   Receipt,
@@ -89,6 +90,7 @@ export type IconName =
   | 'external'
   | 'close'
   | 'play'
+  | 'edit'
   | 'star'
   | 'ticket'
   | 'map-pin'
@@ -144,6 +146,7 @@ const ICONS: Record<IconName, ComponentType<GlyphProps>> = {
   external: ExternalLink,
   close: X,
   play: Play,
+  edit: Pencil,
   star: Star,
   ticket: Ticket,
   'map-pin': MapPin,

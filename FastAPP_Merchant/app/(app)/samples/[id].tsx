@@ -1,7 +1,11 @@
 import { Image as ExpoImage } from 'expo-image'
+import { useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { api } from '@/api'
+import type { ContentPhoto } from '@/api/types'
+import { useAuth } from '@/auth/AuthProvider'
+import { PhotoEditSheet } from '@/components/biz/PhotoEditSheet'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -15,7 +19,10 @@ import { c, s } from '@/theme/tokens'
 export default function SampleDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
   const q = useQuery('admin:content', () => api.adminContent())
+  const [editing, setEditing] = useState<ContentPhoto | null>(null)
   const photo = (q.data?.photos ?? []).find((p) => p.id === String(id))
 
   if (q.loading && !q.data) return <Screen><Loading /></Screen>
@@ -42,9 +49,10 @@ export default function SampleDetailScreen() {
       </View>
       <ExpoImage source={{ uri: photo.url }} style={styles.image} contentFit="contain" />
       <Card style={{ gap: s.sm }}>
-        <Text style={styles.sub}>分类：{photo.category || '未分类'}</Text>
+        <Text style={styles.sub}>分类：{photo.category || '未分类（分类仅店长可改）'}</Text>
         <Text style={styles.sub}>排序：{photo.sort ?? 0}</Text>
         <Button title={photo.featured ? '取消精选' : '设为精选'} icon="star" variant="primary" block onPress={toggleFeatured} />
+        <Button title="编辑名称 / 分类 / 精选" icon="edit" block onPress={() => setEditing(photo)} />
       </Card>
       <SectionTitle title="操作" />
       <Button
@@ -70,6 +78,15 @@ export default function SampleDetailScreen() {
             },
           ])
         }
+      />
+      <PhotoEditSheet
+        photo={editing}
+        isAdmin={isAdmin}
+        onClose={() => setEditing(null)}
+        onDone={() => {
+          setEditing(null)
+          void q.reload()
+        }}
       />
     </Screen>
   )

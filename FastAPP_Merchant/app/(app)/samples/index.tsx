@@ -1,36 +1,33 @@
 import { Image as ExpoImage } from 'expo-image'
 import { useState } from 'react'
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { api } from '@/api'
 import type { ContentPhoto } from '@/api/types'
+import { useAuth } from '@/auth/AuthProvider'
+import { PhotoEditSheet } from '@/components/biz/PhotoEditSheet'
 import { Button } from '@/components/ui/Button'
 import { Icon } from '@/components/ui/Icon'
-import { PageHeader } from '@/components/ui/Section'
+import { Hint, PageHeader } from '@/components/ui/Section'
 import { Empty, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
-import { invalidate, useMutation, useQuery } from '@/hooks/useQuery'
+import { useQuery } from '@/hooks/useQuery'
 import { c, r, s } from '@/theme/tokens'
 
-/** 原版「例图精选」：两列网格，精选置顶，可删 */
+/**
+ * 「客片精选」：两列网格，精选置顶。
+ * 2026-12-06：点缩略图不再只是跳详情，而是直接弹编辑层（改名称 / 分类（店长）/ 精选 / 删除）；
+ * 长按缩略图才进去看大图详情。摄影师账号也能进这个页面（路由层只要求 isStaff）。
+ */
 export default function SamplesScreen() {
   const router = useRouter()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
   const q = useQuery('admin:content', () => api.adminContent())
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<ContentPhoto | null>(null)
 
   const photos: ContentPhoto[] = [...(q.data?.photos ?? [])]
   photos.sort((x, y) => Number(y.featured ?? 0) - Number(x.featured ?? 0) || (x.sort ?? 0) - (y.sort ?? 0))
-
-  const feature = useMutation((p: ContentPhoto) => api.updateContentPhoto(p.id, { featured: !p.featured }), {
-    invalidates: 'admin:content',
-    onSuccess: () => q.reload(),
-    onError: (m) => Alert.alert('操作没成功', m),
-  })
-  const remove = useMutation((p: ContentPhoto) => api.deletePhoto(p.id), {
-    invalidates: 'admin:content',
-    onSuccess: () => q.reload(),
-    onError: (m) => Alert.alert('删除失败', m),
-  })
 
   return (
     <Screen onRefresh={q.reload} refreshing={q.loading}>
@@ -41,13 +38,19 @@ export default function SamplesScreen() {
         right={<Button title="上传" icon="upload" variant="primary" onPress={() => router.push('/(app)/samples/upload')} />}
       />
       {q.loading && !q.data ? <Loading /> : null}
+      {photos.length ? <Hint>点缩略图改名称 / 精选 / 删除；长按看大图详情。</Hint> : null}
       {!q.loading && photos.length === 0 ? (
         <Empty title="还没有客片" description="上传后可在小程序首页展示" actionTitle="上传客片" onAction={() => router.push('/(app)/samples/upload')} />
       ) : (
         <View style={styles.grid}>
           {photos.map((p) => (
             <View key={p.id} style={styles.cell}>
-              <Pressable onPress={() => router.push(`/(app)/samples/${p.id}`)}>
+              <Pressable
+                onPress={() => setEditing(p)}
+                onLongPress={() => router.push(`/(app)/samples/${p.id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`编辑客片 ${p.title || '未命名'}`}
+              >
                 <View style={styles.cover}>
                   <ExpoImage source={{ uri: p.url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                   {p.featured ? (
@@ -55,33 +58,33 @@ export default function SamplesScreen() {
                       <Text style={styles.featuredText}>精选</Text>
                     </View>
                   ) : null}
+                  <View style={styles.editChip}>
+                    <Icon name="edit" size={11} color={c.white} />
+                    <Text style={styles.editChipText}>编辑</Text>
+                  </View>
                 </View>
               </Pressable>
-              <Text numberOfLines={1} style={styles.cellTitle}>{p.title || '未命名'}</Text>
-              <View style={{ flexDirection: 'row', gap: s.xs }}>
-                <Pressable
-                  style={styles.tinyBtn}
-                  disabled={feature.busy}
-                  onPress={async () => { setBusyId(p.id); await feature.run(p); setBusyId(null) }}
-                >
-                  <Text style={styles.tinyText}>{busyId === p.id ? '…' : p.featured ? '取消精选' : '设为精选'}</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.tinyBtn}
-                  onPress={() =>
-                    Alert.alert('删除这张客片？', '小程序里也会消失', [
-                      { text: '取消', style: 'cancel' },
-                      { text: '删除', style: 'destructive', onPress: () => void remove.run(p) },
-                    ])
-                  }
-                >
-                  <Text style={[styles.tinyText, { color: c.danger }]}>删除</Text>
-                </Pressable>
-              </View>
+              <Text numberOfLines={1} style={styles.cellTitle}>
+                {p.title || '未命名'}
+              </Text>
+              {p.category ? (
+                <Text numberOfLines={1} style={styles.cellCat}>
+                  {p.category}
+                </Text>
+              ) : null}
             </View>
           ))}
         </View>
       )}
+      <PhotoEditSheet
+        photo={editing}
+        isAdmin={isAdmin}
+        onClose={() => setEditing(null)}
+        onDone={() => {
+          setEditing(null)
+          q.reload()
+        }}
+      />
       <View style={{ flexDirection: 'row', gap: s.sm, paddingTop: s.sm }}>
         <Button title="去下发券" icon="ticket" onPress={() => router.push('/(app)/(tabs)/marketing')} />
         <Button title="交付管理" icon="upload" onPress={() => router.push('/(app)/delivery')} />
@@ -95,11 +98,28 @@ const styles = StyleSheet.create({
   cell: { width: '47.5%', gap: 4 },
   cover: { aspectRatio: 3 / 4, borderRadius: r.md, overflow: 'hidden', backgroundColor: c.cardDeep },
   featuredBadge: {
-    position: 'absolute', top: 6, left: 6,
-    backgroundColor: c.ink, paddingHorizontal: 6, paddingVertical: 2, borderRadius: r.sm,
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    backgroundColor: c.ink,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: r.sm,
   },
   featuredText: { fontSize: 10, color: c.white, fontWeight: '700' },
+  editChip: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: r.sm,
+    backgroundColor: 'rgba(17,21,29,0.62)',
+  },
+  editChipText: { fontSize: 10, color: c.white, fontWeight: '700' },
   cellTitle: { fontSize: 12, color: c.ink, fontWeight: '600' },
-  tinyBtn: { paddingHorizontal: 6, paddingVertical: 3, borderRadius: r.sm, backgroundColor: c.cardDeep },
-  tinyText: { fontSize: 11, color: c.ink2 },
+  cellCat: { fontSize: 10, color: c.muted },
 })

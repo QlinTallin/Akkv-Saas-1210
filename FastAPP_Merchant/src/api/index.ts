@@ -7,6 +7,7 @@ import type {
   AuthResult,
   ContentBundle,
   ContentEquipment,
+  ComicMedia,
   ContentPackage,
   Coupon,
   CouponCode,
@@ -247,7 +248,11 @@ export const api = {
   deleteComicCon: (id: string) => request<{ ok: boolean }>('DELETE', EP.admin.comicCon(id)),
 
   addComicMedia: (id: string, input: { url: string; kind: 'poster' | 'banner' }) =>
-    request<{ id: string }>('POST', EP.admin.comicMedia(id), { data: input }),
+    request<{ id: string; media: ComicMedia[] }>('POST', EP.admin.comicMedia(id), { data: input }),
+
+  /** 删除一张漫展宣传图（注意这条路径不带 /content，见 EP.admin.comicMediaItem） */
+  deleteComicMedia: (id: string, mediaId: string) =>
+    request<{ ok: boolean; media: ComicMedia[] }>('DELETE', EP.admin.comicMediaItem(id, mediaId)),
 
   updateContentPhoto: (
     id: string,

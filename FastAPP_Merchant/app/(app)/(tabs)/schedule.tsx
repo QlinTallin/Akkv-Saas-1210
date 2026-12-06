@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router'
 import { api } from '@/api'
 import type { Photographer, ScheduleDay, ScheduleWindow, ServiceType } from '@/api/types'
 import { useAuth } from '@/auth/AuthProvider'
-import { OrderCard } from '@/components/biz/OrderCard'
+import { OrderCard, nameTails } from '@/components/biz/OrderCard'
 import { Button } from '@/components/ui/Button'
 import { Card, Inset } from '@/components/ui/Card'
 import { Icon } from '@/components/ui/Icon'
@@ -78,11 +78,12 @@ export default function ScheduleScreen() {
   const isRest = day?.status === 'rest'
 
   const save = useMutation(
-    async (next: ScheduleWindow[], preset: ServiceType | null) => {
+    async (next: ScheduleWindow[]) => {
       // 注意：PUT /windows 只认 {start,end,capacity}；api.adminWindows 已把 GET 的
       // startTime/endTime 映射成 start/end，这里再 normalize 一次去重排序即可。
+      // 套用模版只写「时段」，绝不在这里改 day.kind：日型只由「正片日/场照日/未指定」
+      // 那组按钮（toggleKind）决定，否则套个模版会把当天的日型一起改掉。
       await api.replaceWindows({ date: selected, photographer, windows: normalizeWindows(next) })
-      if (preset) await api.setScheduleDayKind(selected, photographer, preset)
       return true
     },
     {
@@ -107,8 +108,8 @@ export default function ScheduleScreen() {
     setDraftPreset(null)
   }
 
-  async function persist(next: ScheduleWindow[], preset: ServiceType | null = null) {
-    const done = await save.run(next, preset)
+  async function persist(next: ScheduleWindow[]) {
+    const done = await save.run(next)
     if (done) {
       setDraft(null)
       setDraftPreset(null)
@@ -218,6 +219,8 @@ export default function ScheduleScreen() {
   const allOrders = ordersAllQ.data ?? []
   const dateOrders = ordersDateQ.data ?? []
   const shownOrders = orderScope === 'all' ? allOrders : dateOrders
+  // 同名客户才补手机尾号（周亦然 · 3797），算一次给所有卡片共用
+  const shownTails = useMemo(() => nameTails(shownOrders), [shownOrders])
   const remainHours = day?.remainMin ? Math.round((day.remainMin / 60) * 10) / 10 : null
 
   return (
@@ -413,6 +416,9 @@ export default function ScheduleScreen() {
                 <Text style={styles.templateHint}>10:00-16:30 每半小时共 13 档</Text>
               </Pressable>
             </View>
+            <Hint>
+              套用模版只会把下面的「时段」换掉并等你点「确认」保存，不会改当天日型；日型只由上面「正片日 / 场照日 / 未指定」决定。
+            </Hint>
           </Card>
 
           <SectionTitle
@@ -498,7 +504,7 @@ export default function ScheduleScreen() {
                   icon="check-circle"
                   variant="primary"
                   loading={save.busy}
-                  onPress={() => void persist(windows, draftPreset)}
+                  onPress={() => void persist(windows)}
                 />
               </View>
               <View style={{ flex: 1 }}>
@@ -536,7 +542,12 @@ export default function ScheduleScreen() {
             />
           ) : (
             shownOrders.map((o) => (
-              <OrderCard key={o.id} order={o} onPress={() => router.push(`/(app)/orders/${o.id}`)} />
+              <OrderCard
+                key={o.id}
+                order={o}
+                nameTail={shownTails.get(o.id)}
+                onPress={() => router.push(`/(app)/orders/${o.id}`)}
+              />
             ))
           )}
         </View>

@@ -5,6 +5,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { api } from '@/api'
 import type { AdminCoupon, ComicCon, ContentPackage, ContentPhoto } from '@/api/types'
+import { PhotoEditSheet } from '@/components/biz/PhotoEditSheet'
 import { useAuth } from '@/auth/AuthProvider'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -30,13 +31,22 @@ export default function MarketingScreen() {
   const { user } = useAuth()
   const a = useAccent()
   const router = useRouter()
-  const [tab, setTab] = useState<Tab>('coupons')
+  const isAdmin = user?.role === 'admin'
+  // 摄影师没有 coupon:write：默认落到「例图精选」，保证摄影师也能进客片精选
+  const [tab, setTab] = useState<Tab>(() => (user?.role === 'admin' ? 'coupons' : 'samples'))
 
-  const couponsQ = useQuery('admin:coupons', () => api.adminCoupons())
+  const couponsQ = useQuery('admin:coupons', () => api.adminCoupons(), { enabled: isAdmin })
   const contentQ = useQuery('admin:content', () => api.adminContent())
   const content = contentQ.data
 
-  const isAdmin = user?.role === 'admin'
+  const tabOptions: Array<{ value: Tab; label: string }> = [
+    ...(isAdmin
+      ? [{ value: 'coupons' as Tab, label: `优惠券${couponsQ.data ? ` ${couponsQ.data.length}` : ''}` }]
+      : []),
+    { value: 'samples' as Tab, label: `例图精选${content ? ` ${content.photos.length}` : ''}` },
+    { value: 'comic' as Tab, label: `漫展计划${content ? ` ${content.comicCons.length}` : ''}` },
+    { value: 'prices' as Tab, label: '套餐价格' },
+  ]
 
   return (
     <Screen onRefresh={() => Promise.all([couponsQ.reload(), contentQ.reload()])} refreshing={couponsQ.loading}>
@@ -45,12 +55,7 @@ export default function MarketingScreen() {
         scroll
         value={tab}
         onChange={setTab}
-        options={[
-          { value: 'coupons', label: `优惠券${couponsQ.data ? ` ${couponsQ.data.length}` : ''}` },
-          { value: 'samples', label: `例图精选${content ? ` ${content.photos.length}` : ''}` },
-          { value: 'comic', label: `漫展计划${content ? ` ${content.comicCons.length}` : ''}` },
-          { value: 'prices', label: '套餐价格' },
-        ]}
+        options={tabOptions}
       />
 
       {couponsQ.loading && !couponsQ.data ? <Loading /> : null}
@@ -70,6 +75,7 @@ export default function MarketingScreen() {
       {tab === 'samples' ? (
         <SamplesTab
           photos={content?.photos ?? []}
+          isAdmin={isAdmin}
           onUpload={() => router.push('/(app)/samples/upload')}
           onChanged={() => {
             invalidate('admin:content')
@@ -100,7 +106,6 @@ export default function MarketingScreen() {
       ) : null}
 
       <Hint>营销数据与桌面端共用一套内容库，改动会同步到小程序展示。</Hint>
-      <View style={{ height: s.xs, backgroundColor: a.primarySoft }} />
     </Screen>
   )
 }
@@ -361,23 +366,16 @@ function RedeemSheet({ cp, onClose, onDone }: { cp: AdminCoupon | null; onClose:
 
 function SamplesTab({
   photos,
+  isAdmin,
   onUpload,
   onChanged,
 }: {
   photos: ContentPhoto[]
+  isAdmin: boolean
   onUpload: () => void
   onChanged: () => void
 }) {
-  const feature = useMutation((p: ContentPhoto) => api.updateContentPhoto(p.id, { featured: !p.featured }), {
-    invalidates: 'admin:content',
-    onSuccess: onChanged,
-    onError: (m) => Alert.alert('操作没成功', m),
-  })
-  const remove = useMutation((p: ContentPhoto) => api.deletePhoto(p.id), {
-    invalidates: 'admin:content',
-    onSuccess: onChanged,
-    onError: (m) => Alert.alert('删除失败', m),
-  })
+  const [editing, setEditing] = useState<ContentPhoto | null>(null)
 
   return (
     <View style={{ gap: s.md }}>
@@ -385,40 +383,47 @@ function SamplesTab({
       {photos.length === 0 ? (
         <Empty title="还没有客片" description="上传后可在小程序首页展示，标为精选的会置顶" actionTitle="上传客片" onAction={onUpload} />
       ) : (
-        <View style={styles.grid}>
-          {photos.map((p) => (
-            <View key={p.id} style={styles.cell}>
-              <View style={styles.cover}>
-                <ExpoImage source={{ uri: p.url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                {p.featured ? (
-                  <View style={styles.featuredBadge}>
-                    <Text style={styles.featuredText}>精选</Text>
+        <>
+          <Hint>点缩略图即可改名称、分类（店长）、切换首页精选或删除。</Hint>
+          <View style={styles.grid}>
+            {photos.map((p) => (
+              <View key={p.id} style={styles.cell}>
+                <Pressable onPress={() => setEditing(p)} accessibilityRole="button" accessibilityLabel={`编辑客片 ${p.title || '未命名'}`}>
+                  <View style={styles.cover}>
+                    <ExpoImage source={{ uri: p.url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                    {p.featured ? (
+                      <View style={styles.featuredBadge}>
+                        <Text style={styles.featuredText}>精选</Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.editChip}>
+                      <Icon name="edit" size={11} color={c.white} />
+                      <Text style={styles.editChipText}>编辑</Text>
+                    </View>
                   </View>
+                </Pressable>
+                <Text numberOfLines={1} style={styles.cellTitle}>
+                  {p.title || '未命名'}
+                </Text>
+                {p.category ? (
+                  <Text numberOfLines={1} style={styles.cellCat}>
+                    {p.category}
+                  </Text>
                 ) : null}
               </View>
-              <Text numberOfLines={1} style={styles.cellTitle}>
-                {p.title || '未命名'}
-              </Text>
-              <View style={{ flexDirection: 'row', gap: s.xs }}>
-                <Pressable style={styles.tinyBtn} onPress={() => void feature.run(p)}>
-                  <Text style={styles.tinyText}>{p.featured ? '取消精选' : '设为精选'}</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.tinyBtn}
-                  onPress={() =>
-                    Alert.alert('删除这张客片？', '小程序里也会消失', [
-                      { text: '取消', style: 'cancel' },
-                      { text: '删除', style: 'destructive', onPress: () => void remove.run(p) },
-                    ])
-                  }
-                >
-                  <Text style={[styles.tinyText, { color: c.danger }]}>删除</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        </>
       )}
+      <PhotoEditSheet
+        photo={editing}
+        isAdmin={isAdmin}
+        onClose={() => setEditing(null)}
+        onDone={() => {
+          setEditing(null)
+          onChanged()
+        }}
+      />
     </View>
   )
 }
@@ -427,69 +432,150 @@ function SamplesTab({
 
 function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManage: boolean; onChanged: () => void }) {
   const [editing, setEditing] = useState<ComicCon | 'new' | null>(null)
-  const [uploading, setUploading] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const remove = useMutation((cc: ComicCon) => api.deleteComicCon(cc.id), {
     invalidates: 'admin:content',
     onSuccess: onChanged,
     onError: (m) => Alert.alert('删除失败', m),
   })
 
-  /** 卡片上直接换宣传图：选图 → 上传 → PATCH coverUrl（不用先进编辑弹层） */
-  async function uploadCover(cc: ComicCon) {
+  function needAdmin(): boolean {
+    if (canManage) return false
+    Alert.alert('仅店长可维护漫展', '当前账号是摄影师，能查看但不能新增/修改漫展信息')
+    return true
+  }
+
+  async function pickImage(): Promise<string | null> {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
     if (!perm.granted) {
       Alert.alert('没有相册权限', '去系统设置里允许相册访问')
-      return
+      return null
     }
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 })
-    if (res.canceled || !res.assets[0]) return
-    setUploading(cc.id)
+    if (res.canceled || !res.assets[0]) return null
+    return api.upload(res.assets[0].uri)
+  }
+
+  /** 卡片上直接换封面：选图 → POST /api/upload → PATCH comic-cons {coverUrl} */
+  async function uploadCover(cc: ComicCon) {
+    if (needAdmin()) return
+    setBusyId(cc.id)
     try {
-      const url = await api.upload(res.assets[0].uri)
+      const url = await pickImage()
+      if (!url) return
       await api.updateComicCon(cc.id, { coverUrl: url })
       invalidate('admin:content')
       onChanged()
     } catch (e) {
-      Alert.alert('上传失败', e instanceof Error ? e.message : '请重试')
+      Alert.alert('上传封面失败', e instanceof Error ? e.message : '请重试')
     } finally {
-      setUploading(null)
+      setBusyId(null)
+    }
+  }
+
+  /**
+   * 加一张宣传图（多图）：选图 → POST /api/upload → POST /api/admin/comic-cons/:id/media
+   * 注意这条路径不带 `/content`，带 content 会 404。
+   */
+  async function addPoster(cc: ComicCon) {
+    if (needAdmin()) return
+    setBusyId(cc.id)
+    try {
+      const url = await pickImage()
+      if (!url) return
+      await api.addComicMedia(cc.id, { url, kind: 'poster' })
+      invalidate('admin:content')
+      onChanged()
+    } catch (e) {
+      Alert.alert('上传宣传图失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function removeMedia(cc: ComicCon, mediaId: string) {
+    if (needAdmin()) return
+    setBusyId(cc.id)
+    try {
+      await api.deleteComicMedia(cc.id, mediaId)
+      invalidate('admin:content')
+      onChanged()
+    } catch (e) {
+      Alert.alert('删除宣传图失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusyId(null)
     }
   }
 
   return (
     <View style={{ gap: s.md }}>
-      {canManage ? <Button title="发布漫展计划" icon="plus" variant="primary" block onPress={() => setEditing('new')} /> : null}
+      <View style={styles.rowBetween}>
+        <Text style={styles.sectionLabel}>共 {items.length} 场漫展</Text>
+        <Button title="新增漫展计划" icon="plus" variant="primary" onPress={() => (needAdmin() ? undefined : setEditing('new'))} />
+      </View>
+      {!canManage ? <Hint>当前是摄影师账号：可查看漫展信息，新增/改图/删除需要店长登录。</Hint> : null}
       {items.length === 0 ? (
-        <Empty title="还没有漫展计划" description="发布漫展后，档期页会关联对应场馆与场照模式" />
+        <Empty title="还没有漫展计划" description="发布漫展后，档期页会关联对应场馆与场照模式" actionTitle="新增漫展计划" onAction={() => setEditing('new')} />
       ) : (
-        items.map((cc) => (
-          <Card key={cc.id} style={{ gap: s.sm }}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.cardTitle}>{cc.name}</Text>
-              <Badge tone="secondary" label={`排序 ${cc.sort}`} />
-            </View>
-            <Text style={styles.cardSub}>
-              {cc.start_date} ~ {cc.end_date}
-            </Text>
-            <Text style={styles.cardSub}>📍 {cc.location || '未填场馆'}</Text>
-            {cc.cover_url ? (
-              <ExpoImage source={{ uri: cc.cover_url }} style={styles.banner} contentFit="cover" />
-            ) : (
-              <Inset>
-                <Text style={styles.cardSub}>暂无宣传图</Text>
-              </Inset>
-            )}
-            {canManage ? (
+        items.map((cc) => {
+          const posters = (cc.media ?? []).filter((m) => m.kind === 'poster' || !m.kind)
+          return (
+            <Card key={cc.id} style={{ gap: s.sm }}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {cc.name}
+                </Text>
+                <Badge tone="secondary" label={`排序 ${cc.sort}`} />
+              </View>
+              <Text style={styles.cardSub}>
+                {cc.start_date} ~ {cc.end_date}
+              </Text>
+              <Text style={styles.cardSub}>📍 {cc.location || '未填场馆'}</Text>
+              {cc.cover_url ? (
+                <ExpoImage source={{ uri: cc.cover_url }} style={styles.banner} contentFit="cover" />
+              ) : (
+                <Inset>
+                  <Text style={styles.cardSub}>暂无宣传图</Text>
+                </Inset>
+              )}
+
+              {posters.length ? (
+                <View style={{ gap: 4 }}>
+                  <Text style={styles.cardSub}>宣传图（{posters.length} 张，小图可长按删除）</Text>
+                  <View style={styles.posterRow}>
+                    {posters.map((m) => (
+                      <Pressable
+                        key={m.id}
+                        onLongPress={() =>
+                          Alert.alert('删除这张宣传图？', '删除后小程序漫展相册里也会消失', [
+                            { text: '取消', style: 'cancel' },
+                            { text: '删除', style: 'destructive', onPress: () => void removeMedia(cc, m.id) },
+                          ])
+                        }
+                      >
+                        <View style={styles.posterThumb}>
+                          <ExpoImage source={{ uri: m.url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 操作行常驻显示（不再藏进卡片底部） */}
               <View style={styles.rowWrap}>
+                <Button title="编辑" icon="edit" size="md" onPress={() => setEditing(cc)} />
                 <Button
-                  title={uploading === cc.id ? '上传中…' : '上传宣传图'}
+                  title={busyId === cc.id ? '处理中…' : '上传封面'}
+                  icon="upload"
                   size="md"
-                  loading={uploading === cc.id}
+                  loading={busyId === cc.id}
                   onPress={() => void uploadCover(cc)}
                 />
-                <Button title="编辑" size="md" onPress={() => setEditing(cc)} />
+                <Button title="加宣传图" icon="plus" size="md" onPress={() => void addPoster(cc)} />
                 <Button
                   title="删除"
+                  icon="trash"
                   size="md"
                   variant="danger"
                   onPress={() =>
@@ -500,9 +586,9 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
                   }
                 />
               </View>
-            ) : null}
-          </Card>
-        ))
+            </Card>
+          )
+        })
       )}
       <ComicSheet
         editing={editing}
@@ -555,7 +641,7 @@ function ComicSheet({
       return
     }
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 })
-    if (res.canceled) return
+    if (res.canceled || !res.assets[0]) return
     try {
       setBusy(true)
       const url = await api.upload(res.assets[0].uri)
@@ -607,7 +693,9 @@ function ComicSheet({
         <Field label="结束日期" value={end} onChange={setEnd} placeholder="YYYY-MM-DD" />
         <Field label="场馆位置" value={location} onChange={setLocation} placeholder="例如：琶洲保利世贸博览馆" />
         <Field label="展示排序" value={sort} onChange={setSort} keyboardType="number-pad" />
-        <Button title={coverUrl ? '重新选择宣传图' : '上传宣传图'} icon="upload" onPress={pickCover} loading={busy} />
+        <Button title={coverUrl ? '重新选择封面' : '上传封面'} icon="upload" onPress={pickCover} loading={busy} />
+        {coverUrl ? <ExpoImage source={{ uri: coverUrl }} style={styles.banner} contentFit="cover" /> : null}
+        <Text style={styles.cardSub}>多张宣传图在保存后到卡片上点「加宣传图」添加。</Text>
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
     </Sheet>
@@ -621,14 +709,21 @@ function PricesTab({ packages, onChanged }: { packages: ContentPackage[]; onChan
 
   return (
     <View style={{ gap: s.md }}>
+      <Hint>点每张套餐卡右上角的「编辑」直接改价；按元输入，内部自动换算成分提交（PATCH /api/admin/content/packages/:id）。</Hint>
       {packages.length === 0 ? (
         <Empty title="暂无套餐价格配置" description="套餐由桌面端内容管理维护" />
       ) : (
         packages.map((p) => (
           <Card key={p.id} style={{ gap: s.xs }}>
             <View style={styles.rowBetween}>
-              <Text style={styles.cardTitle}>{p.name}</Text>
-              <Badge tone="muted" label={String(p.kind ?? '')} />
+              <View style={styles.priceHead}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {p.name}
+                </Text>
+                <Badge tone="muted" label={String(p.kind ?? '')} />
+              </View>
+              {/* 2026-12-06：编辑入口从卡片底部的「编辑价格 ›」提到右上角，图标+文字主色按钮 */}
+              <Button title="编辑" icon="edit" variant="primary" onPress={() => setEditing(p)} />
             </View>
             <Text style={styles.cardSub}>
               基准价（青麟）{yuan(p.price)}
@@ -636,9 +731,13 @@ function PricesTab({ packages, onChanged }: { packages: ContentPackage[]; onChan
               夏七价 {yuan(p.price_xiaqi ?? p.price)}
             </Text>
             {p.description ? <Text style={styles.cardSub}>{p.description}</Text> : null}
-            <Pressable onPress={() => setEditing(p)}>
-              <Text style={{ fontSize: 12, color: c.ink2, paddingTop: 2 }}>编辑价格 ›</Text>
-            </Pressable>
+            {p.duration_min || p.retouch_count ? (
+              <Text style={styles.priceHint}>
+                {p.duration_min ? `时长 ${p.duration_min} 分钟` : ''}
+                {p.duration_min && p.retouch_count ? ' · ' : ''}
+                {p.retouch_count ? `精修 ${p.retouch_count} 张` : ''}
+              </Text>
+            ) : null}
           </Card>
         ))
       )}
@@ -748,4 +847,23 @@ const styles = StyleSheet.create({
   },
   tinyText: { fontSize: 11, color: c.ink2 },
   banner: { width: '100%', height: 110, borderRadius: r.md, backgroundColor: c.cardDeep },
+  sectionLabel: { fontSize: 13, fontWeight: '700', color: c.ink },
+  priceHead: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: s.xs },
+  priceHint: { fontSize: 11, color: c.muted },
+  cellCat: { fontSize: 10, color: c.muted },
+  editChip: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: r.sm,
+    backgroundColor: 'rgba(17,21,29,0.62)',
+  },
+  editChipText: { fontSize: 10, color: c.white, fontWeight: '700' },
+  posterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: s.xs },
+  posterThumb: { width: 64, height: 64, borderRadius: r.sm, overflow: 'hidden', backgroundColor: c.cardDeep },
 })

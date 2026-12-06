@@ -4,20 +4,31 @@ import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import type { Order } from '@/api/types'
 import { statusMeta } from '@/lib/order-status'
-import { dateLabel, hhmm, yuan } from '@/lib/format'
+import { hhmm, yuan } from '@/lib/format'
 import { placeLine } from '@/lib/location'
 import { useAccent } from '@/theme/ThemeProvider'
 import type { Accent } from '@/theme/accent'
 import { c, s } from '@/theme/tokens'
 
-const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
-
+/**
+ * 订单卡两行结构（2026-12-06 用户拍板）：
+ *
+ *   周亦然                      ¥238
+ *   单人正片 · 12-04 10:00
+ *
+ * 第一行：客户名（左，加粗）+ 金额（右）；第二行：套系名 · 日期 时间（次要色，单行省略）。
+ * 重名客户在名字后补手机尾号（`周亦然 · 3797`），只在同名超过 1 个时补，
+ * 由父级用 `withNameTail` 计算后经 `nameTail` 传进来，避免每张卡都去扫全量订单。
+ */
 export function OrderCard({
   order,
+  nameTail,
   onPress,
   showContact,
 }: {
   order: Order
+  /** 同名客户时由列表统一算好的「· 3797」后缀，没有就传 undefined */
+  nameTail?: string
   onPress?: () => void
   showContact?: boolean
 }) {
@@ -25,6 +36,7 @@ export function OrderCard({
   const styles = useMemo(() => makeStyles(a), [a])
   // 唯一安全读法：未知状态回退成灰色角标，不会 undefined.tone
   const meta = statusMeta(order.status)
+  const customer = `${order.contactName || '未留名'}${nameTail ?? ''}`
   return (
     <Pressable onPress={onPress}>
       <Card style={styles.card}>
@@ -34,33 +46,45 @@ export function OrderCard({
         </View>
 
         <View style={styles.titleRow}>
-          <Text style={styles.title}>{order.packageName}</Text>
+          <Text style={styles.customer} numberOfLines={1}>
+            {customer}
+          </Text>
           <Text style={styles.amount}>{yuan(order.totalAmount)}</Text>
         </View>
 
-        <Text style={styles.line}>
-          {dateLabel(order.scheduledDate)} {hhmm(order.slotStart)}-{hhmm(order.slotEnd)} ·{' '}
-          {order.photographer === 'qinglin' ? '青麟' : '夏七'} · {SERVICE[order.serviceType] ?? ''}
+        <Text style={styles.subLine} numberOfLines={1}>
+          {order.packageName} · {order.scheduledDate.slice(5)} {hhmm(order.slotStart)}
         </Text>
+
         <Text style={styles.lineDim} numberOfLines={1}>
           {placeLine(order)}
         </Text>
 
-        {showContact ? (
-          <View style={styles.contact}>
-            <Text style={styles.contactName}>{order.contactName}</Text>
-            <Text style={styles.contactPhone}>{order.contactPhone}</Text>
-          </View>
+        {showContact && order.contactPhone ? (
+          <Text style={styles.phoneLine} numberOfLines={1}>
+            联系电话 {order.contactPhone}
+          </Text>
         ) : null}
 
         {order.paidAmount < order.totalAmount ? (
-          <Text style={styles.unpaid}>
-            待收 {yuan(order.totalAmount - order.paidAmount)}
-          </Text>
+          <Text style={styles.unpaid}>待收 {yuan(order.totalAmount - order.paidAmount)}</Text>
         ) : null}
       </Card>
     </Pressable>
   )
+}
+
+/** 列表里同名客户的判定：按 contactName 分组，只有出现 >1 单才补手机尾号 */
+export function nameTails(orders: Array<Pick<Order, 'id' | 'contactName' | 'contactPhone'>>): Map<string, string> {
+  const count = new Map<string, number>()
+  for (const o of orders) count.set(o.contactName, (count.get(o.contactName) ?? 0) + 1)
+  const tails = new Map<string, string>()
+  for (const o of orders) {
+    if ((count.get(o.contactName) ?? 0) <= 1) continue
+    const tail = (o.contactPhone ?? '').replace(/\D/g, '').slice(-4)
+    if (tail) tails.set(o.id, ` · ${tail}`)
+  }
+  return tails
 }
 
 const makeStyles = (a: Accent) =>
@@ -69,12 +93,10 @@ const makeStyles = (a: Accent) =>
     top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     no: { fontSize: 11, color: c.muted, letterSpacing: 0.4 },
     titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: s.sm },
-    title: { fontSize: 16, fontWeight: '700', color: c.ink, flexShrink: 1 },
+    customer: { fontSize: 16, fontWeight: '700', color: c.ink, flexShrink: 1 },
     amount: { fontSize: 15, fontWeight: '700', color: a.primary },
-    line: { fontSize: 13, color: c.ink2 },
+    subLine: { fontSize: 13, color: c.ink2 },
     lineDim: { fontSize: 12, color: c.muted },
-    contact: { flexDirection: 'row', gap: s.sm, marginTop: 2 },
-    contactName: { fontSize: 12, color: c.ink2, fontWeight: '600' },
-    contactPhone: { fontSize: 12, color: c.secondary },
+    phoneLine: { fontSize: 12, color: c.secondary },
     unpaid: { fontSize: 12, color: c.warning, fontWeight: '600' },
   })

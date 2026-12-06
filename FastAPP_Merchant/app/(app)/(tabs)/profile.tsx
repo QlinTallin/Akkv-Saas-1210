@@ -1,10 +1,9 @@
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useAuth } from '@/auth/AuthProvider'
-import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, Inset } from '@/components/ui/Card'
-import { Icon, type IconName } from '@/components/ui/Icon'
+import { Icon } from '@/components/ui/Icon'
 import { Hint, InfoRow, PageHeader, SectionTitle } from '@/components/ui/Section'
 import { Screen } from '@/components/ui/Screen'
 import { ACCENT_LIST } from '@/theme/accent'
@@ -19,30 +18,52 @@ export default function ProfileScreen() {
   const router = useRouter()
 
   const isAdmin = user?.role === 'admin'
-  const roleHint = isAdmin ? '管理员 · 可管理全部摄影师数据' : '摄影师账号 · 数据已按归属隔离'
   const displayName = user?.nickname || (user?.phone ? `用户${user.phone.slice(-4)}` : '未登录')
+  const roleText = isAdmin ? '店长 · 管理全部摄影师' : '摄影师 · 数据按归属隔离'
+  const ownerText = user?.photographer
+    ? (PHOTOGRAPHER_LABELS[user.photographer] ?? user.photographer)
+    : '未绑定'
 
   return (
     <Screen>
       <PageHeader icon="me" title="我的" subtitle={isAdmin ? '管理员' : '摄影师'} />
 
-      <Card style={{ alignItems: 'center', gap: s.sm }}>
+      {/* 2026-12-06：顶部卡片改横向——头像在左，右侧两列账号信息，整体更矮 */}
+      <Card style={styles.profileCard}>
         <View style={[styles.avatar, { backgroundColor: accent.primarySoft }]}>
           <Text style={[styles.avatarText, { color: accent.primary }]}>{displayName.slice(0, 1)}</Text>
         </View>
-        <Text style={styles.name}>{displayName}</Text>
-        <Text style={styles.role}>{roleHint}</Text>
-        <Text style={styles.meta}>{user?.phone ? `手机号 ${user.phone}` : '未绑定手机号'}</Text>
-        {user?.photographer ? (
-          <Badge tone="primary" label={`归属摄影师 · ${PHOTOGRAPHER_LABELS[user.photographer] ?? user.photographer}`} />
-        ) : (
-          <Badge tone="muted" label="未绑定摄影师" />
-        )}
-        <Inset style={{ width: '100%' }}>
-          <Text style={styles.meta}>
-            头像与昵称由管理员在桌面端维护；手机号可在登录页更换账号。
+        <View style={styles.profileInfo}>
+          <Text style={styles.name} numberOfLines={1}>
+            {displayName}
           </Text>
-        </Inset>
+          <View style={styles.grid}>
+            <View style={styles.gridCell}>
+              <Text style={styles.kvLabel}>手机号</Text>
+              <Text style={styles.kvValue} numberOfLines={1}>
+                {user?.phone ?? '未绑定'}
+              </Text>
+            </View>
+            <View style={styles.gridCell}>
+              <Text style={styles.kvLabel}>角色</Text>
+              <Text style={styles.kvValue} numberOfLines={1}>
+                {roleText}
+              </Text>
+            </View>
+            <View style={styles.gridCell}>
+              <Text style={styles.kvLabel}>归属摄影师</Text>
+              <Text style={styles.kvValue} numberOfLines={1}>
+                {ownerText}
+              </Text>
+            </View>
+            <View style={styles.gridCell}>
+              <Text style={styles.kvLabel}>账号</Text>
+              <Text style={styles.kvValue} numberOfLines={1}>
+                {isAdmin ? '店长账号' : '员工账号'}
+              </Text>
+            </View>
+          </View>
+        </View>
       </Card>
 
       <SectionTitle title="外观主题" action={<Text style={styles.sectionHint}>强调色即时生效</Text>} />
@@ -82,10 +103,9 @@ export default function ProfileScreen() {
         ) : null}
       </Card>
 
+      {/* 「优惠券」「客片精选」的入口只保留在底部 Tab 营销管理里，这里不再重复 */}
       <SectionTitle title="业务入口" />
       <Card style={styles.menuCard}>
-        <InfoRow icon="ticket" label="优惠券" hint="发券 / 生成券码 / 核销都在营销管理" onPress={() => router.push('/(app)/(tabs)/marketing')} />
-        <InfoRow icon="photos" label="客片精选" hint="上传、置顶与删除客片" onPress={() => router.push('/(app)/samples')} />
         <InfoRow icon="upload" label="订单交付" hint="试修图、成片与交付链接" onPress={() => router.push('/(app)/delivery')} />
         <InfoRow
           icon="map-pin"
@@ -94,6 +114,10 @@ export default function ProfileScreen() {
           onPress={() => router.push('/(app)/profile/client-terms')}
         />
       </Card>
+
+      <Inset>
+        <Text style={styles.meta}>头像与昵称由管理员在桌面端维护；手机号可在登录页更换账号。</Text>
+      </Inset>
 
       {isStaff ? (
         <Button
@@ -124,9 +148,15 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  avatar: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 28, fontWeight: '700' },
-  name: { fontSize: 18, fontWeight: '700', color: c.ink },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: s.md },
+  avatar: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 24, fontWeight: '700' },
+  profileInfo: { flex: 1, minWidth: 0, gap: 6 },
+  name: { fontSize: 17, fontWeight: '700', color: c.ink },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 4 },
+  gridCell: { width: '50%', paddingRight: s.xs },
+  kvLabel: { fontSize: 10, color: c.muted },
+  kvValue: { fontSize: 12, color: c.ink2, fontWeight: '600' },
   role: { fontSize: 12, color: c.ink2 },
   meta: { fontSize: 12, color: c.muted, lineHeight: 18 },
   sectionHint: { fontSize: 11, color: c.muted },

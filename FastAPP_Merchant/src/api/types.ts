@@ -28,6 +28,8 @@ export interface Order {
   balanceAmount: number
   paidAmount: number
   status: OrderStatus
+  /** 到场打卡时间（PATCH admin/orders/:id action=start_shoot 时后端写入；没打卡就没有这个字段） */
+  startedAt?: string
   retouchImages?: string[]
   downloadUrl?: string
   note?: string
