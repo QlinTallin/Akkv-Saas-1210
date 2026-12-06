@@ -101,7 +101,11 @@ authRouter.post(
       if (!config.devLogin) {
         throw ApiError.badRequest('服务端未配置微信登录参数', 'WX_NOT_CONFIGURED')
       }
-      openid = `dev-${code.slice(0, 24)}`
+      // 开发环境没有 AppSecret：`wx.login` 每次给的 code 都不同，
+      // 如果拿 code 当 openid，每次「退出再进」都会新建一个账号，历史订单就丢了。
+      // 所以 dev 下用固定 openid；想模拟多个用户时，传 `x-dev-openid` 头即可。
+      const devOpenid = String(req.header('x-dev-openid') || '').trim()
+      openid = devOpenid ? `dev-${devOpenid.slice(0, 24)}` : 'dev-fixed-user'
     } else {
       const session = await jscode2session(code)
       openid = session.openid
