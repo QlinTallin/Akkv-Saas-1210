@@ -135,10 +135,25 @@ const PACKAGE_PATCH = z.object({
 
 adminContentRouter.patch(
   '/packages/:id',
-  requireAdmin,
+  // 店长可改全部；摄影师只能改「自己那档」的价格（青麟改 price、夏七改 price_xiaqi），
+  // 其余字段（名称/时长/缓冲/精修）仍属店长职责，避免误改影响排期切分。
+  requireMerchant,
   h(async (req, res) => {
     const id = req.params.id as string
     const body = PACKAGE_PATCH.parse(req.body)
+    if (req.user!.role !== 'admin') {
+      const me = req.user!.photographer
+      const allowed = me === 'xiaqi' ? ['priceXiaqi'] : me === 'qinglin' ? ['price'] : []
+      const touched = Object.keys(body).filter((k) => (body as Record<string, unknown>)[k] !== undefined)
+      const illegal = touched.filter((k) => !allowed.includes(k))
+      if (!me) throw ApiError.forbidden('这个账号还没绑定摄影师，改不了价格', 'NO_PHOTOGRAPHER')
+      if (illegal.length) {
+        throw ApiError.forbidden(
+          `摄影师只能改自己的报价（你只能改 ${allowed.join('/')}），其余字段找店长`,
+          'PRICE_SCOPE',
+        )
+      }
+    }
     const exists = await one<{ id: string }>('SELECT id FROM packages WHERE id = ? LIMIT 1', [id])
     if (!exists) throw ApiError.notFound('套餐不存在', 'PACKAGE_NOT_FOUND')
 
@@ -187,7 +202,7 @@ const COMIC_BODY = z.object({
 
 adminContentRouter.post(
   '/comic-cons',
-  requireAdmin,
+  requireMerchant,
   h(async (req, res) => {
     const b = COMIC_BODY.parse(req.body)
     if (b.endDate < b.startDate) throw ApiError.badRequest('结束日不能早于开始日', 'BAD_RANGE')
@@ -203,7 +218,7 @@ adminContentRouter.post(
 
 adminContentRouter.patch(
   '/comic-cons/:id',
-  requireAdmin,
+  requireMerchant,
   h(async (req, res) => {
     const id = req.params.id as string
     const b = COMIC_BODY.partial().parse(req.body)
@@ -234,7 +249,7 @@ adminContentRouter.patch(
 
 adminContentRouter.delete(
   '/comic-cons/:id',
-  requireAdmin,
+  requireMerchant,
   h(async (req, res) => {
     const r = await exec('DELETE FROM comic_cons WHERE id = ?', [req.params.id as string])
     if (r.affectedRows === 0) throw ApiError.notFound('漫展不存在', 'COMIC_NOT_FOUND')
@@ -654,7 +669,8 @@ adminContentRouter.put(
 
 adminContentRouter.patch(
   '/photos/:id',
-  requireAdmin,
+  // 摄影师可改自己的客片：名称、精选、首页大图、排序、画幅；「分类」只有店长能定。
+  requireMerchant,
   h(async (req, res) => {
     const b = z
       .object({
@@ -668,6 +684,9 @@ adminContentRouter.patch(
         sort: z.number().int().min(0).max(999).optional(),
       })
       .parse(req.body)
+    if (b.category !== undefined && req.user!.role !== 'admin') {
+      throw ApiError.forbidden('分类由店长设置，摄影师不能改', 'CATEGORY_ADMIN_ONLY')
+    }
     const sets: string[] = []
     const params: unknown[] = []
     const push = (col: string, value: unknown) => {
