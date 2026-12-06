@@ -103,6 +103,8 @@ async function main(): Promise<void> {
   ])
   // 到场打卡时间（安卓端「我已到场」→ 正计时 → 通知客户）
   await ensureColumns(conn, 'orders', [['started_at', 'DATETIME(3) NULL']])
+  // 结束拍摄时间：安卓端现场「结束拍摄」，shootMinutes = 结束 - 打卡（不含路程）
+  await ensureColumns(conn, 'orders', [['shoot_ended_at', 'DATETIME(3) NULL']])
   // 交期承诺 + 双向确认：两个截止日、商家确认时刻、客户确认时刻、客户申请改期时刻
   // deadlineState 不落库（派生值），所以这里只加"事实"列。
   await ensureColumns(conn, 'orders', [

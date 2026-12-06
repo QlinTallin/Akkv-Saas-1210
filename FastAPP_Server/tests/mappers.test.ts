@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mapOrder } from '../src/lib/mappers'
+import { mapOrder, shootMinutesOf } from '../src/lib/mappers'
 import type { OrderRow } from '../src/lib/mappers'
 
 // bug2（真机）：桌面端「确认收到尾款」只把 status 写成 delivered，没写 delivered_at，
@@ -66,4 +66,37 @@ test('有真实成品链接时透出 downloadUrl', () => {
 test('started_at 映射成 startedAt（bug4 结束拍摄的时长基准）', () => {
   const o = mapOrder(row({ started_at: '2026-12-06 17:48:11.094' }))
   assert.equal(o.startedAt, '2026-12-06 17:48:11.094')
+})
+
+test('shootMinutes = ceil(结束 - 打卡)，未结束为 null（bug4）', () => {
+  const ended = mapOrder(
+    row({ started_at: '2026-12-06 17:48:11.094', shoot_ended_at: '2026-12-06 18:36:11.094' }),
+  )
+  assert.equal(ended.shootEndedAt, '2026-12-06 18:36:11.094')
+  assert.equal(ended.shootMinutes, 48)
+
+  // 47 分 30 秒 → 向上取整 48，不能显示 47（安卓端"拍摄 48 分钟·不含路程"）
+  const rounded = mapOrder(
+    row({ started_at: '2026-12-06 17:48:11.094', shoot_ended_at: '2026-12-06 18:35:41.094' }),
+  )
+  assert.equal(rounded.shootMinutes, 48)
+
+  // 还在拍：没有结束时刻
+  const ongoing = mapOrder(row({ started_at: '2026-12-06 17:48:11.094', shoot_ended_at: null }))
+  assert.equal(ongoing.shootMinutes, null)
+  assert.equal('shootEndedAt' in ongoing, false)
+
+  // 没打卡：没有起点
+  assert.equal(mapOrder(row({ started_at: null, shoot_ended_at: null })).shootMinutes, null)
+  // 脏数据（结束早于开始）不返回负数
+  assert.equal(
+    mapOrder(row({ started_at: '2026-12-06 18:00:00.000', shoot_ended_at: '2026-12-06 17:00:00.000' }))
+      .shootMinutes,
+    null,
+  )
+})
+
+test('shootMinutesOf 直接校验（导出给路由/前端算时长的同一实现）', () => {
+  assert.equal(shootMinutesOf('2026-12-06 17:48:11.094', '2026-12-06 18:36:11.094'), 48)
+  assert.equal(shootMinutesOf('2026-12-06 17:48:11.094', null), null)
 })

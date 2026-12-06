@@ -216,6 +216,8 @@ export interface OrderRow {
   copy_folder?: string | null
   copied_at?: string | null
   started_at?: string | null
+  /** 结束拍摄时刻（安卓端现场「结束拍摄」写入；拍摄时长基准，不含路程） */
+  shoot_ended_at?: string | null
   delivered_at?: string | null
   select_opened_at?: string | null
   select_closed_at?: string | null
@@ -261,6 +263,10 @@ export interface ApiOrder {
   note?: string
   copyFolder?: string
   copiedAt?: string
+  startedAt?: string
+  /** 结束拍摄时刻；shootMinutes = ceil(shootEndedAt - startedAt)，未结束为 null */
+  shootEndedAt?: string
+  shootMinutes?: number | null
   deliveredAt?: string
   selecting?: boolean
   revisionCount?: number
@@ -277,6 +283,18 @@ export interface ApiOrder {
   messages?: CustomerMessageView[]
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * 拍摄净时长（分钟，向上取整）：只算"到场打卡 → 结束拍摄"之间的时间，
+ * 路程发生在打卡前/收工后，天然不计入（用户原话："路程时间不算拍摄时间"）。
+ * 未打卡或未结束返回 null —— 前端据此显示"拍摄中"而不是瞎猜一个数。
+ */
+export function shootMinutesOf(startedAt?: string | null, endedAt?: string | null): number | null {
+  const a = startedAt ? Date.parse(startedAt.includes('T') ? startedAt : startedAt.replace(' ', 'T')) : NaN
+  const b = endedAt ? Date.parse(endedAt.includes('T') ? endedAt : endedAt.replace(' ', 'T')) : NaN
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return null
+  return Math.ceil((b - a) / 60000)
 }
 
 export function mapOrder(row: OrderRow): ApiOrder {
@@ -304,6 +322,8 @@ export function mapOrder(row: OrderRow): ApiOrder {
     ...(row.copy_folder ? { copyFolder: row.copy_folder } : {}),
     ...(row.copied_at ? { copiedAt: row.copied_at } : {}),
     ...(row.started_at ? { startedAt: row.started_at } : {}),
+    ...(row.shoot_ended_at ? { shootEndedAt: row.shoot_ended_at } : {}),
+    shootMinutes: shootMinutesOf(row.started_at, row.shoot_ended_at),
     ...(row.delivered_at ? { deliveredAt: row.delivered_at } : {}),
     ...(row.select_opened_at && !row.select_closed_at ? { selecting: true } : {}),
     revisionCount: asNumber(row.revision_count ?? 0),

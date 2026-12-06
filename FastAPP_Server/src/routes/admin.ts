@@ -50,7 +50,7 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
   scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
   contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
-  copy_folder, copied_at, started_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count,
+  copy_folder, copied_at, started_at, shoot_ended_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count,
   select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
@@ -131,6 +131,7 @@ const actionSchema = z.object({
   action: z.enum([
     'mark_shot',
     'start_shoot',
+    'end_shoot',
     'copy_done',
     'open_select',
     'close_select',
@@ -172,6 +173,19 @@ adminRouter.patch(
       if (order.started_at) throw ApiError.conflict('这一单已经打过卡了', 'ALREADY_STARTED')
       await exec('UPDATE orders SET started_at = NOW(3) WHERE id = ?', [id])
       await log(id, 'start_shoot', actorId)
+    }
+
+    // 结束拍摄（安卓端现场用）：只记结束时刻，不推进订单状态。
+    // 拍摄时长 = shoot_ended_at - started_at（不含路程：路程在打卡前/收工后）。
+    if (body.action === 'end_shoot') {
+      // 没有打卡就没有拍摄起点，406/409 都别糊成 500 —— 给前端明确的 NOT_STARTED
+      if (!order.started_at) throw ApiError.conflict('还没开始拍摄，不能结束', 'NOT_STARTED')
+      if (order.shoot_ended_at) throw ApiError.conflict('这一单的拍摄已经结束过了', 'ALREADY_ENDED')
+      if (from === 'delivered' || from === 'cancelled') {
+        throw ApiError.conflict('订单已结束，不能再记拍摄', 'STAGE_LOCKED')
+      }
+      await exec('UPDATE orders SET shoot_ended_at = NOW(3) WHERE id = ?', [id])
+      await log(id, 'end_shoot', actorId, { startedAt: order.started_at })
     }
 
     if (body.action === 'mark_shot') {
