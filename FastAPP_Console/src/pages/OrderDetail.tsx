@@ -12,6 +12,7 @@ import {
 } from '../api'
 import { Badge, Button, Empty, Field, STATUS_META, yuan } from '../ui'
 import { addDays, deadlineMeta, fmtMd, overdueDays, todayLocal } from '../deadline'
+import { compressImage, compressSummary, shortBytes, type CompressResult } from '../lib/image'
 
 /**
  * 订单详情：一屏一组「小组件」，全站同一套卡片语言。
@@ -48,6 +49,9 @@ const FLOW: { key: string; label: string }[] = [
  *   选图结果     —— 不是文件，落在 order_selections 里
  *   试修 final   —— 修好的成片，也是最终交付物
  */
+/** 计划文件里哪些能直接当缩略图（手机拍的参考图 / 截图） */
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|heic)(\?|$)/i
+
 const FILE_SECTIONS: { kind: 'preview' | 'final'; label: string; hint: string }[] = [
   {
     kind: 'preview',
@@ -650,38 +654,93 @@ export default function OrderDetail() {
     }
   }
 
-  async function upload(kind: 'plan', file: File) {
+  /**
+   * 逐张「本机压缩 → 上传 → 记 order_files」。一张一张来：NAS 是小机器，几十张并发容易把它顶住。
+   * 只压图片；PDF / zip 原样传。压缩失败会回退原图，不让用户因为压缩而传不上去。
+   */
+  async function uploadFiles(kind: 'preview' | 'final' | 'plan', files: File[]) {
+    const urls: string[] = []
+    const compressed: CompressResult[] = []
+    for (const file of files) {
+      const c = await compressImage(file)
+      if (c.compressed) compressed.push(c)
+      try {
+        const url = await api.uploadFile(c.file, 'delivery')
+        await api.addOrderFile(id, { kind, name: c.file.name, url, size: c.file.size })
+        urls.push(url)
+      } catch (e) {
+        return {
+          urls,
+          compressed,
+          failed: `${file.name} 上传失败：${e instanceof Error ? e.message : '未知错误'}${urls.length ? `（已成功 ${urls.length} 张）` : ''}`,
+        }
+      }
+    }
+    return { urls, compressed, failed: null as string | null }
+  }
+
+  /** 压缩汇总文案：已压缩 8.4MB → 480KB */
+  function compressNote(list: CompressResult[]): string {
+    const s = compressSummary(list)
+    return s.count ? ` · 本机压缩 ${shortBytes(s.before)} → ${shortBytes(s.after)}` : ''
+  }
+
+  /** 多选上传（待选图 / 试修成品图共用） */
+  async function uploadMany(kind: 'preview' | 'final', files: File[]) {
     setBusy(true)
     try {
-      const url = await api.uploadFile(file, 'delivery')
-      await api.addOrderFile(id, { kind, name: file.name, url, size: file.size })
+      const r = await uploadFiles(kind, files)
       await load()
-      setMsg(`已上传 ${file.name}`)
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : '上传失败')
+      if (r.failed) {
+        setMsg(r.failed)
+        return
+      }
+      setMsg(`${r.urls.length} 张已上传${compressNote(r.compressed)}`)
     } finally {
       setBusy(false)
     }
   }
 
-  /** 多选上传：一张一张来。NAS 是小机器，几十张并发容易把它顶住 */
-  async function uploadMany(kind: 'preview' | 'final', files: File[]) {
+  /** 拍摄计划加文件：多选图片 / PDF，kind='plan'；图片同样本机压缩 */
+  async function uploadPlanFiles(files: File[]) {
     setBusy(true)
-    let ok = 0
     try {
-      for (const file of files) {
-        try {
-          const url = await api.uploadFile(file, 'delivery')
-          await api.addOrderFile(id, { kind, name: file.name, url, size: file.size })
-          ok += 1
-        } catch (e) {
-          setMsg(`${file.name} 上传失败：${e instanceof Error ? e.message : '未知错误'}${ok ? `（已成功 ${ok} 张）` : ''}`)
-          await load()
-          return
-        }
-      }
+      const r = await uploadFiles('plan', files)
       await load()
-      setMsg(`已上传 ${ok} 张`)
+      if (r.failed) {
+        setMsg(r.failed)
+        return
+      }
+      setMsg(`已添加 ${r.urls.length} 个文件${compressNote(r.compressed)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * 上传试修图并通知客户：一次动作完成「压缩上传 + 推进 retouch_review + 写日志」。
+   * 用户反馈（2026-12-06）：选图和上传试修是两步，容易被弄混；这里只留一个动作。
+   */
+  async function uploadRetouch(files: File[]) {
+    setBusy(true)
+    try {
+      const r = await uploadFiles('final', files)
+      if (r.failed) {
+        await load()
+        setMsg(r.failed)
+        return
+      }
+      const urls = [...finalFiles.map((f) => f.url).filter(Boolean), ...r.urls]
+      if (!urls.length) {
+        setMsg('这批图没有拿到可用的地址，请重试')
+        return
+      }
+      await api.orderAction(id, 'upload_retouch', { images: urls })
+      await load()
+      setMsg(`试修图已上传，已通知客户确认${compressNote(r.compressed)}`)
+    } catch (e) {
+      await load()
+      setMsg(e instanceof Error ? e.message : '上传试修图失败')
     } finally {
       setBusy(false)
     }
@@ -1205,7 +1264,7 @@ export default function OrderDetail() {
                   + 添加设备
                 </Button>
                 <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
-                  传 PDF
+                  + 加文件
                 </Button>
               </>
             }
@@ -1222,17 +1281,39 @@ export default function OrderDetail() {
                 onBlur={() => void api.savePlan(id, { kind: 'studio_plan', note: planNote }).then(load)}
               />
             )}
-            <ul className="file-list">
-              {(data?.files ?? [])
-                .filter((f) => f.kind === 'plan')
-                .map((f) => (
-                  <li key={f.id}>
-                    <a href={f.url} target="_blank" rel="noreferrer">
-                      {f.name}
-                    </a>
-                  </li>
-                ))}
-            </ul>
+            {(data?.files ?? []).some((f) => f.kind === 'plan') ? (
+              <ul className="file-list plan-files">
+                {(data?.files ?? [])
+                  .filter((f) => f.kind === 'plan')
+                  .map((f) => (
+                    <li key={f.id} className="plan-file-row">
+                      {IMAGE_EXT.test(f.name) || IMAGE_EXT.test(f.url) ? (
+                        <a href={f.url} target="_blank" rel="noreferrer" title={f.name}>
+                          <img className="plan-thumb" src={f.url} alt={f.name} />
+                        </a>
+                      ) : (
+                        <span className="plan-file-tag">PDF</span>
+                      )}
+                      <a className="plan-file-name ellipsis" href={f.url} target="_blank" rel="noreferrer">
+                        {f.name}
+                      </a>
+                      {!planLocked ? (
+                        <button
+                          className="icon-btn"
+                          disabled={busy}
+                          title="删除这个文件"
+                          aria-label="删除这个文件"
+                          onClick={() => void removeFile(f)}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="muted-sm">还没有参考图 / 计划文件；点右上「+ 加文件」传图片或 PDF。</p>
+            )}
             <div className="plan-equipment">
               <p className="muted-sm">当天携带设备</p>
               {(data?.equipment ?? []).length === 0 ? (
@@ -1257,11 +1338,12 @@ export default function OrderDetail() {
             <input
               ref={planRef}
               type="file"
-              accept="application/pdf"
+              accept="image/*,application/pdf"
+              multiple
               hidden
               onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void upload('plan', f)
+                const fs = Array.from(e.target.files ?? [])
+                if (fs.length) void uploadPlanFiles(fs)
                 e.target.value = ''
               }}
             />
