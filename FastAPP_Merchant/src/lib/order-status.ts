@@ -21,6 +21,7 @@ export type OrderStatus =
   | 'cancelled'
 
 export type MerchantAction =
+  | 'start_shoot'
   | 'mark_shot'
   | 'copy_done'
   | 'open_select'
@@ -90,6 +91,12 @@ export interface ActionMeta {
 }
 
 export const ACTION: Record<MerchantAction, ActionMeta> = {
+  // 到场打卡：不推进状态，只记到场时间；安卓端据此正计时，客户也能看到
+  start_shoot: {
+    label: '我已到场，开始计时',
+    tone: 'primary',
+    confirm: '确认已经到现场？打卡后开始计时，客户也能看到到场时间。',
+  },
   mark_shot: { label: '拍摄完成，进入拷贝', tone: 'primary' },
   copy_done: { label: '绑定文件夹，标记拷贝完成', tone: 'primary' },
   open_select: {
@@ -124,7 +131,7 @@ export function actionsFor(status: OrderStatus, paidAmount = 0, totalAmount = 0)
     case 'pending_deposit':
       return ['confirm_offline_payment', 'reschedule', 'cancel']
     case 'waiting_shoot':
-      return ['mark_shot', 'reschedule', 'cancel']
+      return ['start_shoot', 'mark_shot', 'reschedule', 'cancel']
     case 'copying':
       return ['copy_done', 'reschedule', 'cancel']
     case 'copied':
