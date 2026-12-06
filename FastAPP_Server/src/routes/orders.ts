@@ -29,6 +29,7 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
   scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
   contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
+  started_at, delivered_at, finalized_at,
   select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {

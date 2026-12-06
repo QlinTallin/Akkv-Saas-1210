@@ -263,7 +263,12 @@ adminRouter.patch(
           throw ApiError.conflict('当前状态不能收尾款', 'STAGE_CLOSED')
         }
         await tx(async (conn) => {
-          await conn.query('UPDATE orders SET status = ?, paid_amount = total_amount WHERE id = ?', ['delivered', id])
+          // 交付时刻必须落 delivered_at：客户侧「已交付」时间、小程序刷新判断、SLA 统计都靠它。
+          // 只写 status 不写 delivered_at，客户侧看起来就是"卡在待支付尾款/没有交付时间"。
+          await conn.query(
+            "UPDATE orders SET status = ?, paid_amount = total_amount, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ?",
+            ['delivered', id],
+          )
           await conn.query(
             `INSERT INTO payments (id, order_id, stage, amount, provider, status, paid_at)
              VALUES (?,?,?,?,?,?,NOW())
@@ -283,7 +288,10 @@ adminRouter.patch(
       if (order.paid_amount < order.total_amount) {
         throw ApiError.conflict('还有尾款未收，请先「确认线下收款」或等客户在线支付', 'BALANCE_UNPAID')
       }
-      await exec('UPDATE orders SET status = ?, download_url = ? WHERE id = ?', ['delivered', body.downloadUrl, id])
+      await exec(
+        "UPDATE orders SET status = ?, download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ?",
+        ['delivered', body.downloadUrl, id],
+      )
       await log(id, 'send_delivery', actorId)
     }
 
