@@ -264,6 +264,9 @@ body,
 @media (max-width: 1199px) { .settings-cards { grid-template-columns: minmax(0, 1fr); } }
 .settings-page .card { padding: 14px 16px; }
 .settings-fieldset-plain { display: flex; flex-direction: column; gap: 14px; min-width: 0; border: 0; margin: 0; padding: 0; }
+/* 不完全可编辑的分组：fieldset 用 display:contents 让子卡片继续参与外层 grid，
+   但 disabled 仍对子控件生效（客户约定卡不包在里面，摄影也能改）。 */
+.settings-fieldset-contents { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
 .settings-fields { display: flex; flex-direction: column; }
 .settings-page .settings-actions { padding-top: 8px; }
 .settings-inline-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }

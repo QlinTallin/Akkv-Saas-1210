@@ -5,6 +5,7 @@ import { one, query } from '../db'
 import { h, ok } from '../http'
 import { mapPackage, mapPhoto, type PackageRow, type PhotoRow } from '../lib/mappers'
 import { DEFAULT_HOURS, loadBusinessHours } from '../services/schedule'
+import { readPolicies } from '../lib/policies'
 
 export const siteRouter = Router()
 
@@ -133,6 +134,14 @@ siteRouter.get(
       }
     }
 
+    // 「客户约定」两条规则缺省时补默认值（5 / 7），两端直接读，不用各自兜底。
+    // 输出仍是字符串 map，跟 policies 原来的契约一致。
+    const policyValues = readPolicies(policies)
+    const policiesOut: Record<string, string> = {}
+    for (const [k, v] of Object.entries(policyValues)) {
+      policiesOut[k] = typeof v === 'string' ? v : String(v)
+    }
+
     ok(res, {
       studio: {
         name: texts['studio.name'] ?? '两小只摄影',
@@ -201,7 +210,7 @@ siteRouter.get(
         payment,
         businessHours,
         categories,
-        policies,
+        policies: policiesOut,
       },
     })
   }),

@@ -26,6 +26,7 @@ import { keyFromUrl, storage } from '../storage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
 import { manualOrderValues } from '../lib/manualOrder'
+import { POLICY_KEYS, POLICY_LABELS, POLICY_LIMITS, toPolicyInt } from '../lib/policies'
 
 async function loadPaymentRule(): Promise<DepositRule> {
   const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
@@ -416,7 +417,6 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 
 adminRouter.put(
   '/settings',
-  requireAdmin,
   h(async (req, res) => {
     const body = z
       .object({
@@ -442,6 +442,31 @@ adminRouter.put(
         policies: z.record(z.string().max(32), z.string().max(4000)).optional(),
       })
       .parse(req.body)
+
+    // 「客户约定」两条规则客户开拍前锁地点、交付后取件保存期 —— 按用户要求摄影本人也能改，
+    // 所以这里放开摄影师：只要一次请求只动这两个 policies 键，就允许；其它整店设置仍只给店长。
+    if (req.user?.role !== 'admin') {
+      const policyKeys = Object.keys(body.policies ?? {})
+      const onlyClientTerms =
+        body.businessHours === undefined &&
+        body.payment === undefined &&
+        policyKeys.length > 0 &&
+        policyKeys.every((k) => (POLICY_KEYS as readonly string[]).includes(k))
+      if (!onlyClientTerms) {
+        throw ApiError.forbidden('只有店长能改这项设置；摄影可以改「客户约定」里的两项', 'NOT_ADMIN')
+      }
+    }
+
+    // 两条规则的写入校验：只收整数，越界报 BAD_POLICY（前端也会拦，这里是最后一道）
+    for (const key of POLICY_KEYS) {
+      const raw = body.policies?.[key]
+      if (raw === undefined) continue
+      const n = toPolicyInt(raw)
+      const { min, max } = POLICY_LIMITS[key]
+      if (n === null || n < min || n > max) {
+        throw ApiError.badRequest(`${POLICY_LABELS[key]}需为 ${min}–${max} 的整数（天）`, 'BAD_POLICY')
+      }
+    }
 
     // 收盘时间必须晚于开门时间，否则排期会算出负数时段
     if (body.businessHours?.opensAt && body.businessHours.closesAt && body.businessHours.closesAt <= body.businessHours.opensAt) {

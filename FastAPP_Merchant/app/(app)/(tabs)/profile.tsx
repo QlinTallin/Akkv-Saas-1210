@@ -87,6 +87,12 @@ export default function ProfileScreen() {
         <InfoRow icon="ticket" label="优惠券" hint="发券 / 生成券码 / 核销都在营销管理" onPress={() => router.push('/(app)/(tabs)/marketing')} />
         <InfoRow icon="photos" label="客片精选" hint="上传、置顶与删除客片" onPress={() => router.push('/(app)/samples')} />
         <InfoRow icon="upload" label="订单交付" hint="试修图、成片与交付链接" onPress={() => router.push('/(app)/delivery')} />
+        <InfoRow
+          icon="map-pin"
+          label="客户约定"
+          hint="改地点锁定期 / 取件保存期，对所有订单生效"
+          onPress={() => router.push('/(app)/profile/client-terms')}
+        />
       </Card>
 
       {isStaff ? (

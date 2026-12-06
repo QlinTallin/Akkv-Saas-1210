@@ -66,6 +66,7 @@ function tauriCore(): TauriCore | null {
  */
 const SETTINGS_CARD_KEYS = [
   'studio-schedule',
+  'studio-client-terms',
   'studio-notice',
   'studio-templates',
   'studio-backup',
@@ -133,6 +134,15 @@ export default function AppSettings() {
   const [closedDays, setClosedDays] = useState<number[]>([])
   const [notifyRetouch, setNotifyRetouch] = useState(true)
   const [notifyDeliver, setNotifyDeliver] = useState(true)
+
+  // 客户约定：影响所有单的两条规则，存在 settings.policies；店长与摄影都能改（后端同样放行）。
+  // 保存时把读到的整份 policies 一起带上再覆盖这两键，别的 policies 键不会被冲掉。
+  const [policies, setPolicies] = useState<Record<string, string>>({})
+  const [locationLockDays, setLocationLockDays] = useState(5)
+  const [downloadExpireDays, setDownloadExpireDays] = useState(7)
+  const [clientErr, setClientErr] = useState('')
+  const [clientMsg, setClientMsg] = useState('')
+  const [clientBusy, setClientBusy] = useState(false)
 
   // 常用时间模板（原来在排期页里建，挪到这里统一管）
   const [tpls, setTpls] = useState<ScheduleTemplate[]>([])
@@ -337,8 +347,14 @@ export default function AppSettings() {
       .adminSettings()
       .then((s: Settings) => {
         const p = s.policies ?? {}
+        setPolicies(p)
         setNotifyRetouch(p.notifyRetouch !== '0')
         setNotifyDeliver(p.notifyDeliver !== '0')
+        // 两条规则缺省时后端已补 '5'/'7'；这里仍用 ?? 兜一层，老版本后端也能用
+        const lock = Number(p.locationLockDays ?? '5')
+        const expire = Number(p.downloadExpireDays ?? '7')
+        setLocationLockDays(Number.isFinite(lock) ? lock : 5)
+        setDownloadExpireDays(Number.isFinite(expire) ? expire : 7)
         if (s.businessHours) {
           setDuration(s.businessHours.defaultDurationMin ?? 120)
           setMinSellable(s.businessHours.minSellableMin ?? 30)
@@ -377,6 +393,37 @@ export default function AppSettings() {
       setStudioErr(e instanceof ApiError ? e.message : '保存失败')
     } finally {
       setBusy(false)
+    }
+  }
+
+  /** 客户约定单独保存：摄影也能改，所以不等「保存工作室设置」那个店长专属按钮。 */
+  async function saveClientTerms() {
+    setClientErr('')
+    setClientMsg('')
+    const lock = Math.round(locationLockDays)
+    const expire = Math.round(downloadExpireDays)
+    if (!Number.isFinite(lock) || lock < 0 || lock > 60) {
+      setClientErr('改地点锁定期要填 0–60 的整数（0 = 不额外限制）')
+      return
+    }
+    if (!Number.isFinite(expire) || expire < 7 || expire > 730) {
+      setClientErr('取件保存期要填 7–730 的整数（天）')
+      return
+    }
+    setClientBusy(true)
+    try {
+      const merged: Record<string, string> = {
+        ...policies,
+        locationLockDays: String(lock),
+        downloadExpireDays: String(expire),
+      }
+      await api.saveSettings({ policies: merged } as unknown as Partial<Settings>)
+      setPolicies(merged)
+      setClientMsg('已保存，对所有订单生效')
+    } catch (e) {
+      setClientErr(e instanceof ApiError ? e.message : '保存失败')
+    } finally {
+      setClientBusy(false)
     }
   }
 
@@ -480,16 +527,18 @@ export default function AppSettings() {
           title="工作室设置"
           desc={
             isOwner
-              ? '影响全店：排期规则、通知、常用时间模板与数据备份；改完点最下面的「保存工作室设置」。门店信息与营业时间/定金/预约须知在「内容管理 → 门店与文案」里改。'
-              : '只有店长能改；这一组现在是只读。'
+              ? '影响全店：排期规则、客户约定、通知、常用时间模板与数据备份；改完点最下面的「保存工作室设置」。门店信息与营业时间/定金/预约须知在「内容管理 → 门店与文案」里改。'
+              : '只有「客户约定」摄影可以自己改；这一组的其它设置现在是只读。'
           }
-          badge={isOwner ? null : <Badge tone="muted">只读</Badge>}
+          badge={isOwner ? null : <Badge tone="muted">部分只读</Badge>}
         />
-        <fieldset className="settings-fieldset-plain" disabled={!isOwner}>
+        {/* 客户约定摄影也能改，所以这组不再整体 disabled；其余卡片各自包在 disabled 的 fieldset 里 */}
+        <div className="settings-fieldset-plain">
           {studioErr ? <div className="alert ok">{studioErr}</div> : null}
 
           {/* 0.6.9 密度回收：宽屏把「工作室设置」剩下的 4 张卡排成两列 */}
           <div className="settings-cards">
+          <fieldset className="settings-fieldset-contents" disabled={!isOwner}>
           <Card collapsible open={openCards['studio-schedule']} onToggle={() => toggleCard('studio-schedule')} collapseKey="studio-schedule" title="排期规则" desc="时长决定客户能选哪些时段；闭店日不接单。">
             <div className="settings-fields">
               <Field
@@ -531,6 +580,54 @@ export default function AppSettings() {
             </div>
           </Card>
 
+          </fieldset>
+
+          {/* 客户约定：影响所有订单的两条规则；店长与摄影都能改，单独一个保存按钮 */}
+          <Card collapsible open={openCards['studio-client-terms']} onToggle={() => toggleCard('studio-client-terms')} collapseKey="studio-client-terms" title="客户约定" desc="全店规则：这两项对所有订单生效；店长和摄影都能改。">
+            <div className="settings-fields">
+              <Field
+                layout="inline"
+                label="改地点锁定期（天）"
+                hint="客户在开拍前 N 天内不能再改拍摄地点；0 = 只要还在「待拍摄」就能改，不额外限制。"
+              >
+                <input
+                  className="input settings-num"
+                  type="number"
+                  min={0}
+                  max={60}
+                  step={1}
+                  value={String(locationLockDays)}
+                  onChange={(e) => setLocationLockDays(Number(e.target.value))}
+                  disabled={clientBusy}
+                />
+              </Field>
+              <Field
+                layout="inline"
+                label="取件保存期（天）"
+                hint="交付后客户可下载的时长，7–730 天；到期后由你决定续期或转冷存。"
+              >
+                <input
+                  className="input settings-num"
+                  type="number"
+                  min={7}
+                  max={730}
+                  step={1}
+                  value={String(downloadExpireDays)}
+                  onChange={(e) => setDownloadExpireDays(Number(e.target.value))}
+                  disabled={clientBusy}
+                />
+              </Field>
+              <Field layout="inline" label="保存" hint="改的是全店规则，客户端下次读到设置就按新值执行。">
+                <Button size="md" onClick={() => void saveClientTerms()} disabled={clientBusy}>
+                  {clientBusy ? '保存中…' : '保存客户约定'}
+                </Button>
+              </Field>
+              {clientErr ? <div className="alert danger">{clientErr}</div> : null}
+              {clientMsg ? <div className="alert ok">{clientMsg}</div> : null}
+            </div>
+          </Card>
+
+          <fieldset className="settings-fieldset-contents" disabled={!isOwner}>
           <Card collapsible open={openCards['studio-notice']} onToggle={() => toggleCard('studio-notice')} collapseKey="studio-notice" title="通知" desc="给客户发订阅消息；内容由小程序模板决定。">
             <div className="settings-fields">
               <div className="settings-check-line">
@@ -676,14 +773,15 @@ export default function AppSettings() {
             </div>
             {dataMsg ? <div className="alert ok">{dataMsg}</div> : null}
           </Card>
+          </fieldset>
           </div>
-        </fieldset>
+        </div>
 
         <div className="settings-actions">
           <Button size="md" variant="primary" onClick={() => void saveStudio()} disabled={busy || !isOwner}>
             保存工作室设置
           </Button>
-          {!isOwner ? <span className="field-hint">只有店长能改这一组</span> : null}
+          {!isOwner ? <span className="field-hint">除「客户约定」外，这一组只有店长能改</span> : null}
         </div>
       </div>
 

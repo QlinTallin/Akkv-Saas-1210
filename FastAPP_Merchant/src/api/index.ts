@@ -142,6 +142,13 @@ export const api = {
       policies: Record<string, unknown> | null
     }>('GET', EP.admin.settings),
 
+  /** 保存工作室设置。后端对 policies 是合并写，只传改动的键也不会冲掉别的键。 */
+  saveSettings: (patch: {
+    businessHours?: Record<string, unknown>
+    payment?: Record<string, unknown>
+    policies?: Record<string, string>
+  }) => request<{ ok: boolean }>('PUT', EP.admin.settings, { data: patch }),
+
   // ---- 订单材料：文件 / 沟通 / 完单 ----
   addOrderFile: (
     id: string,
