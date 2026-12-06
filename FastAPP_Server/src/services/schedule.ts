@@ -179,6 +179,21 @@ export async function getMonthSchedule(month: string, photographer: string): Pro
     usedByDate.set(o.scheduled_date, used + duration + Math.max(0, buffer))
   }
 
+  // 商家点了「一键当日已满」→ 当天手排时段全部 capacity=0。
+  // 这类日子营业时长上可能还剩很多分钟，但客户端一档也约不上，所以日历必须显示「已满」。
+  const windowRows = await query<{ date: string; capacity: number | string }>(
+    'SELECT date, capacity FROM schedule_windows WHERE photographer = ? AND date BETWEEN ? AND ?',
+    [photographer, `${month}-01`, monthEnd],
+  )
+  const windowStats = new Map<string, { total: number; zero: number }>()
+  for (const r of windowRows) {
+    const key = String(r.date).slice(0, 10)
+    const stat = windowStats.get(key) ?? { total: 0, zero: 0 }
+    stat.total += 1
+    if (Number(r.capacity) <= 0) stat.zero += 1
+    windowStats.set(key, stat)
+  }
+
   const emptySlots: ScheduleSlotRow[] = []
   return days.map((d) => {
     const base = mapScheduleDay(d, emptySlots) as unknown as ApiScheduleDayOut
@@ -189,6 +204,9 @@ export async function getMonthSchedule(month: string, photographer: string): Pro
     // 运营手工设的 rest 不动；其余按剩余时长判断
     if (base.status !== 'rest' && remainMin < hours.minSellableMin) base.status = 'full'
     else if (base.status === 'full' && remainMin >= hours.minSellableMin) base.status = 'open'
+    // 手排时段全被标成 capacity=0（「一键当日已满」）→ 营业时长上还有空也算已满
+    const wstat = windowStats.get(String(d.date).slice(0, 10))
+    if (base.status !== 'rest' && wstat && wstat.total > 0 && wstat.zero === wstat.total) base.status = 'full'
     return base
   })
 }
@@ -203,11 +221,10 @@ export interface DayDetail {
   location?: string
   durationMin: number
   bufferMin: number
-  slots: Array<{ start: string; end: string; available: boolean; reason?: 'booked' }>
+  slots: Array<{ start: string; end: string; available: boolean; reason?: 'booked' | 'full' }>
   /** 这天是否用了商家手排时段（true 时 slots 就是他排的那几个，不再按套系时长自动切） */
   customSlots?: boolean
 }
-
 /** 某一天，某个商品，还有哪些开始时间可选 */
 export async function getDayDetail(
   date: string,
@@ -245,6 +262,11 @@ export async function getDayDetail(
   const custom = await listWindows(date, photographer)
   const slots = custom.length
     ? custom.map((w) => {
+        // capacity=0 = 商家把这档标成「已满」：客户看得到时段、但选不了。
+        // 这与 rest（整天不接单、客户端看不到任何时段）是两个概念，别混。
+        if (w.capacity <= 0) {
+          return { start: w.startTime, end: w.endTime, available: false, reason: 'full' as const }
+        }
         const clash = booked.some((b) => overlaps(w.startTime, w.endTime, b.start, b.end))
         return { start: w.startTime, end: w.endTime, available: !clash, ...(clash ? { reason: 'booked' as const } : {}) }
       })
@@ -316,6 +338,21 @@ export async function bookSlot(
   }
 
   const request: TimeRange = { start: input.slotStart, end: input.slotEnd }
+
+  // 「一键当日已满」写进来的时段 capacity=0：客户在预约页看得到这一档，但不该能下单。
+  // 这里必须在落单前拦一道，否则绕过前端直接 POST /api/orders 还是能约上。
+  const [dayWindows] = (await conn.query(
+    'SELECT start_time, end_time, capacity FROM schedule_windows WHERE date = ? AND photographer = ?',
+    [input.date, input.photographer],
+  )) as unknown as [Array<{ start_time: string; end_time: string; capacity: number | string }> | []]
+  const blocked = (dayWindows ?? []).find(
+    (w) =>
+      Number(w.capacity) <= 0 &&
+      minutesOf(String(w.start_time).slice(0, 5)) < minutesOf(request.end) &&
+      minutesOf(request.start) < minutesOf(String(w.end_time).slice(0, 5)),
+  )
+  if (blocked) throw ApiError.conflict('这天已排满，不接单，换一天吧', 'DAY_FULL')
+
   for (const row of locked ?? []) {
     const exists: TimeRange = { start: row.slot_start, end: row.slot_end }
     if (
@@ -378,7 +415,9 @@ export async function listWindows(date: string, photographer: string): Promise<D
     id: r.id,
     startTime: String(r.start_time).slice(0, 5),
     endTime: String(r.end_time).slice(0, 5),
-    capacity: Number(r.capacity) || 1,
+    // 注意不能写 `Number(r.capacity) || 1`：capacity=0（已满）会被兜底成 1，
+    // 商家设的「已满」第二天回来一看又变成可约了。
+    capacity: r.capacity === null || r.capacity === undefined ? 1 : Number(r.capacity),
   }))
 }
 
@@ -418,7 +457,7 @@ export async function replaceWindows(
     for (const w of seen) {
       await conn.query(
         'INSERT INTO schedule_windows (id, date, photographer, start_time, end_time, capacity) VALUES (?,?,?,?,?,?)',
-        [newId(), date, photographer, w.start, w.end, Math.min(20, Math.max(1, Math.floor(w.capacity ?? 1)))],
+        [newId(), date, photographer, w.start, w.end, Math.min(20, Math.max(0, Math.floor(w.capacity ?? 1)))],
       )
     }
     // 顺手把这一天标记成营业（排了时段就说明要接单），rest 状态由人手动改回去

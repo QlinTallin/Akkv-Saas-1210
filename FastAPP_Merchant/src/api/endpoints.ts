@@ -6,10 +6,16 @@ export const EP = {
   auth: {
     phoneCode: '/api/auth/phone-code',
     phoneLogin: '/api/auth/phone-login',
+    /** 手机号 + 密码登录（与验证码登录并存，需先在「我的」里设置过密码） */
+    phonePassword: '/api/auth/phone-password',
     me: '/api/auth/me',
   },
   /** 本人改自己的收件邮箱（新订单通知地址） */
   meEmail: '/api/me/email',
+  /** 本人改昵称 */
+  meProfile: '/api/me/profile',
+  /** 本人设置 / 修改登录密码 */
+  mePassword: '/api/me/password',
   site: '/api/site',
   health: '/api/site/health',
   schedules: '/api/schedules',

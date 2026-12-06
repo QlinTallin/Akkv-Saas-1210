@@ -60,6 +60,8 @@ export interface Me {
   photographer?: Photographer
   /** 收件邮箱：新订单通知发到这里；null/undefined = 没绑 */
   email?: string | null
+  /** 是否设置过登录密码；true 时改密码要带原密码 */
+  hasPassword?: boolean
 }
 
 export interface AuthResult {
@@ -238,6 +240,8 @@ export interface CreateCouponInput {
 export interface ContentPackage {
   id: string
   name: string
+  /** 后端 packages 表真实字段，枚举 zhengpian/changzhao；kind 是老字段，接口不返回。 */
+  service_type?: ServiceType
   kind?: string
   description?: string | null
   price: number

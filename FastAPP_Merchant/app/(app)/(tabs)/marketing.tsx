@@ -25,7 +25,10 @@ import { useAccent } from '@/theme/ThemeProvider'
 type Tab = 'coupons' | 'samples' | 'comic' | 'prices'
 
 // TODO(backend): 券的「已领取/已核销」已有真实计数（claimed/used/codes），无需额外接口；
-// 上传宣传图/客片依赖 POST /api/upload（已存在）。
+// 后端 packages.service_type 是枚举 zhengpian/changzhao（没有 kind 字段），前端统一映射成中文。
+const SERVICE_LABEL: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
+
+// 上传封面/客片依赖 POST /api/upload（已存在）。
 
 export default function MarketingScreen() {
   const { user } = useAuth()
@@ -471,40 +474,6 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
     }
   }
 
-  /**
-   * 加一张宣传图（多图）：选图 → POST /api/upload → POST /api/admin/comic-cons/:id/media
-   * 注意这条路径不带 `/content`，带 content 会 404。
-   */
-  async function addPoster(cc: ComicCon) {
-    if (needAdmin()) return
-    setBusyId(cc.id)
-    try {
-      const url = await pickImage()
-      if (!url) return
-      await api.addComicMedia(cc.id, { url, kind: 'poster' })
-      invalidate('admin:content')
-      onChanged()
-    } catch (e) {
-      Alert.alert('上传宣传图失败', e instanceof Error ? e.message : '请重试')
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function removeMedia(cc: ComicCon, mediaId: string) {
-    if (needAdmin()) return
-    setBusyId(cc.id)
-    try {
-      await api.deleteComicMedia(cc.id, mediaId)
-      invalidate('admin:content')
-      onChanged()
-    } catch (e) {
-      Alert.alert('删除宣传图失败', e instanceof Error ? e.message : '请重试')
-    } finally {
-      setBusyId(null)
-    }
-  }
-
   return (
     <View style={{ gap: s.md }}>
       <View style={styles.rowBetween}>
@@ -515,7 +484,6 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
         <Empty title="还没有漫展计划" description="发布漫展后，档期页会关联对应场馆与场照模式" actionTitle="新增漫展计划" onAction={() => setEditing('new')} />
       ) : (
         items.map((cc) => {
-          const posters = (cc.media ?? []).filter((m) => m.kind === 'poster' || !m.kind)
           return (
             <Card key={cc.id} style={{ gap: s.sm }}>
               <View style={styles.rowBetween}>
@@ -532,32 +500,9 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
                 <ExpoImage source={{ uri: cc.cover_url }} style={styles.banner} contentFit="cover" />
               ) : (
                 <Inset>
-                  <Text style={styles.cardSub}>暂无宣传图</Text>
+                  <Text style={styles.cardSub}>暂无封面</Text>
                 </Inset>
               )}
-
-              {posters.length ? (
-                <View style={{ gap: 4 }}>
-                  <Text style={styles.cardSub}>宣传图（{posters.length} 张，小图可长按删除）</Text>
-                  <View style={styles.posterRow}>
-                    {posters.map((m) => (
-                      <Pressable
-                        key={m.id}
-                        onLongPress={() =>
-                          Alert.alert('删除这张宣传图？', '删除后小程序漫展相册里也会消失', [
-                            { text: '取消', style: 'cancel' },
-                            { text: '删除', style: 'destructive', onPress: () => void removeMedia(cc, m.id) },
-                          ])
-                        }
-                      >
-                        <View style={styles.posterThumb}>
-                          <ExpoImage source={{ uri: m.url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                        </View>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
 
               {/* 操作行常驻显示（不再藏进卡片底部） */}
               <View style={styles.rowWrap}>
@@ -569,7 +514,6 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
                   loading={busyId === cc.id}
                   onPress={() => void uploadCover(cc)}
                 />
-                <Button title="加宣传图" icon="plus" size="md" onPress={() => void addPoster(cc)} />
                 <Button
                   title="删除"
                   icon="trash"
@@ -692,7 +636,6 @@ function ComicSheet({
         <Field label="展示排序" value={sort} onChange={setSort} keyboardType="number-pad" />
         <Button title={coverUrl ? '重新选择封面' : '上传封面'} icon="upload" onPress={pickCover} loading={busy} />
         {coverUrl ? <ExpoImage source={{ uri: coverUrl }} style={styles.banner} contentFit="cover" /> : null}
-        <Text style={styles.cardSub}>多张宣传图在保存后到卡片上点「加宣传图」添加。</Text>
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
     </Sheet>
@@ -717,7 +660,12 @@ function PricesTab({ packages, onChanged }: { packages: ContentPackage[]; onChan
                 <Text style={styles.cardTitle} numberOfLines={1}>
                   {p.name}
                 </Text>
-                <Badge tone="muted" label={String(p.kind ?? '')} />
+                {/* 2026-12-06：原来这里读 p.kind，但后端 packages 表只有 service_type
+                    （枚举 zhengpian/changzhao），kind 恒为 undefined → Badge label='' 就是一个灰方块。
+                    现在映射成「正片/场照」，没值就不渲染。 */}
+                {SERVICE_LABEL[p.service_type ?? ''] ? (
+                  <Badge tone="muted" label={SERVICE_LABEL[p.service_type ?? '']} />
+                ) : null}
               </View>
               {/* 2026-12-06：编辑入口从卡片底部的「编辑价格 ›」提到右上角，图标+文字主色按钮 */}
               <Button title="编辑" icon="edit" variant="primary" onPress={() => setEditing(p)} />
@@ -861,6 +809,4 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(17,21,29,0.62)',
   },
   editChipText: { fontSize: 10, color: c.white, fontWeight: '700' },
-  posterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: s.xs },
-  posterThumb: { width: 64, height: 64, borderRadius: r.sm, overflow: 'hidden', backgroundColor: c.cardDeep },
 })

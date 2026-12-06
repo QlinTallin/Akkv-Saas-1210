@@ -97,6 +97,9 @@ async function main(): Promise<void> {
     ['last_login_at', 'DATETIME(3) NULL'],
     // 收件邮箱：摄影师绑定自己的邮箱，新订单通知发到这里（见 src/lib/mail.ts）
     ['email', 'VARCHAR(160) NULL'],
+    // 登录密码哈希（scrypt$salt$hash）。NULL = 还没设置过密码，只能用短信验证码登录；
+    // 「我的 → 设置登录密码」第一次设置，之后改密码要带原密码（见 src/routes/me.ts）。
+    ['password_hash', 'VARCHAR(100) NULL'],
   ])
   // 到场打卡时间（安卓端「我已到场」→ 正计时 → 通知客户）
   await ensureColumns(conn, 'orders', [['started_at', 'DATETIME(3) NULL']])

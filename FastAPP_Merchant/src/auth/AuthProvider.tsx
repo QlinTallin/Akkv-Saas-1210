@@ -9,6 +9,7 @@ interface AuthValue {
   ready: boolean
   isStaff: boolean
   login: (phone: string, code: string) => Promise<Me>
+  loginWithPassword: (phone: string, password: string) => Promise<Me>
   logout: () => Promise<void>
   refresh: () => Promise<void>
 }
@@ -78,9 +79,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.user
   }, [])
 
+  const loginWithPassword = useCallback(async (phone: string, password: string) => {
+    const res = await api.loginWithPassword(phone, password)
+    if (res.user.role === 'customer') {
+      throw new Error('这是客户账号，请用工作室的管理员或摄影师手机号登录')
+    }
+    await setSession(res.token, res.user)
+    setUser(res.user)
+    return res.user
+  }, [])
+
   const value = useMemo<AuthValue>(
-    () => ({ user, ready, isStaff: !!user && user.role !== 'customer', login, logout, refresh }),
-    [user, ready, login, logout, refresh],
+    () => ({
+      user,
+      ready,
+      isStaff: !!user && user.role !== 'customer',
+      login,
+      loginWithPassword,
+      logout,
+      refresh,
+    }),
+    [user, ready, login, loginWithPassword, logout, refresh],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

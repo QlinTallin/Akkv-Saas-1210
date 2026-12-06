@@ -952,7 +952,9 @@ const WINDOWS_BODY = z.object({
       z.object({
         start: z.string().regex(/^\d{2}:\d{2}$/, 'start 需为 HH:mm'),
         end: z.string().regex(/^\d{2}:\d{2}$/, 'end 需为 HH:mm'),
-        capacity: z.number().int().min(1).max(20).optional(),
+        // capacity=0 是合法值：「这天排满、不接单」，客户看得到时段但约不上。
+        // 商家端「一键当日已满」就是把当天所有时段写成 0（不是 rest，rest 客户看不到时段）。
+        capacity: z.number().int().min(0).max(20).optional(),
       }),
     )
     .max(20),

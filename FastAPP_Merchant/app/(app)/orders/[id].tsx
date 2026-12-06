@@ -251,7 +251,9 @@ export default function OrderDetailScreen() {
 
       <Card style={{ gap: s.md }}>
         <StageBar status={order.status} />
-        <Text style={styles.sub}>{ORDER_STAGE_HINT[order.status]}</Text>
+        {/* 已取消时不重复：StageBar 的 cancelled 分支已经写了「订单已取消，档期与优惠券已释放」，
+            再叠一行 ORDER_STAGE_HINT.cancelled 就是同一句话出现两次（用户 2026-12-06 反馈）。 */}
+        {order.status === 'cancelled' ? null : <Text style={styles.sub}>{ORDER_STAGE_HINT[order.status]}</Text>}
       </Card>
 
       <SectionTitle title="交期" />

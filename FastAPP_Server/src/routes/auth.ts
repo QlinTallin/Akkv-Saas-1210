@@ -8,6 +8,7 @@ import { newId, newSmsCode } from '../lib/id'
 import { jscode2session } from '../lib/wechat'
 import { toDateTimeStr, cnNow } from '../lib/time'
 import { FixedWindowLimiter, clientIp } from '../lib/rateLimit'
+import { verifyPassword } from '../lib/password'
 
 export const authRouter = Router()
 
@@ -25,9 +26,11 @@ interface UserRow {
   disabled: number
   /** 收件邮箱：摄影师用来收新订单通知（桌面端设置页/手机端「我的收件邮箱」维护） */
   email: string | null
+  /** 登录密码哈希（scrypt$salt$hash）；NULL = 还没设置过密码 */
+  password_hash: string | null
 }
 
-function toUser(r: UserRow) {
+export function toUser(r: UserRow) {
   return {
     id: r.id,
     nickname: r.nickname || '微信用户',
@@ -37,6 +40,8 @@ function toUser(r: UserRow) {
     ...(r.phone ? { phone: r.phone } : {}),
     ...(r.email ? { email: r.email } : {}),
     ...(r.is_guest ? { isGuest: true } : {}),
+    // 前端「设置/修改登录密码」靠它决定弹两个还是三个输入框
+    hasPassword: Boolean(r.password_hash),
   }
 }
 
@@ -51,9 +56,9 @@ function toAuth(user: UserRow) {
   return { token: signToken(auth), user: toUser(user) }
 }
 
-async function findById(id: string): Promise<UserRow | null> {
+export async function findById(id: string): Promise<UserRow | null> {
   return one<UserRow>(
-    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE id = ? LIMIT 1',
+    'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email, password_hash FROM users WHERE id = ? LIMIT 1',
     [id],
   )
 }
@@ -103,7 +108,7 @@ authRouter.post(
     }
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE openid = ? LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email, password_hash FROM users WHERE openid = ? LIMIT 1',
       [openid],
     )
     if (!user) {
@@ -184,7 +189,7 @@ authRouter.post(
     await exec('DELETE FROM phone_codes WHERE phone = ?', [phone])
 
     let user = await one<UserRow>(
-      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email, password_hash FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
       [phone],
     )
     if (!user) {
@@ -199,6 +204,74 @@ authRouter.post(
       if (!user) throw new ApiError(500, '创建用户失败', 'CREATE_USER_FAILED')
     }
     // 停用账号禁止登录（短信验证码是对的也不行）
+    if (user.disabled) throw ApiError.forbidden('这个账号已停用，请联系店长', 'ACCOUNT_DISABLED')
+    ok(res, toAuth(user))
+  }),
+)
+
+// ------------------------------------------------------------
+// 手机号 + 密码登录：POST /api/auth/phone-password { phone, password }
+//
+// 与验证码登录并存：验证码还是主路径，密码适合老板/员工记住密码后少收短信。
+// 安全策略（用户 2026-12-06 要求）：
+//   - 手机号不存在 / 没设过密码 / 密码不对，一律 401 BAD_CREDENTIALS，不暴露账号是否存在
+//   - 同一手机号连续失败 5 次锁 10 分钟（内存即可；重启后清零，够用）
+//     · 锁定期内返回 429 TOO_MANY_ATTEMPTS（区别于密码错，失败次数不再累计）
+//   - 成功一次即清空失败计数
+// ------------------------------------------------------------
+const MAX_PASSWORD_FAILS = 5
+const PASSWORD_LOCK_MS = 10 * 60_000
+
+interface PasswordFailState {
+  /** 连续失败次数 */
+  fails: number
+  /** 锁到什么时候（毫秒时间戳）；0 = 没锁 */
+  lockedUntil: number
+}
+
+/** key = 手机号；进程内 Map，不上库（多实例部署时各算各的，够商家后台用） */
+const passwordFails = new Map<string, PasswordFailState>()
+
+function passwordLocked(phone: string): boolean {
+  const st = passwordFails.get(phone)
+  if (!st || !st.lockedUntil) return false
+  if (st.lockedUntil > Date.now()) return true
+  // 锁过期，重新开始计数
+  passwordFails.delete(phone)
+  return false
+}
+
+function markPasswordFail(phone: string): void {
+  const st = passwordFails.get(phone) ?? { fails: 0, lockedUntil: 0 }
+  st.fails += 1
+  if (st.fails >= MAX_PASSWORD_FAILS) {
+    st.fails = 0
+    st.lockedUntil = Date.now() + PASSWORD_LOCK_MS
+  }
+  passwordFails.set(phone, st)
+}
+
+authRouter.post(
+  '/phone-password',
+  h(async (req, res) => {
+    const { phone, password } = z.object({ phone: z.string(), password: z.string() }).parse(req.body)
+    if (!PHONE_RE.test(phone)) throw ApiError.badRequest('手机号格式不正确', 'BAD_PHONE')
+    if (passwordLocked(phone)) {
+      throw new ApiError(429, '密码错误次数过多，请 10 分钟后再试', 'TOO_MANY_ATTEMPTS')
+    }
+
+    // 同一手机号可能有多个账号（补录占位），与验证码登录一致：优先最早创建的那个
+    const user = await one<UserRow>(
+      'SELECT id, openid, nickname, avatar_url, phone, role, photographer, is_guest, disabled, email, password_hash FROM users WHERE phone = ? ORDER BY created_at LIMIT 1',
+      [phone],
+    )
+    // 账号不存在 / 没设过密码 / 密码错误：对外同一句 401，避免撞库探测手机号
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      markPasswordFail(phone)
+      throw ApiError.unauthorized('手机号或密码不正确', 'BAD_CREDENTIALS')
+    }
+    passwordFails.delete(phone)
+    // 停用账号禁止登录（密码对也不行）
     if (user.disabled) throw ApiError.forbidden('这个账号已停用，请联系店长', 'ACCOUNT_DISABLED')
     ok(res, toAuth(user))
   }),

@@ -43,11 +43,22 @@ export const api = {
   phoneLogin: (phone: string, code: string) =>
     request<AuthResult>('POST', EP.auth.phoneLogin, { data: { phone, code }, auth: false }),
 
+  /** 手机号 + 密码登录；未设置密码的账号会拿到 401 BAD_CREDENTIALS */
+  loginWithPassword: (phone: string, password: string) =>
+    request<AuthResult>('POST', EP.auth.phonePassword, { data: { phone, password }, auth: false }),
+
   me: () => request<Me>('GET', EP.auth.me),
 
   /** 本人绑定/修改自己的收件邮箱；空字符串 = 清空 */
   updateMyEmail: (email: string) =>
     request<{ email: string | null }>('PUT', EP.meEmail, { data: { email } }),
+
+  /** 本人改昵称（1–20 字），返回更新后的 me */
+  updateProfile: (nickname: string) => request<Me>('PATCH', EP.meProfile, { data: { nickname } }),
+
+  /** 本人设置/修改登录密码：第一次只传 newPassword，已设置过必须带 oldPassword */
+  updatePassword: (input: { oldPassword?: string; newPassword: string }) =>
+    request<{ ok: boolean; hasPassword: boolean }>('POST', EP.mePassword, { data: input }),
 
   health: () => request<{ ok: boolean; time: string }>('GET', EP.health, { auth: false }),
 

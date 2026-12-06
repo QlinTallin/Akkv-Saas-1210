@@ -4,7 +4,6 @@ import { useRouter } from 'expo-router'
 import { api } from '@/api'
 import type { Photographer, ScheduleDay, ScheduleTemplate, ScheduleWindow, ServiceType } from '@/api/types'
 import { useAuth } from '@/auth/AuthProvider'
-import { OrderCard, nameTails } from '@/components/biz/OrderCard'
 import { Button } from '@/components/ui/Button'
 import { Card, Inset } from '@/components/ui/Card'
 import { Field } from '@/components/ui/Field'
@@ -20,6 +19,7 @@ import {
   PRESET_ZHENGPIAN,
   PRESET_CHANGZHAO,
   findConflict,
+  hhmmOf,
   minutesOf,
   normalizeWindows,
 } from '@/lib/time-slots'
@@ -29,6 +29,36 @@ import { useAccent } from '@/theme/ThemeProvider'
 
 const PHOTOGRAPHER_LABELS: Record<Photographer, string> = { qinglin: '青麟', xiaqi: '夏七' }
 const WEEK = weekdayHeaders()
+
+/** 默认营业参数（与后端 services/schedule.ts 的 DEFAULT_HOURS 一致，接口没配时兜底） */
+const DEFAULT_HOURS = {
+  opensAt: '10:00',
+  closesAt: '19:00',
+  defaultDurationMin: 120,
+  defaultBufferMin: 30,
+}
+
+/**
+ * 按「营业时间 + 默认套系时长 + 缓冲」切出当天全部可约时段。
+ * 与后端 lib/slots.ts 的 generateSlots 同一套规则：从开门时间起，每档 durationMin，
+ * 档与档之间留 bufferMin，最后一档必须在关门前结束。
+ */
+function autoWindows(
+  hours: { opensAt: string; closesAt: string; defaultDurationMin: number; defaultBufferMin: number },
+  capacity: number,
+): ScheduleWindow[] {
+  const out: ScheduleWindow[] = []
+  const duration = Math.max(1, Math.floor(hours.defaultDurationMin))
+  const buffer = Math.max(0, Math.floor(hours.defaultBufferMin))
+  let cursor = minutesOf(hours.opensAt)
+  const close = minutesOf(hours.closesAt)
+  // 上限 20 与后端 PUT /api/admin/windows 的 z.array().max(20) 对齐
+  while (cursor + duration <= close && out.length < 20) {
+    out.push({ start: hhmmOf(cursor), end: hhmmOf(cursor + duration), capacity })
+    cursor += duration + buffer
+  }
+  return out
+}
 
 /** 42 格月历（与原版一致：固定 6 行高度，不跳动） */
 function monthCells(month: string) {
@@ -59,10 +89,10 @@ export default function ScheduleScreen() {
   const [tplLocation, setTplLocation] = useState('')
   const [tplEditingId, setTplEditingId] = useState<string | null>(null)
   const [tplBusy, setTplBusy] = useState(false)
+  const [fullBusy, setFullBusy] = useState(false)
 
   const monthQ = useQuery(`schedule:${photographer}:${month}`, () => api.adminSchedules(month, photographer))
   const windowsQ = useQuery(`windows:${photographer}:${selected}`, () => api.adminWindows(selected, photographer))
-  const ordersDateQ = useQuery(`orders:date:${selected}`, () => api.adminOrders({ date: selected }))
   const templatesQ = useQuery('schedule:templates', () => api.scheduleTemplates())
 
   const day = useMemo(
@@ -256,12 +286,15 @@ export default function ScheduleScreen() {
   }
 
   async function oneKeyRest() {
-    Alert.alert('一键当日休息', `把 ${dateLabel(selected)} 设为休息日，客户将无法预约。`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '确认休息',
-        style: 'destructive',
-        onPress: async () => {
+    Alert.alert(
+      '一键当日休息',
+      `把 ${dateLabel(selected)} 设为休息日吗？\n\n休息＝这天不接单，客户看不到可约时段。（若只想让客户看到「已满」，请用右边的「一键当日已满」。）`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确认休息',
+          style: 'destructive',
+          onPress: async () => {
           try {
             await api.setScheduleDay({ date: selected, photographer, status: 'rest' })
             monthQ.reload()
@@ -289,21 +322,52 @@ export default function ScheduleScreen() {
     ])
   }
 
-  async function oneKeyOpen() {
-    Alert.alert('设为开放', `把 ${dateLabel(selected)} 重新开放预约？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '设为开放',
-        onPress: async () => {
-          try {
-            await api.setScheduleDay({ date: selected, photographer, status: 'open' })
-            monthQ.reload()
-          } catch (e) {
-            Alert.alert('设置失败', (e as Error).message)
-          }
-        },
-      },
-    ])
+  /**
+   * 一键当日已满：把当天所有可约空位都占掉 —— 写 schedule_windows 且每档 capacity=0。
+   * 语义与「一键当日休息」不同：休息是客户看不到可约时段（status=rest）；
+   * 已满是客户看得到时段、但一档也约不上（capacity=0）。
+   * 当天已有手排时段时全部置 0；没有手排时按营业时间自动切分后再全部置 0。
+   */
+  async function oneKeyFull() {
+    let hours = DEFAULT_HOURS
+    try {
+      const settings = await api.adminSettings()
+      const bh = settings.businessHours
+      if (bh) {
+        hours = {
+          opensAt: bh.opensAt || DEFAULT_HOURS.opensAt,
+          closesAt: bh.closesAt || DEFAULT_HOURS.closesAt,
+          defaultDurationMin:
+            Number(bh.defaultDurationMin) > 0 ? Number(bh.defaultDurationMin) : DEFAULT_HOURS.defaultDurationMin,
+          defaultBufferMin:
+            Number(bh.defaultBufferMin) >= 0 ? Number(bh.defaultBufferMin) : DEFAULT_HOURS.defaultBufferMin,
+        }
+      }
+    } catch {
+      // 营业参数拉不到就用默认值，不能让「已满」按钮失效
+    }
+    // 已有手排时段 → 全部置 0；没有 → 按营业时间自动切分
+    const next: ScheduleWindow[] = (manual.length ? manual : autoWindows(hours, 0)).map((w) => ({
+      start: w.start,
+      end: w.end,
+      capacity: 0,
+    }))
+    if (!next.length) {
+      Alert.alert('无法设为已满', '这天没有可生成的时段，先检查「营业与规则」里的营业时间')
+      return
+    }
+    setFullBusy(true)
+    try {
+      await api.replaceWindows({ date: selected, photographer, windows: normalizeWindows(next) })
+      setDraft(null)
+      setDraftPreset(null)
+      windowsQ.reload()
+      monthQ.reload()
+    } catch (e) {
+      Alert.alert('设为已满失败', (e as Error).message)
+    } finally {
+      setFullBusy(false)
+    }
   }
 
   function openAdd() {
@@ -339,10 +403,7 @@ export default function ScheduleScreen() {
 
   const monthCellsList = useMemo(() => monthCells(month), [month])
   const today = todayStr()
-  const dateOrders = ordersDateQ.data ?? []
   const templates = templatesQ.data ?? []
-  // 同名客户才补手机尾号（周亦然 · 3797），算一次给所有卡片共用
-  const dateTails = useMemo(() => nameTails(dateOrders), [dateOrders])
   const remainHours = day?.remainMin ? Math.round((day.remainMin / 60) * 10) / 10 : null
 
   return (
@@ -398,7 +459,20 @@ export default function ScheduleScreen() {
             const cell = date ? dayMap.get(date) : undefined
             const isToday = date === today
             const isSelected = date === selected
-            const kind = cell?.kind ?? cell?.mode ?? null
+            const dayRest = cell?.status === 'rest'
+            // 2026-12-06 用户反馈：休息日格子还顶着「正/场」日型角标，看不出这天不接单。
+            // 规则：rest → 只画「休」，不画任何日型字标；否则 正/场 优先看 kind/mode，
+            // 都没配但营业且当天有地点（整月漫展带出来的 location）时显示「场」。
+            const kind = dayRest ? null : (cell?.kind ?? cell?.mode ?? null)
+            const fieldDay = !dayRest && !kind && cell?.status === 'open' && Boolean(cell?.location)
+            const badgeText = dayRest
+              ? '休'
+              : kind === 'zhengpian'
+                ? '正'
+                : kind === 'changzhao' || fieldDay
+                  ? '场'
+                  : null
+            const badgeColor = dayRest ? c.muted : kind === 'zhengpian' ? a.primary : c.warning
             return (
               <Pressable
                 key={`${date || 'blank'}-${idx}`}
@@ -408,14 +482,9 @@ export default function ScheduleScreen() {
               >
                 {date ? (
                   <>
-                    {kind ? (
-                      <View
-                        style={[
-                          styles.kindBadge,
-                          { backgroundColor: kind === 'zhengpian' ? a.primary : c.warning },
-                        ]}
-                      >
-                        <Text style={styles.kindBadgeText}>{kind === 'zhengpian' ? '正' : '场'}</Text>
+                    {badgeText ? (
+                      <View style={[styles.kindBadge, { backgroundColor: badgeColor }]}>
+                        <Text style={styles.kindBadgeText}>{badgeText}</Text>
                       </View>
                     ) : null}
                     <View
@@ -509,7 +578,22 @@ export default function ScheduleScreen() {
                 <Button title="一键当日休息" variant="default" onPress={() => void oneKeyRest()} />
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Button title="一键当日开放" variant="default" onPress={() => void oneKeyOpen()} />
+                <Button
+                  title="一键当日已满"
+                  variant="default"
+                  loading={fullBusy}
+                  onPress={() =>
+                    Alert.alert(
+                      '一键当日已满',
+                      `把 ${dateLabel(selected)} 的当天所有时段都占满吗？\n\n已满＝这天所有时段都占满，客户看得到时段但约不上。` +
+                        (isRest ? '\n\n（这天当前是休息日，确认后会改为「已满」：客户能看到时段、但约不上。）' : ''),
+                      [
+                        { text: '取消', style: 'cancel' },
+                        { text: '确认已满', style: 'destructive', onPress: () => void oneKeyFull() },
+                      ],
+                    )
+                  }
+                />
               </View>
             </View>
             <View style={styles.templateRow}>
@@ -575,7 +659,10 @@ export default function ScheduleScreen() {
 
           {windows.map((w) => {
             const slot = day?.slots?.find((x) => x.start === w.start)
-            const full = slot ? slot.booked >= slot.capacity : false
+            // capacity=0 = 商家把这一档标成「已满」（一键当日已满写进来的）；
+            // 月接口不返回 slots，所以不能只看 booked/capacity，否则会显示成「开放中」。
+            const capped = typeof w.capacity === 'number' && w.capacity <= 0
+            const full = capped || (slot ? slot.booked >= slot.capacity : false)
             const kind = draftPreset ?? day?.kind ?? day?.mode ?? null
             return (
               <View key={`${w.start}-${w.end}`} style={styles.slotCard}>
@@ -610,7 +697,9 @@ export default function ScheduleScreen() {
                   <Text style={[styles.slotState, { color: full ? c.danger : c.success }]}>
                     {full ? '已满' : '开放中'}
                   </Text>
-                  {w.capacity ? (
+                  {capped ? (
+                    <Text style={styles.slotCapacity}>容量 0 场 · 已满不接单</Text>
+                  ) : w.capacity ? (
                     <Text style={styles.slotCapacity}>容量 {w.capacity} 场</Text>
                   ) : (
                     <Text style={styles.slotCapacity}>容量按套系时长自动</Text>
@@ -649,22 +738,6 @@ export default function ScheduleScreen() {
             </View>
           ) : null}
 
-          {/* 只做「当天订单摘要」；全部订单 + 状态筛选在工作台，这里不再有「全部订单」入口 */}
-          <SectionTitle title={`当天订单${dateOrders.length ? `（${dateOrders.length}）` : ''}`} />
-          {dateOrders.length === 0 ? (
-            <Inset>
-              <Text style={styles.restText}>当天暂无订单</Text>
-            </Inset>
-          ) : (
-            dateOrders.map((o) => (
-              <OrderCard
-                key={o.id}
-                order={o}
-                nameTail={dateTails.get(o.id)}
-                onPress={() => router.push(`/(app)/orders/${o.id}`)}
-              />
-            ))
-          )}
         </View>
 
       <Sheet

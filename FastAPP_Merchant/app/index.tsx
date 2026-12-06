@@ -38,10 +38,13 @@ export default function Index() {
 }
 
 function LoginForm() {
-  const { login } = useAuth()
+  const { login, loginWithPassword } = useAuth()
   const a = useAccent()
+  /** false = 短信验证码登录（默认），true = 手机号 + 密码登录 */
+  const [pwdMode, setPwdMode] = useState(false)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
   const [devCode, setDevCode] = useState<string | null>(null)
   const [agree, setAgree] = useState(true)
   const [sending, setSending] = useState(false)
@@ -102,7 +105,12 @@ function LoginForm() {
       setError('请填写正确的 11 位手机号')
       return
     }
-    if (!/^\d{4,6}$/.test(code.trim())) {
+    if (pwdMode) {
+      if (password.length < 6) {
+        setError('请填写登录密码（至少 6 位）')
+        return
+      }
+    } else if (!/^\d{4,6}$/.test(code.trim())) {
       setError('请填写收到的验证码')
       return
     }
@@ -112,7 +120,11 @@ function LoginForm() {
     }
     setBusy(true)
     try {
-      await login(phone.trim(), code.trim())
+      if (pwdMode) {
+        await loginWithPassword(phone.trim(), password)
+      } else {
+        await login(phone.trim(), code.trim())
+      }
       await AsyncStorage.setItem(LAST_PHONE_KEY, phone.trim()).catch(() => undefined)
       // 登录成功由上层 Redirect 跳走
     } catch (e) {
@@ -144,35 +156,58 @@ function LoginForm() {
               maxLength={11}
               required
             />
-            <View style={{ gap: s.sm }}>
+            <Pressable
+              onPress={() => {
+                setPwdMode((v) => !v)
+                setError(null)
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.modeToggle, { color: a.primary }]}>
+                {pwdMode ? '改用短信验证码登录' : '用密码登录'}
+              </Text>
+            </Pressable>
+            {pwdMode ? (
               <Field
-                label="验证码"
-                value={code}
-                onChange={setCode}
-                placeholder="请输入短信验证码"
-                keyboardType="number-pad"
-                maxLength={6}
+                label="登录密码"
+                value={password}
+                onChange={setPassword}
+                placeholder="请输入登录密码"
+                secure
+                maxLength={32}
                 required
               />
-              <Pressable
-                onPress={onSendCode}
-                disabled={sending || countdown > 0}
-                style={styles.codeBtnWrap}
-                accessibilityRole="button"
-              >
-                <Text
-                  style={[
-                    styles.codeBtn,
-                    { color: sending || countdown > 0 ? c.muted : a.primary },
-                  ]}
+            ) : (
+              <View style={{ gap: s.sm }}>
+                <Field
+                  label="验证码"
+                  value={code}
+                  onChange={setCode}
+                  placeholder="请输入短信验证码"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  required
+                />
+                <Pressable
+                  onPress={onSendCode}
+                  disabled={sending || countdown > 0}
+                  style={styles.codeBtnWrap}
+                  accessibilityRole="button"
                 >
-                  {sending ? '发送中…' : countdown > 0 ? `${countdown}s 后重新获取` : '获取验证码'}
-                </Text>
-              </Pressable>
-            </View>
+                  <Text
+                    style={[
+                      styles.codeBtn,
+                      { color: sending || countdown > 0 ? c.muted : a.primary },
+                    ]}
+                  >
+                    {sending ? '发送中…' : countdown > 0 ? `${countdown}s 后重新获取` : '获取验证码'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
           </View>
 
-          {devCode ? <Text style={styles.devCode}>测试环境验证码：{devCode}</Text> : null}
+          {devCode && !pwdMode ? <Text style={styles.devCode}>测试环境验证码：{devCode}</Text> : null}
 
           <Pressable onPress={() => setAgree((v) => !v)} style={styles.agreeRow} accessibilityRole="checkbox">
             <View style={[styles.checkbox, agree && { backgroundColor: a.primary, borderColor: a.primary }]}>
@@ -252,6 +287,7 @@ const styles = StyleSheet.create({
   brandSub: { fontSize: 13, color: c.muted },
   codeBtnWrap: { alignSelf: 'flex-end' },
   codeBtn: { fontSize: 13, fontWeight: '600' },
+  modeToggle: { fontSize: 13, fontWeight: '600', textAlign: 'right' },
   devCode: { fontSize: 12, color: c.success, marginTop: s.sm },
   agreeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: s.sm, marginTop: s.md },
   checkbox: {
