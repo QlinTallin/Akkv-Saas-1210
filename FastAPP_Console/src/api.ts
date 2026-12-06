@@ -5,6 +5,8 @@
  * 开发期 BASE 为空 → 走 vite proxy；上线后设 VITE_API_BASE=https://api.example.com。
  */
 
+import type { DeadlineState } from './deadline'
+
 const BASE: string = import.meta.env.VITE_API_BASE ?? ''
 
 /**
@@ -172,6 +174,17 @@ export interface Order {
   deliveredAt?: string
   selecting?: boolean
   revisionCount?: number
+  /** 交期承诺：下单时按「套系值 ?? 工作室默认」自动算出的两个日期 */
+  selectDeadline?: string | null
+  deliverDeadline?: string | null
+  /** 商家确认交期的时刻（点「确认交期 / 改期」才会写） */
+  promisedAt?: string | null
+  /** 客户确认接受的时刻；改期后会被清空，等客户重新确认 */
+  acceptedAt?: string | null
+  /** 客户申请改期的时刻（派生态，商家改了交期就清空） */
+  promiseChangeAt?: string | null
+  /** 派生值：none | promised | accepted | overdue | change_requested，不落库 */
+  deadlineState?: DeadlineState
   createdAt: string
   updatedAt: string
 }
@@ -287,6 +300,11 @@ const apiBase = {
 
   orderAction: (id: string, action: AdminAction, payload: Record<string, unknown> = {}) =>
     request<Order>('PATCH', `/api/admin/orders/${id}`, { body: { action, ...payload } }),
+
+  /** 交期确认 / 改期：写两个 deadline + promised_at；日期变了会清空客户确认（accepted_at） */
+  promiseOrder: (id: string, payload: { selectDeadline?: string; deliverDeadline?: string }) =>
+    request<Order>('PATCH', `/api/admin/orders/${id}/promise`, { body: payload }),
+
 
   /** 这天开了几个位置、哪个满了、具体几点 —— 排期页「当天排期」卡用的就是它 */
   dayDetail: (date: string, photographer: string, packageId?: string) =>

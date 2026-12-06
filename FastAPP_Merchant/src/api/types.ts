@@ -4,6 +4,9 @@ export type Photographer = 'qinglin' | 'xiaqi'
 export type ServiceType = 'zhengpian' | 'changzhao'
 export type LocationType = 'outdoor' | 'studio' | 'comic'
 
+/** 交期派生状态（后端 deadlineStateOf 算好返回，前端不写库、不重算优先级） */
+export type DeadlineState = 'none' | 'promised' | 'accepted' | 'overdue' | 'change_requested'
+
 /** 与后端 mapOrder 对齐（金额全部是「分」） */
 export interface Order {
   id: string
@@ -32,6 +35,17 @@ export interface Order {
   startedAt?: string
   /** 拷卡完成时间（action=copy_done 时后端写入；没拷卡就没有这个字段，订单详情用它算最终拍摄时长） */
   copiedAt?: string
+  /** 交期：选图截止 / 交付截止（下单时按「套餐值 ?? 工作室默认」自动算） */
+  selectDeadline?: string | null
+  deliverDeadline?: string | null
+  /** 摄影确认交期的时刻 */
+  promisedAt?: string | null
+  /** 客户确认接受的时刻；改期后会被清空 */
+  acceptedAt?: string | null
+  /** 客户申请改期的时刻 */
+  promiseChangeAt?: string | null
+  /** 后端算好的派生状态，未承诺时是 none */
+  deadlineState?: DeadlineState
   retouchImages?: string[]
   downloadUrl?: string
   note?: string

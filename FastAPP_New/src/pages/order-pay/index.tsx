@@ -1,14 +1,19 @@
 import { View } from '@tarojs/components'
 import Taro, { useRouter } from '@tarojs/taro'
+import { useState } from 'react'
 import { api } from '@/api'
 import { USE_MOCK } from '@/api/http'
 import { PageShell } from '@/components/layout/PageShell'
 import { OrderStagePanel } from '@/components/biz/OrderStagePanel'
 import { OrderStatusCard } from '@/components/biz/OrderStatusCard'
 import { PriceSummary } from '@/components/biz/PriceSummary'
+import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { Field } from '@/components/ui/Field'
 import { FormSection } from '@/components/ui/FormSection'
+import { Sheet } from '@/components/ui/Sheet'
 import { useMutation, useQuery } from '@/hooks/useQuery'
+import { canRespondDeadline, deadlineMeta, fmtMd, fmtWhen, overdueDays } from '@/lib/deadline'
 import { copyText, toast } from '@/lib/feedback'
 import { runOrderAction } from '@/lib/order-actions'
 import { formatDate, formatDateTime, formatMoney } from '@/shared/format'
@@ -32,6 +37,33 @@ export default function OrderPayPage() {
     onSuccess: () => void reload(),
     onError: (message) => toast.error(message),
   })
+
+  // ---- 交期承诺：客户确认 / 申请改期（双向确认里的客户半边）----
+  const [changeOpen, setChangeOpen] = useState(false)
+  const [changeNote, setChangeNote] = useState('')
+  const acceptPromise = useMutation(() => api.acceptPromise(id), {
+    onSuccess: () => {
+      toast.success('已确认交期')
+      void reload()
+    },
+    onError: (message) => toast.error(message),
+  })
+  const changePromise = useMutation(() => api.requestPromiseChange(id, changeNote.trim()), {
+    onSuccess: () => {
+      setChangeOpen(false)
+      setChangeNote('')
+      toast.success('已提交，等工作室确认')
+      void reload()
+    },
+    onError: (message) => toast.error(message),
+  })
+  async function submitChange() {
+    if (!changeNote.trim()) {
+      toast.error('请写一句想改到什么时候')
+      return
+    }
+    await changePromise.run()
+  }
 
   const actions = order ? actionsFor(order.status, 'customer') : []
   const primary = actions.find((a) => ACTION_META[a].primary)
@@ -66,6 +98,56 @@ export default function OrderPayPage() {
             <InfoRow label="联系人" value={`${order.contactName} · ${order.contactPhone}`} />
             <InfoRow label="下单时间" value={formatDateTime(order.createdAt)} />
             {order.note ? <InfoRow label="拍摄想法" value={order.note} /> : null}
+          </FormSection>
+
+          {/* 交期承诺：工作室确认日期 → 客户点确认；双方都点了才算"说好" */}
+          <FormSection
+            title="交期承诺"
+            subtitle="工作室确认交图日期后，需要你点一下「确认接受」"
+            extra={<Badge tone={deadlineMeta(order.deadlineState).tone}>{deadlineMeta(order.deadlineState).label}</Badge>}
+          >
+            <View className="flex flex-col gap-3">
+              <View className="flex flex-row items-center justify-between gap-3">
+                <View className="shrink-0 text-[12px] text-muted-foreground">承诺交付</View>
+                <View className="min-w-0 flex-1 text-right text-[13px] font-medium text-foreground">
+                  {order.deliverDeadline ? `${fmtMd(order.deliverDeadline)} 前交付` : '工作室还没确认'}
+                </View>
+              </View>
+              {order.selectDeadline ? (
+                <View className="flex flex-row items-center justify-between">
+                  <View className="text-[12px] text-muted-foreground">选图截止</View>
+                  <View className="text-[12px] text-foreground/80">{fmtMd(order.selectDeadline)}</View>
+                </View>
+              ) : null}
+              {order.acceptedAt ? (
+                <View className="text-[12px] text-success">
+                  已确认 · {fmtWhen(order.acceptedAt)}
+                </View>
+              ) : null}
+              {order.promiseChangeAt ? (
+                <View className="text-[12px] text-warning">已提交改期申请，等工作室给出新日期</View>
+              ) : null}
+              {overdueDays(order) > 0 || order.deadlineState === 'overdue' ? (
+                <View className="rounded-xl bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+                  已超期{overdueDays(order) > 0 ? ` ${overdueDays(order)} 天` : ''}，请联系工作室确认进度
+                </View>
+              ) : null}
+              {canRespondDeadline(order) && !order.acceptedAt ? (
+                <Button
+                  variant="primary"
+                  block
+                  loading={acceptPromise.submitting}
+                  onClick={() => void acceptPromise.run()}
+                >
+                  确认接受交期
+                </Button>
+              ) : null}
+              {canRespondDeadline(order) ? (
+                <Button variant="default" block onClick={() => setChangeOpen(true)}>
+                  申请改期
+                </Button>
+              ) : null}
+            </View>
           </FormSection>
 
           <FormSection title="费用">
@@ -120,6 +202,37 @@ export default function OrderPayPage() {
               </View>
             </View>
           </View>
+
+          <Sheet
+            open={changeOpen}
+            title="申请改期"
+            subtitle="写清希望改到什么时候、为什么，工作室会重新确认并通知你"
+            onClose={() => setChangeOpen(false)}
+            footer={
+              <View className="flex flex-row gap-3">
+                <View className="flex-1">
+                  <Button block onClick={() => setChangeOpen(false)}>
+                    取消
+                  </Button>
+                </View>
+                <View className="flex-1">
+                  <Button variant="primary" block loading={changePromise.submitting} onClick={() => void submitChange()}>
+                    提交
+                  </Button>
+                </View>
+              </View>
+            }
+          >
+            <Field
+              label="想改到什么时候 / 原因"
+              value={changeNote}
+              onChange={setChangeNote}
+              multiline
+              maxlength={500}
+              placeholder="例如：12-26 那周出差，能否提前到 12-24 前交付？"
+              hint={`${changeNote.trim().length}/500`}
+            />
+          </Sheet>
         </View>
       ) : null}
     </PageShell>

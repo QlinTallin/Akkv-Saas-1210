@@ -218,6 +218,8 @@ export interface CouponCode {
   usedAt?: string
 }
 
+export type DeadlineState = 'none' | 'promised' | 'accepted' | 'overdue' | 'change_requested'
+
 export interface Order {
   id: string
   orderNo: string
@@ -258,6 +260,19 @@ export interface Order {
   retouchImages?: string[]
   createdAt: string
   updatedAt: string
+  // ---- 交期承诺（2026-12 新增）----
+  /** 选图截止日（下单时按「套餐值 ?? 工作室默认」自动算） */
+  selectDeadline?: string | null
+  /** 交付截止日（也就是承诺的「几号前交图」） */
+  deliverDeadline?: string | null
+  /** 工作室确认交期的时刻；空 = 还没承诺 */
+  promisedAt?: string | null
+  /** 客户确认接受的时刻；改期后会被后端清空，需要重新确认 */
+  acceptedAt?: string | null
+  /** 客户申请改期的时刻 */
+  promiseChangeAt?: string | null
+  /** 后端算好的派生状态，前端只展示 */
+  deadlineState?: DeadlineState
 }
 
 export interface OrderDelivery {

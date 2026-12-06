@@ -159,6 +159,9 @@ export default function AppSettings() {
   const [policies, setPolicies] = useState<Record<string, string>>({})
   const [locationLockDays, setLocationLockDays] = useState(5)
   const [downloadExpireDays, setDownloadExpireDays] = useState(7)
+  // 交期承诺的默认天数：下单时按「套餐值 ?? 这里」算两个截止日
+  const [slaSelectDays, setSlaSelectDays] = useState(5)
+  const [slaDeliverDays, setSlaDeliverDays] = useState(15)
   const [clientErr, setClientErr] = useState('')
   const [clientMsg, setClientMsg] = useState('')
   const [clientBusy, setClientBusy] = useState(false)
@@ -374,6 +377,10 @@ export default function AppSettings() {
         const expire = Number(p.downloadExpireDays ?? '7')
         setLocationLockDays(Number.isFinite(lock) ? lock : 5)
         setDownloadExpireDays(Number.isFinite(expire) ? expire : 7)
+        const slaSelect = Number(p.slaSelectDays ?? '5')
+        const slaDeliver = Number(p.slaDeliverDays ?? '15')
+        setSlaSelectDays(Number.isFinite(slaSelect) ? slaSelect : 5)
+        setSlaDeliverDays(Number.isFinite(slaDeliver) ? slaDeliver : 15)
         if (s.businessHours) {
           setDuration(s.businessHours.defaultDurationMin ?? 120)
           setMinSellable(s.businessHours.minSellableMin ?? 30)
@@ -449,12 +456,24 @@ export default function AppSettings() {
       setClientErr('取件保存期要填 7–730 的整数（天）')
       return
     }
+    const slaSelect = Math.round(slaSelectDays)
+    const slaDeliver = Math.round(slaDeliverDays)
+    if (!Number.isFinite(slaSelect) || slaSelect < 1 || slaSelect > 90) {
+      setClientErr('选图默认天数要填 1–90 的整数（天）')
+      return
+    }
+    if (!Number.isFinite(slaDeliver) || slaDeliver < 1 || slaDeliver > 180) {
+      setClientErr('交付默认天数要填 1–180 的整数（天）')
+      return
+    }
     setClientBusy(true)
     try {
       const merged: Record<string, string> = {
         ...policies,
         locationLockDays: String(lock),
         downloadExpireDays: String(expire),
+        slaSelectDays: String(slaSelect),
+        slaDeliverDays: String(slaDeliver),
       }
       await api.saveSettings({ policies: merged } as unknown as Partial<Settings>)
       setPolicies(merged)
@@ -670,7 +689,7 @@ export default function AppSettings() {
           </fieldset>
 
           {/* 客户约定：影响所有订单的两条规则；店长与摄影都能改，单独一个保存按钮 */}
-          <Card collapsible open={openCards['studio-client-terms']} onToggle={() => toggleCard('studio-client-terms')} collapseKey="studio-client-terms" title="客户约定" desc="全店规则：这两项对所有订单生效；店长和摄影都能改。">
+          <Card collapsible open={openCards['studio-client-terms']} onToggle={() => toggleCard('studio-client-terms')} collapseKey="studio-client-terms" title="客户约定" desc="全店规则：这几项对所有订单生效；店长和摄影都能改。">
             <div className="settings-fields">
               <Field
                 layout="inline"
@@ -701,6 +720,38 @@ export default function AppSettings() {
                   step={1}
                   value={String(downloadExpireDays)}
                   onChange={(e) => setDownloadExpireDays(Number(e.target.value))}
+                  disabled={clientBusy}
+                />
+              </Field>
+              <Field
+                layout="inline"
+                label="选图默认天数（天）"
+                hint="下单时自动算「选图截止 = 拍摄日 + N 天」；套餐里单独设了值就用套餐的。1–90。"
+              >
+                <input
+                  className="input settings-num"
+                  type="number"
+                  min={1}
+                  max={90}
+                  step={1}
+                  value={String(slaSelectDays)}
+                  onChange={(e) => setSlaSelectDays(Number(e.target.value))}
+                  disabled={clientBusy}
+                />
+              </Field>
+              <Field
+                layout="inline"
+                label="交付默认天数（天）"
+                hint="下单时自动算「交付截止 = 拍摄日 + N 天」；套餐里单独设了值就用套餐的。1–180。"
+              >
+                <input
+                  className="input settings-num"
+                  type="number"
+                  min={1}
+                  max={180}
+                  step={1}
+                  value={String(slaDeliverDays)}
+                  onChange={(e) => setSlaDeliverDays(Number(e.target.value))}
                   disabled={clientBusy}
                 />
               </Field>

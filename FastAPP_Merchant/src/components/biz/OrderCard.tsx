@@ -6,6 +6,7 @@ import type { Order } from '@/api/types'
 import { statusMeta } from '@/lib/order-status'
 import { hhmm, yuan } from '@/lib/format'
 import { placeLine } from '@/lib/location'
+import { overdueDays } from '@/lib/deadline'
 import { useAccent } from '@/theme/ThemeProvider'
 import type { Accent } from '@/theme/accent'
 import { c, s } from '@/theme/tokens'
@@ -53,6 +54,10 @@ export function OrderCard({
               <Badge tone={marker === 'shoot' ? 'warning' : 'primary'} label={marker === 'shoot' ? '要拍' : '要交付'} />
             ) : null}
             <Badge tone={meta.tone} label={meta.label} />
+            {(() => {
+              const late = overdueDays(order)
+              return late > 0 ? <Badge tone="danger" label={`超期 ${late} 天`} /> : null
+            })()}
           </View>
         </View>
 

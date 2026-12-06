@@ -20,7 +20,8 @@ import {
 } from '../lib/plugin'
 import { assertQuota } from '../lib/quota'
 import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../services/schedule'
-import { addMinutes, isDate, isMonth } from '../lib/time'
+import { addMinutes, isDate, isMonth, todayStr } from '../lib/time'
+import { acceptedAtAfterPromiseChange, withDeadline, type Deadlines } from '../lib/deadline'
 import { buildZip } from '../lib/zip'
 import { keyFromUrl, storage } from '../storage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
@@ -48,7 +49,8 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
   scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
   contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
-  copy_folder, copied_at, started_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count, created_at, updated_at`
+  copy_folder, copied_at, started_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count,
+  select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
@@ -116,7 +118,8 @@ adminRouter.get(
       res.type('text/plain; charset=utf-8').send(toPluginLines(pluginOrderListToRecords(orders, statusLabel)))
       return
     }
-    ok(res, orders)
+    // 交期状态是派生值：列表里直接带上，桌面/安卓不用各自算"今天超没超期"
+    ok(res, orders.map((o) => withDeadline(o, todayStr())))
   }),
 )
 
@@ -315,6 +318,76 @@ adminRouter.patch(
 )
 
 // ------------------------------------------------------------
+// PATCH /api/admin/orders/:id/promise —— 商家确认交期 / 改期
+//
+// body { selectDeadline?, deliverDeadline? }（YYYY-MM-DD，可只改一个）
+// 写两列 + promised_at=NOW(3)。若此前客户已确认（accepted_at 有值）且日期真的变了，
+// 把 accepted_at 清空 —— 客户要重新确认，这是"双向确认"的核心规则。
+// 日志 promise_changed 带旧/新日期，方便回溯"当初说好的是哪天"。
+// ------------------------------------------------------------
+const promiseSchema = z.object({
+  selectDeadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').optional(),
+  deliverDeadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').optional(),
+})
+
+adminRouter.patch(
+  '/orders/:id/promise',
+  h(async (req, res) => {
+    const body = promiseSchema.parse(req.body ?? {})
+    if (body.selectDeadline === undefined && body.deliverDeadline === undefined) {
+      throw ApiError.badRequest('没有要确认的交期日期', 'EMPTY_PATCH')
+    }
+    if (body.selectDeadline !== undefined && !isDate(body.selectDeadline)) {
+      throw ApiError.badRequest('选图截止日期不合法', 'BAD_DATE')
+    }
+    if (body.deliverDeadline !== undefined && !isDate(body.deliverDeadline)) {
+      throw ApiError.badRequest('交付截止日期不合法', 'BAD_DATE')
+    }
+
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+
+    const prev: Deadlines = {
+      selectDeadline: order.select_deadline ?? null,
+      deliverDeadline: order.deliver_deadline ?? null,
+    }
+    const next: Deadlines = {
+      selectDeadline: body.selectDeadline ?? prev.selectDeadline,
+      deliverDeadline: body.deliverDeadline ?? prev.deliverDeadline,
+    }
+    if (next.selectDeadline && next.deliverDeadline && next.deliverDeadline < next.selectDeadline) {
+      throw ApiError.badRequest('交付截止不能早于选图截止', 'BAD_DEADLINE_ORDER')
+    }
+
+    // 日期没变 → 保留客户确认；变了 → 置 null（客户重新确认）
+    const acceptedAt = acceptedAtAfterPromiseChange(prev, next, order.accepted_at)
+    await tx(async (conn) => {
+      await conn.query(
+        `UPDATE orders SET select_deadline = ?, deliver_deadline = ?, promised_at = NOW(3),
+           accepted_at = ?, promise_change_at = NULL WHERE id = ?`,
+        [next.selectDeadline, next.deliverDeadline, acceptedAt, id],
+      )
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+        newId(),
+        id,
+        'promise_changed',
+        req.user!.id,
+        JSON.stringify({
+          from: prev,
+          to: next,
+          acceptedCleared: Boolean(order.accepted_at) && acceptedAt === null,
+        }),
+      ])
+    })
+
+    const updated = await loadOrder(id)
+    ok(res, withDeadline(mapOrder(updated!)))
+  }),
+)
+
+// ------------------------------------------------------------
 // GET /api/admin/schedules?month=&photographer=
 // ------------------------------------------------------------
 adminRouter.get(
@@ -444,7 +517,7 @@ adminRouter.put(
       })
       .parse(req.body)
 
-    // 「客户约定」两条规则客户开拍前锁地点、交付后取件保存期 —— 按用户要求摄影本人也能改，
+    // 「客户约定」里的规则客户开拍前锁地点、交付后取件保存期、交期默认天数 —— 按用户要求摄影本人也能改，
     // 所以这里放开摄影师：只要一次请求只动这两个 policies 键，就允许；其它整店设置仍只给店长。
     if (req.user?.role !== 'admin') {
       const policyKeys = Object.keys(body.policies ?? {})
@@ -454,7 +527,7 @@ adminRouter.put(
         policyKeys.length > 0 &&
         policyKeys.every((k) => (POLICY_KEYS as readonly string[]).includes(k))
       if (!onlyClientTerms) {
-        throw ApiError.forbidden('只有店长能改这项设置；摄影可以改「客户约定」里的两项', 'NOT_ADMIN')
+        throw ApiError.forbidden('只有店长能改这项设置；摄影可以改「客户约定」', 'NOT_ADMIN')
       }
     }
 
@@ -1035,7 +1108,7 @@ adminRouter.get(
       [order.id],
     )
     ok(res, {
-      order: mapOrder(order),
+      order: withDeadline(mapOrder(order)),
       customer: { nickname: customer?.nickname ?? '', phone: customer?.phone ?? null },
       files,
       messages,

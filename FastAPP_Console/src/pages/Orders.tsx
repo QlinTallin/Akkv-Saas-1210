@@ -4,6 +4,7 @@ import { api, type AdminAction, type Order, type OrderStatus } from '../api'
 import FreeBoard, { useFreeBoard } from '../components/FreeBoard'
 import { Card, Empty, STATUS_META, STATUS_ORDER, yuan } from '../ui'
 import { useViewMode } from '../lib/prefs'
+import { overdueDays } from '../deadline'
 
 /** 商家动作与状态前置条件（与后端 assertTransition 一致；按钮不合法就不出现） */
 const ACTIONS: { action: AdminAction; label: string; from: OrderStatus[]; kind?: 'primary' | 'danger' }[] = [
@@ -300,6 +301,10 @@ export default function Orders() {
                           </td>
                           <td>
                             <span className={`pill-dot tone-${STATUS_META[o.status].tone}`}>{STATUS_META[o.status].label}</span>
+                            {(() => {
+                              const late = overdueDays(o)
+                              return late > 0 ? <span className="deadline-late deadline-tag">超期 {late} 天</span> : null
+                            })()}
                           </td>
                           <td>
                             <div className="prog">
@@ -510,7 +515,17 @@ function OrderCards({ list, onOpen }: { list: Order[]; onOpen: (id: string) => v
             {o.scheduledDate} {o.slotStart}-{o.slotEnd}
           </div>
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
-            <span className={`tag ${statusTagClass(o.status)}`}>{STATUS_META[o.status].label}</span>
+            <span>
+              <span className={`tag ${statusTagClass(o.status)}`}>{STATUS_META[o.status].label}</span>
+              {(() => {
+                const late = overdueDays(o)
+                return late > 0 ? (
+                  <span className="deadline-late deadline-tag" style={{ fontSize: 11 }}>
+                    超期 {late} 天
+                  </span>
+                ) : null
+              })()}
+            </span>
             <b>{yuan(o.totalAmount)}</b>
           </div>
         </div>

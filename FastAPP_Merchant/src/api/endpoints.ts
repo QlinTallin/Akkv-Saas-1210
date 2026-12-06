@@ -18,6 +18,8 @@ export const EP = {
   admin: {
     orders: '/api/admin/orders',
     orderAction: (id: string) => `/api/admin/orders/${id}`,
+    /** 确认/改交期（店长与摄影师都能改） */
+    promise: (id: string) => `/api/admin/orders/${id}/promise`,
     schedules: '/api/admin/schedules',
     photos: '/api/admin/photos',
     photo: (id: string) => `/api/admin/photos/${id}`,

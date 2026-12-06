@@ -20,6 +20,10 @@ export const EP = {
   order: (id: string) => `/api/orders/${id}`,
   orderPay: (id: string) => `/api/orders/${id}/pay`,
   orderRetouchConfirm: (id: string) => `/api/orders/${id}/retouch-confirm`,
+  /** 客户确认接受交期（未承诺时后端 409 NOT_PROMISED） */
+  orderAcceptPromise: (id: string) => `/api/orders/${id}/accept-promise`,
+  /** 客户申请改期：body { note }，写进 order_messages 并标记 promise_change_at */
+  orderRequestChange: (id: string) => `/api/orders/${id}/request-change`,
   bindPhone: '/api/bind-phone',
   feedback: '/api/feedback',
   admin: {

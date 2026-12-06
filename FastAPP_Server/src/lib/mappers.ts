@@ -25,6 +25,9 @@ export interface PackageRow {
   buffer_min?: number
   retouch_count?: number | null
   selector?: 'workshop' | 'customer'
+  /** 交期承诺：套系级 SLA 天数；NULL = 跟随 settings.policies 的工作室默认 */
+  sla_select_days?: number | null
+  sla_deliver_days?: number | null
   per_person: number
   min_guests: number
   active?: number
@@ -44,6 +47,9 @@ export interface ApiPackage {
   bufferMin?: number
   retouchCount?: number
   selector?: 'workshop' | 'customer'
+  /** 交期承诺：只有套系单独配了才下发，前端据此显示"套系 SLA" */
+  slaSelectDays?: number
+  slaDeliverDays?: number
   perPerson?: boolean
   minGuests?: number
 }
@@ -74,6 +80,13 @@ export function mapPackage(row: PackageRow): ApiPackage {
     out.retouchCount = asNumber(row.retouch_count)
   }
   if (row.selector) out.selector = row.selector
+  // 交期 SLA 是 005 新增列：老库未迁移时字段不存在，只有真的配了才下发
+  if (row.sla_select_days !== undefined && row.sla_select_days !== null && row.sla_select_days > 0) {
+    out.slaSelectDays = asNumber(row.sla_select_days)
+  }
+  if (row.sla_deliver_days !== undefined && row.sla_deliver_days !== null && row.sla_deliver_days > 0) {
+    out.slaDeliverDays = asNumber(row.sla_deliver_days)
+  }
   return out
 }
 
@@ -206,6 +219,12 @@ export interface OrderRow {
   select_opened_at?: string | null
   select_closed_at?: string | null
   revision_count?: number | null
+  // 交期承诺 + 双向确认（005 加列；老库未迁移时字段不存在）
+  select_deadline?: string | null
+  deliver_deadline?: string | null
+  promised_at?: string | null
+  accepted_at?: string | null
+  promise_change_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -244,6 +263,12 @@ export interface ApiOrder {
   deliveredAt?: string
   selecting?: boolean
   revisionCount?: number
+  /** 交期：两个截止日 + 商家/客户确认时刻 + 客户申请改期时刻（deadlineState 由路由层派生） */
+  selectDeadline?: string
+  deliverDeadline?: string
+  promisedAt?: string
+  acceptedAt?: string
+  promiseChangeAt?: string
   createdAt: string
   updatedAt: string
 }
@@ -276,6 +301,11 @@ export function mapOrder(row: OrderRow): ApiOrder {
     ...(row.delivered_at ? { deliveredAt: row.delivered_at } : {}),
     ...(row.select_opened_at && !row.select_closed_at ? { selecting: true } : {}),
     revisionCount: asNumber(row.revision_count ?? 0),
+    ...(row.select_deadline ? { selectDeadline: row.select_deadline } : {}),
+    ...(row.deliver_deadline ? { deliverDeadline: row.deliver_deadline } : {}),
+    ...(row.promised_at ? { promisedAt: row.promised_at } : {}),
+    ...(row.accepted_at ? { acceptedAt: row.accepted_at } : {}),
+    ...(row.promise_change_at ? { promiseChangeAt: row.promise_change_at } : {}),
     ...(row.buffer_min ? { bufferMin: asNumber(row.buffer_min) } : {}),
     locationType: row.location_type,
     locationDetail: row.location_detail ?? '',

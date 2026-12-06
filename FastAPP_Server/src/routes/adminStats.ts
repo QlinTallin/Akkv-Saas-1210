@@ -82,6 +82,22 @@ adminStatsRouter.get(
       query<{ status: string; n: number }>(`SELECT status, COUNT(*) AS n FROM orders ${base} GROUP BY status`, params),
     ])
 
+    // 交期准时率：近 90 天「已交付」单里，实际交付日 <= 承诺交付日的占比。
+    // 只统计有 deliver_deadline 的单（老数据/自动算不出的不算进分母），没数据返回 null，
+    // 不拿 0% 冒充"很差"——0% 是"交了但全超期"，null 才是"还没数据"。
+    const ontimeRows = await query<{ delivered: number; ontime: number }>(
+      `SELECT COUNT(*) AS delivered,
+              SUM(CASE WHEN DATE(delivered_at) <= deliver_deadline THEN 1 ELSE 0 END) AS ontime
+         FROM orders
+        WHERE status = 'delivered'
+          AND delivered_at IS NOT NULL
+          AND deliver_deadline IS NOT NULL
+          AND delivered_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)`,
+    )
+    const ontimeTotal = Number(ontimeRows[0]?.delivered ?? 0)
+    const ontimeCount = Number(ontimeRows[0]?.ontime ?? 0)
+    const ontimeRate = ontimeTotal > 0 ? Math.round((ontimeCount / ontimeTotal) * 1000) / 10 : null
+
     const t = totals[0] ?? {
       orders: 0,
       cancelled: 0,
@@ -118,6 +134,8 @@ adminStatsRouter.get(
       })),
       byPackage: byPackage.map((r) => ({ name: r.package_name, orders: Number(r.orders), paid: Number(r.paid ?? 0) })),
       byStatus: byStatus.map((r) => ({ status: r.status, count: Number(r.n) })),
+      // 交期准时率（近 90 天已交付）；null = 还没有可核算的已交付单
+      ontimeRate,
     })
   }),
 )

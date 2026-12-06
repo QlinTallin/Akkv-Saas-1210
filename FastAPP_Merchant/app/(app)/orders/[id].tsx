@@ -18,6 +18,7 @@ import { Screen } from '@/components/ui/Screen'
 import { invalidate, useQuery } from '@/hooks/useQuery'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
 import { placeLine } from '@/lib/location'
+import { deadlineMeta, fmtMd, fmtWhen, isYmd, overdueDays } from '@/lib/deadline'
 import { ACTION, statusMeta } from '@/lib/order-status'
 import { c, r, s } from '@/theme/tokens'
 import { useAccent } from '@/theme/ThemeProvider'
@@ -49,6 +50,10 @@ export default function OrderDetailScreen() {
   const [equipOpen, setEquipOpen] = useState(false)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  // 交期：确认用直接保存，改期才弹 Sheet 填两个日期
+  const [promiseOpen, setPromiseOpen] = useState(false)
+  const [pSelect, setPSelect] = useState('')
+  const [pDeliver, setPDeliver] = useState('')
 
   const full = q.data
   const order = full?.order
@@ -71,6 +76,50 @@ export default function OrderDetailScreen() {
   // 拷卡完成时间后端有 copied_at；mark_shot 本身不写时间戳，所以最终时长退回操作日志里的 mark_shot 时间。
   const markShotAt = full.logs.find((l) => l.action === 'mark_shot')?.created_at
   const showTimer = order.status === 'waiting_shoot' || Boolean(order.startedAt)
+  const dlMeta = deadlineMeta(order.deadlineState)
+  const dlLate = overdueDays(order)
+
+  function openPromise() {
+    const o = order!
+    setPSelect((o.selectDeadline ?? '').slice(0, 10))
+    setPDeliver((o.deliverDeadline ?? '').slice(0, 10))
+    setPromiseOpen(true)
+  }
+
+  async function savePromise(select: string, deliver: string) {
+    if (!isYmd(select) || !isYmd(deliver)) {
+      Alert.alert('日期格式不对', '请按 YYYY-MM-DD 填写，例如 2026-12-15')
+      return
+    }
+    if (deliver < select) {
+      Alert.alert('日期顺序不对', '交付截止不能早于选图截止')
+      return
+    }
+    setBusy('promise')
+    try {
+      await api.promiseOrder(order!.id, { selectDeadline: select, deliverDeadline: deliver })
+      invalidate('order:')
+      invalidate('orders')
+      await q.reload()
+      setPromiseOpen(false)
+      Alert.alert('交期已保存', '日期有变化会请客户重新确认一次。')
+    } catch (e) {
+      Alert.alert('保存失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** 确认交期：沿用下单时自动算的两个日期（没算出来就先让店长补） */
+  async function confirmPromise() {
+    const o = order!
+    if (!o.selectDeadline || !o.deliverDeadline) {
+      Alert.alert('还没有交期', '这单没算出交期，请用「改期」手动填两个日期。')
+      openPromise()
+      return
+    }
+    await savePromise(o.selectDeadline.slice(0, 10), o.deliverDeadline.slice(0, 10))
+  }
 
   async function saveEquipment() {
     setBusy('equip')
@@ -205,6 +254,39 @@ export default function OrderDetailScreen() {
         <Text style={styles.sub}>{ORDER_STAGE_HINT[order.status]}</Text>
       </Card>
 
+      <SectionTitle title="交期" />
+      <Card style={{ gap: s.sm }}>
+        <View style={styles.rowWrap}>
+          <Badge tone={dlMeta.tone} label={dlMeta.label} />
+          {dlLate > 0 ? <Badge tone="danger" label={`超期 ${dlLate} 天`} /> : null}
+        </View>
+        <View style={styles.kv}>
+          <Text style={styles.kvLabel}>选图截止</Text>
+          <Text style={styles.kvValue}>{fmtMd(order.selectDeadline)}</Text>
+        </View>
+        <View style={styles.kv}>
+          <Text style={styles.kvLabel}>交付截止</Text>
+          <Text style={styles.kvValue}>{fmtMd(order.deliverDeadline)}</Text>
+        </View>
+        {order.acceptedAt ? <Text style={styles.sub}>客户已于 {fmtWhen(order.acceptedAt)} 确认接受</Text> : null}
+        {order.promisedAt && !order.acceptedAt ? (
+          <Text style={styles.sub}>已于 {fmtWhen(order.promisedAt)} 承诺，等客户确认</Text>
+        ) : null}
+        {order.promiseChangeAt ? (
+          <Text style={styles.dlChange}>客户申请改期（{fmtWhen(order.promiseChangeAt)}），请尽快联系确认新日期。</Text>
+        ) : null}
+        <View style={styles.rowWrap}>
+          <Button
+            title={order.promisedAt ? '重新确认交期' : '确认交期'}
+            variant="primary"
+            loading={busy === 'promise'}
+            disabled={order.status === 'cancelled'}
+            onPress={() => void confirmPromise()}
+          />
+          <Button title="改期" disabled={order.status === 'cancelled'} onPress={openPromise} />
+        </View>
+      </Card>
+
       {showTimer ? (
         <>
           <SectionTitle title="拍摄计时" />
@@ -314,6 +396,31 @@ export default function OrderDetailScreen() {
           <Hint>点一行循环切换：未勾选 → 已装包 → 已到场 → 缺失。</Hint>
         </Card>
       )}
+
+      <Sheet
+        open={promiseOpen}
+        title="改交期"
+        onClose={() => setPromiseOpen(false)}
+        footer={
+          <View style={{ flexDirection: 'row', gap: s.md }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Button title="取消" onPress={() => setPromiseOpen(false)} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Button
+                title={busy === 'promise' ? '保存中…' : '保存交期'}
+                variant="primary"
+                loading={busy === 'promise'}
+                onPress={() => void savePromise(pSelect, pDeliver)}
+              />
+            </View>
+          </View>
+        }
+      >
+        <Hint>改日期会清掉客户之前的确认，需要客户在小程序里重新确认。店长和摄影师都能改。</Hint>
+        <Field label="选图截止" value={pSelect} onChange={setPSelect} placeholder="2026-12-15" hint="格式 YYYY-MM-DD" />
+        <Field label="交付截止" value={pDeliver} onChange={setPDeliver} placeholder="2026-12-20" hint="不能早于选图截止" />
+      </Sheet>
 
       <EquipPlanSheet
         open={equipOpen}
@@ -771,6 +878,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '700', color: c.ink },
   sub: { fontSize: 12, color: c.muted, lineHeight: 18 },
   timerCard: { gap: s.md },
+  dlChange: { fontSize: 12, color: c.warning, fontWeight: '600', lineHeight: 18 },
   timerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: s.sm },
   timerValue: { fontSize: 26, fontWeight: '800', color: c.ink, fontVariant: ['tabular-nums'] },
   timerIdle: { fontSize: 22, fontWeight: '700', color: c.muted },

@@ -127,6 +127,9 @@ const PACKAGE_PATCH = z.object({
   durationMin: z.number().int().min(10).max(600).optional(),
   bufferMin: z.number().int().min(0).max(240).optional(),
   retouchCount: z.number().int().min(0).max(999).nullable().optional(),
+  // 交期承诺：套系可单独覆盖工作室默认；传 null = 恢复跟随默认
+  slaSelectDays: z.number().int().min(1).max(90).nullable().optional(),
+  slaDeliverDays: z.number().int().min(1).max(180).nullable().optional(),
   perPerson: z.boolean().optional(),
   minGuests: z.number().int().min(1).max(50).optional(),
   active: z.boolean().optional(),
@@ -166,6 +169,8 @@ adminContentRouter.patch(
       durationMin: 'duration_min',
       bufferMin: 'buffer_min',
       retouchCount: 'retouch_count',
+      slaSelectDays: 'sla_select_days',
+      slaDeliverDays: 'sla_deliver_days',
       perPerson: 'per_person',
       minGuests: 'min_guests',
       active: 'active',

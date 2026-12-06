@@ -63,6 +63,10 @@ export const api = {
   /** 一单的全部材料（计划、设备、文件、沟通） */
   orderFull: (id: string) => request<OrderFull>('GET', EP.admin.orderFull(id)),
 
+  /** 确认交期：只传要改的日期；已有客户确认且日期变了，后端会清空 accepted_at */
+  promiseOrder: (id: string, payload: { selectDeadline?: string; deliverDeadline?: string }) =>
+    request<Order>('PATCH', EP.admin.promise(id), { data: payload }),
+
   /** 行程确认：只改勾选状态，幂等，可断网重发 */
   createOrder: (input: CreateOrderInput) =>
     request<{ id: string; orderNo?: string }>('POST', EP.admin.orders, { data: input }),

@@ -66,6 +66,13 @@ export const api = {
 
   confirmRetouch: (id: string) => request<Order>('POST', EP.orderRetouchConfirm(id)),
 
+  /** 客户确认接受交期：写 accepted_at，日志 promise_accepted */
+  acceptPromise: (id: string) => request<Order>('POST', EP.orderAcceptPromise(id)),
+
+  /** 客户申请改期：note 进 order_messages（sender customer），订单标记 promise_change_at */
+  requestPromiseChange: (id: string, note: string) =>
+    request<Order>('POST', EP.orderRequestChange(id), { data: { note } }),
+
   bindPhone: (phone: string) => request<User>('POST', EP.bindPhone, { data: { phone } }),
 
   sendFeedback: (input: { type: string; content: string; contact?: string }) =>

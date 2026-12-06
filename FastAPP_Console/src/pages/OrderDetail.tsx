@@ -8,6 +8,7 @@ import {
   type OrderStage,
 } from '../api'
 import { Badge, Button, Empty, Field, STATUS_META, yuan } from '../ui'
+import { addDays, deadlineMeta, fmtMd, overdueDays, todayLocal } from '../deadline'
 
 /**
  * 订单详情：一屏一组「小组件」，全站同一套卡片语言。
@@ -103,6 +104,10 @@ export default function OrderDetail() {
   const [stage, setStage] = useState<OrderStage>('retouch')
   const [folder, setFolder] = useState('')
   const [planNote, setPlanNote] = useState('')
+  // 交期：确认 / 改期
+  const [promiseEdit, setPromiseEdit] = useState(false)
+  const [pSelect, setPSelect] = useState('')
+  const [pDeliver, setPDeliver] = useState('')
 
   const finalRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLInputElement>(null)
@@ -193,6 +198,31 @@ export default function OrderDetail() {
   }
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
+
+  /** 打开交期编辑：没有现成日期就按「拍摄日 + 默认 5/15 天」预填，省得手算 */
+  function openPromise() {
+    const base = o?.scheduledDate ?? todayLocal()
+    setPSelect(o?.selectDeadline ?? addDays(base, 5))
+    setPDeliver(o?.deliverDeadline ?? addDays(base, 15))
+    setPromiseEdit(true)
+  }
+
+  /** 保存交期：日期有变化后端会清空客户确认，这里顺手提示一句 */
+  async function savePromise(dates?: { selectDeadline: string; deliverDeadline: string }) {
+    const payload = dates ?? (pSelect && pDeliver ? { selectDeadline: pSelect, deliverDeadline: pDeliver } : null)
+    if (!payload) return
+    setBusy(true)
+    try {
+      await api.promiseOrder(id, payload)
+      await load()
+      setPromiseEdit(false)
+      setMsg('交期已保存；日期有变化会请客户重新确认')
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '保存交期失败')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function run(action: AdminAction, payload: Record<string, unknown> = {}) {
     setBusy(true)
@@ -332,6 +362,10 @@ export default function OrderDetail() {
   }
 
   const meta = STATUS_META[status]
+  const dlMeta = deadlineMeta(o.deadlineState)
+  const dlLate = overdueDays(o)
+  /** DATETIME 字符串直接截到分钟，不经过 Date（避免时区把日期挪一天） */
+  const fmtWhen = (v: string) => v.slice(0, 16).replace('T', ' ')
   const paid = o.paidAmount
   const due = o.totalAmount - o.paidAmount
 
@@ -466,6 +500,70 @@ export default function OrderDetail() {
 
               {status === 'cancelled' ? <span className="muted-sm">订单已取消。</span> : null}
             </div>
+          </Widget>
+
+          {/* 1.5 交期：说好的日子，系统盯住 —— 客户确认前 / 超期 / 申请改期都在这里看 */}
+          <Widget
+            title="交期"
+            hint="下单时按「套系值 ?? 工作室默认」自动算好；确认后客户在小程序点「确认接受」，改期会清空客户确认。"
+            right={<Badge tone={dlMeta.tone}>{dlMeta.label}</Badge>}
+          >
+            <div className="deadline-row">
+              <span>
+                选图截止 <b>{fmtMd(o.selectDeadline)}</b>
+              </span>
+              <span>
+                交付截止 <b>{fmtMd(o.deliverDeadline)}</b>
+              </span>
+              {dlLate > 0 ? <span className="deadline-late">已超期 {dlLate} 天</span> : null}
+              {o.acceptedAt ? (
+                <span>客户已于 {fmtWhen(o.acceptedAt)} 确认接受</span>
+              ) : o.promisedAt ? (
+                <span>已承诺，等客户在小程序确认</span>
+              ) : null}
+            </div>
+
+            {o.promiseChangeAt ? (
+              <div className="alert warn" style={{ marginTop: 10 }}>
+                客户在 {fmtWhen(o.promiseChangeAt)} 申请改期，请重新确认交期后等客户再确认。
+              </div>
+            ) : null}
+
+            {promiseEdit ? (
+              <div className="deadline-edit">
+                <Field layout="inline" label="选图截止">
+                  <input className="input" type="date" value={pSelect} onChange={(e) => setPSelect(e.target.value)} disabled={busy} />
+                </Field>
+                <Field layout="inline" label="交付截止">
+                  <input className="input" type="date" value={pDeliver} onChange={(e) => setPDeliver(e.target.value)} disabled={busy} />
+                </Field>
+                <Button variant="primary" size="md" disabled={busy || !pSelect || !pDeliver} onClick={() => void savePromise()}>
+                  保存交期
+                </Button>
+                <Button size="md" disabled={busy} onClick={() => setPromiseEdit(false)}>
+                  取消
+                </Button>
+              </div>
+            ) : (
+              <div className="flow-actions">
+                <Button
+                  variant="primary"
+                  disabled={busy || status === 'cancelled'}
+                  onClick={() => {
+                    if (o.selectDeadline && o.deliverDeadline) {
+                      void savePromise({ selectDeadline: o.selectDeadline, deliverDeadline: o.deliverDeadline })
+                    } else {
+                      openPromise()
+                    }
+                  }}
+                >
+                  {o.promisedAt ? '重新确认交期' : '确认交期'}
+                </Button>
+                <Button disabled={busy || status === 'cancelled'} onClick={() => openPromise()}>
+                  改期
+                </Button>
+              </div>
+            )}
           </Widget>
 
           {/* 2. 交付结算：钱 → 时间 → 链接 → 本地备份 → 清单（只在交付相关阶段出现） */}

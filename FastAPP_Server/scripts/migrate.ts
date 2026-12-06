@@ -100,6 +100,20 @@ async function main(): Promise<void> {
   ])
   // 到场打卡时间（安卓端「我已到场」→ 正计时 → 通知客户）
   await ensureColumns(conn, 'orders', [['started_at', 'DATETIME(3) NULL']])
+  // 交期承诺 + 双向确认：两个截止日、商家确认时刻、客户确认时刻、客户申请改期时刻
+  // deadlineState 不落库（派生值），所以这里只加"事实"列。
+  await ensureColumns(conn, 'orders', [
+    ['select_deadline', 'DATE NULL'],
+    ['deliver_deadline', 'DATE NULL'],
+    ['promised_at', 'DATETIME(3) NULL'],
+    ['accepted_at', 'DATETIME(3) NULL'],
+    ['promise_change_at', 'DATETIME(3) NULL'],
+  ])
+  // 套系可单独覆盖交期天数：NULL = 跟随工作室默认（settings.policies.slaSelectDays / slaDeliverDays）
+  await ensureColumns(conn, 'packages', [
+    ['sla_select_days', 'INT NULL'],
+    ['sla_deliver_days', 'INT NULL'],
+  ])
   // 排期模板带地点（如"国家会展中心"）；套用模板时写进当天 schedule_days.location
   await ensureColumns(conn, 'schedule_templates', [['location', 'VARCHAR(120) NULL']])
 

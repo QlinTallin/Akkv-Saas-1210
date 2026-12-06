@@ -669,3 +669,28 @@
 :root[data-backdrop='on'][data-theme='dark'] .backdrop-scrim {
   background: var(--x-scrim-page-dark) !important;
 }
+
+/* ---- 交期超期提醒（工作台「待处理」卡上方的红条） ---------------------- */
+.dash-overdue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.dash-overdue b {
+  font-size: 14px;
+  font-weight: 700;
+}
+.dash-overdue span {
+  color: var(--ink-2);
+}
+.dash-overdue:hover {
+  filter: brightness(0.98);
+}

@@ -205,6 +205,12 @@ export default function Dashboard() {
     return { deposit, retouch, balance, total: deposit + retouch + balance }
   }, [orders])
 
+  // 超期单（dealineState 是后端算好的派生值，这里只数数）
+  const overdueCount = useMemo(
+    () => (orders ?? []).filter((o) => o.deadlineState === 'overdue').length,
+    [orders],
+  )
+
   const statusCount = useMemo(() => {
     const map = new Map<OrderStatus, number>()
     for (const o of orders ?? []) map.set(o.status, (map.get(o.status) ?? 0) + 1)
@@ -342,6 +348,12 @@ export default function Dashboard() {
         {/* 2. 待处理 —— 3 列：三项数字点进去就是筛好的订单列表 */}
         <section className="card dash-card dash-todo">
           <CardHead title="待处理" to="/orders" />
+          {overdueCount > 0 ? (
+            <Link className="dash-overdue" to="/orders">
+              <b>超期 {overdueCount} 单</b>
+              <span>已过交付截止，点这里处理 →</span>
+            </Link>
+          ) : null}
           <div className="dash-todo-list">
             <TodoRow to="/orders?status=pending_deposit" label="待收定金" n={pending.deposit} />
             <TodoRow to="/orders?status=retouch_review" label="试修待确认" n={pending.retouch} />

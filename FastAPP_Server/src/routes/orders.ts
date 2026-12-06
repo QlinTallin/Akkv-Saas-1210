@@ -5,6 +5,8 @@ import { exec, one, query, tx } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
 import { mapOrder, type OrderRow } from '../lib/mappers'
+import { computeDeadlines, withDeadline } from '../lib/deadline'
+import { readPolicies, type ReadPolicies } from '../lib/policies'
 import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
 import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
@@ -17,10 +19,17 @@ export const ordersRouter = Router()
 const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type, package_id, package_name,
   package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
   scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
-  contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note, created_at, updated_at`
+  contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
+  select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+}
+
+/** 工作室「客户约定」：交期默认天数从这里取（套系没单独配时回落到这里） */
+async function loadPolicies(): Promise<ReadPolicies> {
+  const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['policies'])
+  return readPolicies(row?.v)
 }
 
 async function loadDepositRule(): Promise<DepositRule> {
@@ -56,7 +65,8 @@ ordersRouter.get(
     }
     sql += ' ORDER BY created_at DESC LIMIT 100'
     const rows = await query<OrderRow>(sql, params)
-    ok(res, rows.map(mapOrder))
+    // deadlineState 是派生值（不落库）：列表和详情用同一套算法
+    ok(res, rows.map((row) => withDeadline(mapOrder(row))))
   }),
 )
 
@@ -73,7 +83,7 @@ ordersRouter.get(
     if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
       throw ApiError.forbidden('无权查看这个订单', 'NOT_ORDER_OWNER')
     }
-    ok(res, mapOrder(order))
+    ok(res, withDeadline(mapOrder(order)))
   }),
 )
 
@@ -121,9 +131,11 @@ ordersRouter.post(
         active: number
         duration_min: number | null
         buffer_min: number | null
+        sla_select_days: number | null
+        sla_deliver_days: number | null
       }
     >(
-      'SELECT id, name, price, price_xiaqi, per_person, min_guests, service_type, active, duration_min, buffer_min FROM packages WHERE id = ? LIMIT 1',
+      'SELECT id, name, price, price_xiaqi, per_person, min_guests, service_type, active, duration_min, buffer_min, sla_select_days, sla_deliver_days FROM packages WHERE id = ? LIMIT 1',
       [input.packageId],
     )
     if (!pkg || pkg.active !== 1) throw ApiError.notFound('套餐不存在或已下架', 'PACKAGE_NOT_FOUND')
@@ -172,6 +184,14 @@ ordersRouter.post(
     }
 
     const amounts = calcAmounts(subtotal, discount, await loadDepositRule())
+    // 交期承诺：下单就把两个截止日算好写进订单（套系值 ?? 工作室默认，基准是拍摄日）。
+    // 这只是"系统按 SLA 算出来的日期"，商家点「确认交期」后才写 promised_at，
+    // 客户点「确认接受」后才写 accepted_at —— 两个时刻分开，才有双向确认。
+    const deadlines = computeDeadlines(
+      input.scheduledDate,
+      { slaSelectDays: pkg.sla_select_days, slaDeliverDays: pkg.sla_deliver_days },
+      await loadPolicies(),
+    )
     const orderId = newId()
     const orderNo = newOrderNo()
 
@@ -191,8 +211,8 @@ ordersRouter.post(
           id, order_no, user_id, photographer, status, service_type, package_id, package_name, package_price,
           guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
           scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail,
-          contact_name, contact_phone, contact_wechat, coupon_id, note
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          contact_name, contact_phone, contact_wechat, coupon_id, note, select_deadline, deliver_deadline
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           orderId,
           orderNo,
@@ -221,6 +241,8 @@ ordersRouter.post(
           input.contactWechat ?? null,
           usedCouponId,
           input.note ?? null,
+          deadlines.selectDeadline,
+          deadlines.deliverDeadline,
         ],
       )
 
@@ -248,7 +270,7 @@ ordersRouter.post(
     const created = await loadOrder(orderId)
     // 新订单邮件通知：异步触发，SMTP 挂了/没配置都不能拖慢客户下单（内部自己吞异常 + 记 mail_skipped）
     void sendOrderCreatedMail(orderId).catch(() => undefined)
-    ok(res, mapOrder(created!))
+    ok(res, withDeadline(mapOrder(created!)))
   }),
 )
 
@@ -414,6 +436,90 @@ ordersRouter.post(
 
     const updated = await loadOrder(id)
     ok(res, mapOrder(updated!))
+  }),
+)
+
+// ------------------------------------------------------------
+// 交期承诺 + 双向确认（客户侧）
+//
+// 商家先 PATCH /api/admin/orders/:id/promise 确认交期（写 promised_at），
+// 客户再 POST accept-promise 确认接受（写 accepted_at），才算"双方说好"。
+// 客户觉得日期不合适可以 request-change：写一条 order_messages + promise_change_at，
+// 商家改期后 accepted_at 会清空（那条规则在 admin 路由里），客户重新确认。
+// ------------------------------------------------------------
+
+/** 订单状态 → order_messages.stage，客户申请改期时按当前阶段归类 */
+function messageStageOf(status: string): 'brief' | 'prepare' | 'shoot' | 'retouch' | 'deliver' | 'after' {
+  if (status === 'pending_deposit') return 'brief'
+  if (status === 'waiting_shoot' || status === 'copying' || status === 'copied' || status === 'selecting') return 'shoot'
+  if (status === 'retouch_review' || status === 'pending_balance') return 'retouch'
+  return 'deliver'
+}
+
+ordersRouter.post(
+  '/:id/accept-promise',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    // 只能确认自己的单：商家不能替客户点"确认接受"（双向确认的意义就在这）
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能确认自己的订单', 'NOT_ORDER_OWNER')
+    if (!order.promised_at) {
+      throw ApiError.conflict('工作室还没确认交期，暂时无法确认', 'NOT_PROMISED')
+    }
+    await tx(async (conn) => {
+      // 确认即视为已处理改期申请：清掉 promise_change_at，状态回到 accepted
+      await conn.query('UPDATE orders SET accepted_at = NOW(3), promise_change_at = NULL WHERE id = ?', [id])
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
+        newId(),
+        id,
+        'promise_accepted',
+        req.user!.id,
+      ])
+    })
+    const updated = await loadOrder(id)
+    ok(res, withDeadline(mapOrder(updated!)))
+  }),
+)
+
+const requestChangeSchema = z.object({
+  note: z.string().trim().min(1, '请说明想改到什么时候').max(500),
+})
+
+ordersRouter.post(
+  '/:id/request-change',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const body = requestChangeSchema.parse(req.body ?? {})
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能对自己的订单申请改期', 'NOT_ORDER_OWNER')
+    if (!order.promised_at) throw ApiError.conflict('工作室还没确认交期，暂时没有可改的日期', 'NOT_PROMISED')
+    if (order.status === 'delivered' || order.status === 'cancelled') {
+      throw ApiError.conflict('订单已结束，不能再申请改期', 'ORDER_CLOSED')
+    }
+
+    await tx(async (conn) => {
+      await conn.query(
+        'INSERT INTO order_messages (id, order_id, stage, sender, body, created_by) VALUES (?,?,?,?,?,?)',
+        [newId(), id, messageStageOf(order.status), 'customer', body.note, req.user!.id],
+      )
+      await conn.query('UPDATE orders SET promise_change_at = NOW(3) WHERE id = ?', [id])
+      await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+        newId(),
+        id,
+        'promise_change_requested',
+        req.user!.id,
+        JSON.stringify({ note: body.note }),
+      ])
+    })
+
+    const updated = await loadOrder(id)
+    ok(res, withDeadline(mapOrder(updated!)))
   }),
 )
 
