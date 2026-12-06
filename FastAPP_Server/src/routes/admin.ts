@@ -1243,6 +1243,12 @@ adminRouter.delete(
     await exec('DELETE FROM order_files WHERE id = ?', [row.id])
     const key = keyFromUrl(row.url)
     if (key) await storage().remove(key).catch(() => undefined)
+    // bug3：删掉的正是当前交付链接（orders.download_url）指向的文件时，必须把链接一起清掉。
+    // 真机：商家先传 final 生成 download_url，再删掉该文件，url 残留 → 客户选图阶段就看到取件链接。
+    if (order.download_url && order.download_url === row.url) {
+      await exec('UPDATE orders SET download_url = NULL WHERE id = ?', [order.id])
+      await log(order.id, 'download_url_cleared', req.user!.id, { url: row.url })
+    }
     await log(order.id, 'file_remove', req.user!.id, { name: row.url })
     ok(res, { ok: true })
   }),

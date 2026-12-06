@@ -36,6 +36,18 @@ async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
 }
 
+/**
+ * 客户视角的订单：成品链接只在「已交付」才给（bug3）。
+ * 商家删掉 final 文件后 orders.download_url 可能残留旧地址，
+ * 客户在选图阶段就看到"取件链接/成品"——这里交付前直接不给该字段，
+ * 前端也就没有可兜底成假链接的输入。
+ */
+function customerOrderView(row: OrderRow): ReturnType<typeof mapOrder> {
+  const view = mapOrder(row)
+  if (view.status !== 'delivered') delete view.downloadUrl
+  return view
+}
+
 /** 客户视角的单条订单留言（只查客户需要的三列，created_by 等内部字段不外泄） */
 async function messagesOfOrder(orderId: string): Promise<CustomerMessageView[]> {
   const rows = await query<{ sender: string; body: string; created_at: string }>(
@@ -100,7 +112,7 @@ ordersRouter.get(
     const rows = await query<OrderRow>(sql, params)
     // deadlineState 是派生值（不落库）：列表和详情用同一套算法；
     // messages 给小程序算"有 N 条新回复"红点（客户视角只有 sender/body/createdAt）
-    const orders = rows.map((row) => withDeadline(mapOrder(row)))
+    const orders = rows.map((row) => withDeadline(customerOrderView(row)))
     const messages = await messagesOfOrders(orders.map((order) => order.id))
     ok(
       res,
@@ -122,7 +134,7 @@ ordersRouter.get(
     if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
       throw ApiError.forbidden('无权查看这个订单', 'NOT_ORDER_OWNER')
     }
-    ok(res, { ...withDeadline(mapOrder(order)), messages: await messagesOfOrder(order.id) })
+    ok(res, { ...withDeadline(customerOrderView(order)), messages: await messagesOfOrder(order.id) })
   }),
 )
 
@@ -350,7 +362,7 @@ ordersRouter.post(
     const created = await loadOrder(orderId)
     // 新订单邮件通知：异步触发，SMTP 挂了/没配置都不能拖慢客户下单（内部自己吞异常 + 记 mail_skipped）
     void sendOrderCreatedMail(orderId).catch(() => undefined)
-    ok(res, withDeadline(mapOrder(created!)))
+    ok(res, withDeadline(customerOrderView(created!)))
   }),
 )
 
@@ -410,7 +422,7 @@ ordersRouter.patch(
     }
 
     const updated = await loadOrder(id)
-    ok(res, mapOrder(updated!))
+    ok(res, customerOrderView(updated!))
   }),
 )
 
@@ -515,7 +527,7 @@ ordersRouter.post(
     })
 
     const updated = await loadOrder(id)
-    ok(res, mapOrder(updated!))
+    ok(res, customerOrderView(updated!))
   }),
 )
 
@@ -552,7 +564,7 @@ ordersRouter.post(
       ])
     })
     const updated = await loadOrder(id)
-    ok(res, withDeadline(mapOrder(updated!)))
+    ok(res, withDeadline(customerOrderView(updated!)))
   }),
 )
 
@@ -591,7 +603,7 @@ ordersRouter.post(
     })
 
     const updated = await loadOrder(id)
-    ok(res, withDeadline(mapOrder(updated!)))
+    ok(res, withDeadline(customerOrderView(updated!)))
   }),
 )
 
@@ -619,7 +631,7 @@ ordersRouter.post(
       ])
     })
     const updated = await loadOrder(id)
-    ok(res, mapOrder(updated!))
+    ok(res, customerOrderView(updated!))
   }),
 )
 
