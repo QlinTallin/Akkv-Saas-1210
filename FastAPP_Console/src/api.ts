@@ -815,7 +815,16 @@ const adminBatch = {
   /** 计划里的设备（可用台账设备，也可用摄影自定义的一件） */
   savePlanEquipment: (
     id: string,
-    body: { planId: string; items: Array<{ equipmentId?: string; customLabel?: string; role?: 'must' | 'optional' | 'spare' }> },
+    body: {
+      planId: string
+      items: Array<{
+        equipmentId?: string
+        customLabel?: string
+        role?: 'must' | 'optional' | 'spare'
+        /** 携带件数 1–99；不传默认 1 */
+        qty?: number
+      }>
+    },
   ) => request<{ count: number }>('PUT', `/api/admin/orders/${id}/plan/equipment`, { body }),
 
   /** 订单补录：按手机号 / 账号 / 昵称找人 */
@@ -919,6 +928,8 @@ export interface PlanEquipment {
   equipment_id: string | null
   custom_label: string | null
   role: 'must' | 'optional' | 'spare'
+  /** 携带件数（同一型号可能带多件） */
+  qty: number
   check_state: 'none' | 'packed' | 'on_site' | 'missing'
   check_note: string | null
   checked_at: string | null

@@ -384,7 +384,10 @@ export default function OrderDetailScreen() {
                 style={styles.equipRow}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.equipName}>{e.name}</Text>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.equipName}>{e.name}</Text>
+                    <Text style={styles.qtyBadge}>×{e.qty ?? 1}</Text>
+                  </View>
                   <Text style={styles.sub}>
                     {ROLE[e.role] ?? e.role}
                     {e.category ? ` · ${e.category}` : ''}
@@ -395,7 +398,7 @@ export default function OrderDetailScreen() {
               </Pressable>
             )
           })}
-          <Hint>点一行循环切换：未勾选 → 已装包 → 已到场 → 缺失。</Hint>
+          <Hint>点一行循环切换：未勾选 → 已装包 → 已到场 → 缺失；同型号多件只占一条，勾选按「件」核对。</Hint>
         </Card>
       )}
 
@@ -666,7 +669,7 @@ function clockOf(iso: string): string {
 }
 
 /** 订单详情里的「编辑当天携带设备」：从内容库多选 + 自定义 + 角色，覆盖保存到 plan_equipment */
-type EditItem = { key: string; equipmentId?: string; label: string; role: EquipRole }
+type EditItem = { key: string; equipmentId?: string; label: string; role: EquipRole; qty: number }
 
 function EquipPlanSheet({
   open,
@@ -698,6 +701,7 @@ function EquipPlanSheet({
         equipmentId: e.equipment_id && e.equipment_id.length === 26 ? e.equipment_id : undefined,
         label: e.name || e.custom_label || e.equipment_id || '未命名设备',
         role: e.role,
+        qty: e.qty ?? 1,
       })),
     )
     setCustom('')
@@ -717,7 +721,7 @@ function EquipPlanSheet({
       return
     }
     setError(null)
-    setItems((prev) => [...prev, { key: `add-${name}-${prev.length}`, equipmentId, label: name, role }])
+    setItems((prev) => [...prev, { key: `add-${name}-${prev.length}`, equipmentId, label: name, role, qty: 1 }])
     setCustom('')
   }
 
@@ -728,6 +732,13 @@ function EquipPlanSheet({
           ? { ...it, role: it.role === 'must' ? 'optional' : it.role === 'optional' ? 'spare' : 'must' }
           : it,
       ),
+    )
+  }
+
+  /** 同一型号可能带多件：步进器只改件数，最小 1（减到 1 就禁用），删除用右侧叉号 */
+  function changeQty(key: string, delta: number) {
+    setItems((prev) =>
+      prev.map((it) => (it.key === key ? { ...it, qty: Math.min(99, Math.max(1, it.qty + delta)) } : it)),
     )
   }
 
@@ -747,6 +758,7 @@ function EquipPlanSheet({
         items.map((it) => ({
           ...(it.equipmentId ? { equipmentId: it.equipmentId } : { customLabel: it.label }),
           role: it.role,
+          qty: it.qty,
         })),
       )
       invalidate('order:')
@@ -792,9 +804,33 @@ function EquipPlanSheet({
       ) : (
         items.map((it) => (
           <View key={it.key} style={styles.planRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.equipName}>{it.label}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.nameRow}>
+                <Text style={styles.equipName} numberOfLines={1}>
+                  {it.label}
+                </Text>
+                <Text style={styles.qtyBadge}>×{it.qty}</Text>
+              </View>
               <Text style={styles.sub}>{it.equipmentId ? '内容库设备' : '自定义设备'}</Text>
+            </View>
+            <View style={styles.qtyStepper}>
+              <Pressable
+                hitSlop={6}
+                disabled={it.qty <= 1}
+                onPress={() => changeQty(it.key, -1)}
+                style={[styles.qtyBtn, it.qty <= 1 && styles.qtyBtnOff]}
+              >
+                <Text style={[styles.qtyBtnText, it.qty <= 1 && styles.qtyBtnTextOff]}>−</Text>
+              </Pressable>
+              <Text style={styles.qtyNum}>{it.qty}</Text>
+              <Pressable
+                hitSlop={6}
+                disabled={it.qty >= 99}
+                onPress={() => changeQty(it.key, 1)}
+                style={[styles.qtyBtn, it.qty >= 99 && styles.qtyBtnOff]}
+              >
+                <Text style={[styles.qtyBtnText, it.qty >= 99 && styles.qtyBtnTextOff]}>＋</Text>
+              </Pressable>
             </View>
             <Pressable hitSlop={6} onPress={() => cycleRole(it.key)}>
               <Text style={styles.roleChip}>{ROLE[it.role]}</Text>
@@ -896,7 +932,24 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
   },
-  equipName: { fontSize: 13, color: c.ink, fontWeight: '600' },
+  equipName: { fontSize: 13, color: c.ink, fontWeight: '600', flexShrink: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  qtyBadge: { fontSize: 11, color: c.muted, fontWeight: '700' },
+  qtyStepper: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  qtyBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: c.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.card,
+  },
+  qtyBtnOff: { opacity: 0.35 },
+  qtyBtnText: { fontSize: 15, lineHeight: 17, color: c.ink, fontWeight: '700' },
+  qtyBtnTextOff: { color: c.muted },
+  qtyNum: { minWidth: 22, textAlign: 'center', fontSize: 13, fontWeight: '700', color: c.ink },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: s.sm },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: s.sm, paddingVertical: 4 },
   fileName: { fontSize: 13, color: c.ink },

@@ -1101,7 +1101,7 @@ adminRouter.get(
       ),
     ])
     const equipment = await query(
-      `SELECT e.id, e.plan_id, e.equipment_id, e.custom_label, e.role, e.check_state, e.check_note, e.checked_at,
+      `SELECT e.id, e.plan_id, e.equipment_id, e.custom_label, e.role, e.qty, e.check_state, e.check_note, e.checked_at,
               COALESCE(q.name, e.custom_label) AS name, q.category, q.brand
          FROM plan_equipment e
          LEFT JOIN equipment q ON q.id = e.equipment_id
@@ -1429,6 +1429,13 @@ adminRouter.put(
   }),
 )
 
+/** 设备件数：1–99，越界夹到边界；非法值按 1（前端步进器已有边界，这里兜底） */
+function clampQty(v: unknown): number {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return 1
+  return Math.min(99, Math.max(1, Math.trunc(n)))
+}
+
 const PLAN_EQ_BODY = z.object({
   planId: z.string().trim().length(26),
   items: z
@@ -1439,6 +1446,8 @@ const PLAN_EQ_BODY = z.object({
         /** 摄影自定义的一件（没进台账），与 equipmentId 二选一 */
         customLabel: z.string().trim().max(64).optional(),
         role: z.enum(['must', 'optional', 'spare']).default('must'),
+        /** 携带件数（同一型号带多件），默认 1 */
+        qty: z.coerce.number().optional(),
       }),
     )
     .max(40),
@@ -1464,8 +1473,8 @@ adminRouter.put(
       let i = 0
       for (const it of b.items) {
         await conn.query(
-          'INSERT INTO plan_equipment (id, plan_id, equipment_id, custom_label, role, sort) VALUES (?,?,?,?,?,?)',
-          [newId(), plan.id, it.equipmentId ?? null, it.customLabel ?? null, it.role, i],
+          'INSERT INTO plan_equipment (id, plan_id, equipment_id, custom_label, role, sort, qty) VALUES (?,?,?,?,?,?,?)',
+          [newId(), plan.id, it.equipmentId ?? null, it.customLabel ?? null, it.role, i, clampQty(it.qty)],
         )
         i += 1
       }

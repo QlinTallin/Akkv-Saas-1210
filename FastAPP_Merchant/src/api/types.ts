@@ -132,6 +132,8 @@ export interface PlanEquipment {
   equipment_id: string | null
   custom_label: string | null
   role: EquipRole
+  /** 携带件数（同一型号可能带多件；后端 1–99） */
+  qty: number
   check_state: EquipCheck
   check_note: string | null
   checked_at: string | null

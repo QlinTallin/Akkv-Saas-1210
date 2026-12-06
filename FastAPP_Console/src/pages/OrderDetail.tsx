@@ -810,6 +810,25 @@ export default function OrderDetail() {
                   </li>
                 ))}
             </ul>
+            <div className="plan-equipment">
+              <p className="muted-sm">当天携带设备</p>
+              {(data?.equipment ?? []).length === 0 ? (
+                <span className="muted-sm">还没有登记设备；在手机端订单详情「编辑清单」里添加。</span>
+              ) : (
+                <ul className="file-list">
+                  {(data?.equipment ?? []).map((e) => (
+                    <li key={e.id}>
+                      <span>{e.name}</span>
+                      <span className="muted-sm">
+                        {' '}
+                        ×{e.qty ?? 1}
+                        {e.role === 'optional' ? ' · 选带' : e.role === 'spare' ? ' · 备用' : ' · 必带'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <input
               ref={planRef}
               type="file"
@@ -821,7 +840,9 @@ export default function OrderDetail() {
                 e.target.value = ''
               }}
             />
-            <p className="muted-sm">设备清单在手机端「今日出行」里勾：已装包 / 现场可用 / 缺件。</p>
+            <p className="muted-sm">
+              设备件数（×N）与核对在手机端「编辑清单 / 设备核对」里改；这里按清单只读展示。
+            </p>
           </Widget> : null}
 
           {vis.copy ? <Widget

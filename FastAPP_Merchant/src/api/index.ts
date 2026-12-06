@@ -99,7 +99,13 @@ export const api = {
   setPlanEquipment: (
     id: string,
     planId: string,
-    items: Array<{ equipmentId?: string; customLabel?: string; role?: 'must' | 'optional' | 'spare' }>,
+    items: Array<{
+      equipmentId?: string
+      customLabel?: string
+      role?: 'must' | 'optional' | 'spare'
+      /** 携带件数 1–99，后端夹取；不传默认 1 */
+      qty?: number
+    }>,
   ) =>
     request<{ count: number }>('PUT', EP.admin.orderPlanEquipment(id), { data: { planId, items } }),
 

@@ -119,6 +119,9 @@ async function main(): Promise<void> {
   ])
   // 排期模板带地点（如"国家会展中心"）；套用模板时写进当天 schedule_days.location
   await ensureColumns(conn, 'schedule_templates', [['location', 'VARCHAR(120) NULL']])
+  // 设备件数：同一型号可能带多件（“我有四个 AD200Pro，每次出门可能不止带一个”）。
+  // 老数据一律补 1；接口层再按 1–99 夹取，这里只负责落列。
+  await ensureColumns(conn, 'plan_equipment', [['qty', 'INT NOT NULL DEFAULT 1 COMMENT \'携带件数（1-99）\'']])
 
   const [doneRows] = await conn.query<mysql.RowDataPacket[]>('SELECT version FROM schema_migrations')
   const done = new Set(doneRows.map((r) => String(r.version)))
