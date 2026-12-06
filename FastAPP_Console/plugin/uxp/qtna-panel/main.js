@@ -1488,7 +1488,11 @@
     if (doc && doc.name) {
       applyDocMatch();
       if (!state.docMatchOrder) warmDetails();
+    } else {
+      applyDocMatch();
     }
+    /* 真机问题（2026-12-06）：切文档后状态也要立刻跟上，不靠等 10s 轮询 */
+    pollOrders();
   }
 
   function findDocMatch() {
@@ -3277,6 +3281,10 @@
     var all = MOCK_ORDERS.map(function (o) {
       return clone(o);
     });
+    /* 仅 mock：截图/验收脚本模拟"另一端改了状态"，用来证明 10s 内自动刷新 */
+    if (typeof window !== 'undefined' && typeof window.__qtnaMockPatchOrders === 'function') {
+      all = window.__qtnaMockPatchOrders(all) || all;
+    }
     /* 0.1.6：mock 只提供全量，视图过滤一律走 filterOrdersForView（与线上同一条路径）。 */
     void view;
     void date;
@@ -4471,14 +4479,98 @@
     });
   }
 
+  /* ================= 数据自动刷新（10s；手动刷新降级为兜底） ================= */
+
+  var ORDER_REFRESH_MS = 10000;
+  var pollOrdersBusy = false;
+
+  /**
+   * 真机问题（2026-12-06）：桌面和 PS 插件都"必须点刷新才更新"。
+   * 插件现在面板可见时每 10s 拉一次订单列表；选中单的详情一起刷。
+   * 关键约束：数据没变绝不动 DOM（空闲探针要求连续 10s DOM 变更 = 0），
+   * renderOrders 只按签名 patch，meta 文本也只在变化时写。
+   */
+  function mergeOrdersList(prev, next) {
+    var byId = {};
+    var i;
+    for (i = 0; i < (prev || []).length; i++) {
+      if (prev[i] && prev[i].id) byId[prev[i].id] = prev[i];
+    }
+    for (i = 0; i < (next || []).length; i++) {
+      var old = byId[next[i].id];
+      if (!old) continue;
+      var cached = state.detailCache[next[i].id];
+      next[i].detail = cached || old.detail;
+      next[i].hasDetail = !!(next[i].detail || old.hasDetail);
+    }
+    return next || [];
+  }
+
+  function pollSelectedDetail() {
+    var id = state.selectedId;
+    if (!id || !state.orders.length) return Promise.resolve();
+    if (state.detailLoading && state.detailLoading[id]) return Promise.resolve();
+    return fetchDetail(id).then(function (detail) {
+      if (!detail || state.selectedId !== id) return;
+      state.detailCache[id] = detail;
+      mergeDetailIntoList(detail);
+      renderOrders();
+      renderNeeds();
+      renderDoc();
+      applyDocMatch();
+    }, function () {});
+  }
+
+  function pollOrders() {
+    if (pollOrdersBusy) return;
+    if (document.visibilityState !== 'visible') return;
+    if (!useMock && !(state.lastAttempt && state.lastAttempt.ok)) return; /* 还没探通桥：首屏交给 refreshAll，别刷无意义请求 */
+    /* mock 默认数据是静态的：没有验收钩子时不轮询，免得空闲探针被无意义唤醒 */
+    if (useMock && typeof window.__qtnaMockPatchOrders !== 'function') return;
+    if (!state.orders.length && !useMock) return;
+    pollOrdersBusy = true;
+    fetchOrders().then(function (orders) {
+      pollOrdersBusy = false;
+      if (!orders) return;
+      var merged = mergeOrdersList(state.orders, orders);
+      if (JSON.stringify(merged) === JSON.stringify(state.orders)) {
+        /* 列表没变化：只把连接状态修回 online，绝不重渲染 */
+        if (state.conn !== 'online' && !state.error) {
+          state.conn = 'online';
+          renderConn();
+        }
+        pollSelectedDetail();
+        return;
+      }
+      state.orders = merged;
+      state.loading = false;
+      state.error = null;
+      state.conn = 'online';
+      renderOrders();
+      renderNeeds();
+      renderDoc();
+      applyDocMatch();
+      var countsSig = state.orders.length + '|' + (state.needsCount || 0) + '|' + state.view + '|' + (state.date || '') + '|' + (state.selectedId || '');
+      if (state.layoutCounts !== countsSig) {
+        state.layoutCounts = countsSig;
+        applyLayout('data:counts');
+      }
+      pollSelectedDetail();
+    }, function () {
+      pollOrdersBusy = false;
+      /* 网络抖动不弹错误条：报错 UI 只在 refreshAll / 手动刷新时出现 */
+    });
+  }
+
   /* ================= 轮询节律（可见性暂停 + 空闲探针） ================= */
 
-  var timers = { doc: 0, conn: 0 };
+  var timers = { doc: 0, conn: 0, data: 0 };
 
   function startTimers() {
     stopTimers();
     timers.doc = setInterval(pollDocument, state.refreshMs || REFRESH_MS_DEFAULT);
     timers.conn = setInterval(pollConn, POLL_CONN_MS);
+    timers.data = setInterval(pollOrders, ORDER_REFRESH_MS);
   }
 
   function stopTimers() {
@@ -4490,6 +4582,10 @@
       clearInterval(timers.conn);
       timers.conn = 0;
     }
+    if (timers.data) {
+      clearInterval(timers.data);
+      timers.data = 0;
+    }
   }
 
   function onVisibilityChange() {
@@ -4497,9 +4593,10 @@
       stopTimers();
       return;
     }
-    /* 面板重新可见：立刻补一次，再恢复节律 */
+    /* 面板重新可见：立刻补一次（文档、连接、订单数据），再恢复节律 */
     pollDocument();
     pollConn();
+    pollOrders();
     startTimers();
   }
 
