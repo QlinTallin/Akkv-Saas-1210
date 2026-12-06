@@ -25,7 +25,9 @@ import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../serv
 import { addMinutes, isDate, isMonth, todayStr } from '../lib/time'
 import { acceptedAtAfterPromiseChange, withDeadline, type Deadlines } from '../lib/deadline'
 import { buildZip } from '../lib/zip'
-import { keyFromUrl, storage } from '../storage'
+import { keyFromUrl, buildKey, storage } from '../storage'
+import { deliveryChoiceOf } from '../lib/deliveryTarget'
+import { buildDeliveryZip } from '../lib/orderPackage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { isAdminForce, isMobileMerchant, MOBILE_ONLY_MESSAGE } from '../lib/clientSource'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
@@ -1245,7 +1247,9 @@ adminRouter.post(
       'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
       [id, order.id, b.kind, b.name, (b.fsName ?? b.name).slice(0, 255), b.url, b.size, b.note ?? null, req.user!.id],
     )
-    if (b.kind === 'final') {
+    // 传终稿不再无条件覆盖取件链接：只在「这一单还没有交付链接」时兜底写一个，
+    // 真正的取件方式由完单弹窗决定（见 /finalize）。否则商家会被一个"自己生成"的链接顶掉。
+    if (b.kind === 'final' && !order.download_url) {
       await exec('UPDATE orders SET download_url = ? WHERE id = ?', [b.url, order.id])
     }
     await log(order.id, 'file_add', req.user!.id, { kind: b.kind, name: b.name })
@@ -1327,7 +1331,11 @@ adminRouter.post(
 )
 
 /**
- * 完单：要求至少有一份终稿或一个交付链接，否则客户拿不到东西。
+ * 完单：必须显式选交付方式——「用已上传的终稿做取件包」或「填外部网盘链接」。
+ *
+ * 背景（真机 2026-12-06）：以前 final 上传就自动写 download_url，完单时商家没机会选，
+ * 客户拿到的链接来源不明。现在由完单请求决定，缺了直接 400（NO_DELIVERY_TARGET）。
+ * 选终稿时：单个文件直接用它的地址，多个文件服务端打成 zip 落对象存储后给链接。
  * 完单后状态进 delivered，同时记下交付时间与完单时间（两个时间不一样，别混）。
  */
 adminRouter.post(
@@ -1336,16 +1344,47 @@ adminRouter.post(
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
-    const finals = await query('SELECT id FROM order_files WHERE order_id = ? AND kind = ? LIMIT 1', [
-      order.id,
-      'final',
-    ])
-    if (finals.length === 0 && !order.download_url) {
-      throw ApiError.badRequest('还没有终稿：先上传终稿或填交付链接，再完单', 'NO_DELIVERY_FILE')
+
+    const choice = deliveryChoiceOf(req.body ?? {})
+    let downloadUrl: string
+    let deliveredBy: 'external' | 'single' | 'package'
+    if (choice.kind === 'external') {
+      downloadUrl = choice.url
+      deliveredBy = 'external'
+    } else {
+      const files = await query<{ id: string; name: string; url: string }>(
+        "SELECT id, name, url FROM order_files WHERE order_id = ? AND kind = 'final' AND (note IS NULL OR note <> 'delivery-package')",
+        [order.id],
+      )
+      const wanted = files.filter((f) => choice.ids.includes(f.id))
+      if (wanted.length !== choice.ids.length) {
+        throw ApiError.badRequest('选中的终稿里有已经不存在的文件，刷新后重选', 'DELIVERY_FILE_NOT_FOUND')
+      }
+      if (wanted.length === 1) {
+        downloadUrl = wanted[0].url
+        deliveredBy = 'single'
+      } else {
+        const pkg = await buildDeliveryZip(order.order_no, wanted, [
+          `客户：${order.contact_name} ${order.contact_phone}`,
+          `套系：${order.package_name}`,
+          `拍摄：${String(order.scheduled_date).slice(0, 10)} ${order.slot_start}-${order.slot_end}`,
+        ])
+        const key = buildKey('delivery', 'zip')
+        await storage().put({ key, body: pkg.zip, contentType: 'application/zip' })
+        downloadUrl = await storage().url(key)
+        // 记一行 order_files（note 打标记），商家在文件列表里也能看见取件包；
+        // 以后再打包时按 note 排除，避免把旧取件包又包进去。
+        await exec(
+          'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+          [newId(), order.id, 'final', `${order.order_no}-取件包.zip`, `${order.order_no}-取件包.zip`, downloadUrl, pkg.zip.length, 'delivery-package', req.user!.id],
+        )
+        deliveredBy = 'package'
+      }
     }
+
     await exec(
-      "UPDATE orders SET status = 'delivered', delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ?",
-      [order.id],
+      "UPDATE orders SET status = 'delivered', download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ?",
+      [downloadUrl, order.id],
     )
 
     // 完单即清理过程沟通：按约定，服务器上只留「交付地址 + 交付文件」，
@@ -1355,6 +1394,7 @@ adminRouter.post(
 
     await log(order.id, 'finalize', req.user!.id, {
       prevStatus: order.status,
+      deliveredBy,
       purgedMessages: (purged as { affectedRows?: number }).affectedRows ?? 0,
     })
     const row = await loadOrder(order.id)
