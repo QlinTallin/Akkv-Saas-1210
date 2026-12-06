@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   api,
+  ApiError,
   type AdminAction,
+  type AdminEquipment,
   type OrderFile,
   type OrderFull,
   type OrderStage,
+  type PlanEquipment,
 } from '../api'
 import { Badge, Button, Empty, Field, STATUS_META, yuan } from '../ui'
 import { addDays, deadlineMeta, fmtMd, overdueDays, todayLocal } from '../deadline'
@@ -119,6 +122,355 @@ type CopyProgress = {
 
 const gb = (n: number) => `${(n / 1073741824).toFixed(2)} GB`
 
+/* ============================ 当天携带设备 ============================
+ *
+ * 手机端「编辑清单」和桌面端这里写的是同一份数据：
+ *   PUT /api/admin/orders/:id/plan/equipment   body: { items: [{ equipmentId?, customLabel?, role, qty }] }
+ * 后端按订单自己找/建 studio_plan，所以客户端不再传 planId（旧接口要 planId，已换掉）。
+ *
+ * 另一个坑：设备库的 id 还是 `eq-1` 这种短 id，而 plan_equipment.equipment_id 只认 26 字符 id，
+ * 所以短 id 一律当成 customLabel 落库 —— 手机端已经是这个策略，两边必须一致，
+ * 否则同一个设备会在两端各存一份、核对时对不上。
+ */
+type EqRole = PlanEquipment['role']
+const EQ_ROLE_LABEL: Record<EqRole, string> = { must: '必带', optional: '选带', spare: '备用' }
+const EQ_CAT_LABEL: Record<AdminEquipment['category'], string> = {
+  body: '机身',
+  lens: '镜头',
+  light: '灯光',
+  gear: '附件',
+}
+/** 设备库里的 id 只有库表 26 字符 id 才能直接挂 equipmentId，其余当自定义名称 */
+const dbEquipmentId = (id?: string | null) => (id && id.length === 26 ? id : undefined)
+
+type EqDraft = {
+  key: string
+  equipmentId?: string
+  label: string
+  role: EqRole
+  qty: number
+}
+
+function eqDraftFromPlan(list: PlanEquipment[]): EqDraft[] {
+  return list.map((e, i) => ({
+    key: `seed-${i}`,
+    equipmentId: dbEquipmentId(e.equipment_id),
+    label: e.name || e.custom_label || '未命名设备',
+    role: e.role,
+    qty: Math.min(99, Math.max(1, e.qty || 1)),
+  }))
+}
+
+/** 保存失败时说人话：接口没上线 / 还是旧契约 / 其它业务错误，分开说 */
+function eqSaveErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 404) {
+      return '后端还没有这个设备清单接口（PUT /plan/equipment），这次没有保存成功；等后端部署后再点一次保存。'
+    }
+    if (e.status === 400) {
+      return `后端还没更新到新契约（${e.code ?? 'BAD_REQUEST'}）：${e.message}。可以先在手机端「编辑清单」里加，桌面等后端上线后再保存。`
+    }
+    return `${e.code ?? `HTTP ${e.status}`} · ${e.message}`
+  }
+  return e instanceof Error ? e.message : '保存失败，请重试'
+}
+
+const EQ_MAX = 40
+
+function PlanEquipmentSheet({
+  orderId,
+  equipment,
+  onClose,
+  onSaved,
+}: {
+  orderId: string
+  equipment: PlanEquipment[]
+  onClose: () => void
+  onSaved: (count: number) => void
+}) {
+  const [lib, setLib] = useState<AdminEquipment[] | null>(null)
+  const [libErr, setLibErr] = useState('')
+  const [draft, setDraft] = useState<EqDraft[]>(() => eqDraftFromPlan(equipment))
+  const [custom, setCustom] = useState('')
+  const [err, setErr] = useState('')
+  const [saving, setSaving] = useState(false)
+  const seq = useRef(0)
+  const nextKey = () => {
+    seq.current += 1
+    return `row-${seq.current}`
+  }
+
+  useEffect(() => {
+    let alive = true
+    api
+      .equipmentUsage()
+      .then((p) => {
+        if (alive) setLib(p.equipment ?? [])
+      })
+      .catch((e) => {
+        if (!alive) return
+        setLib([])
+        setLibErr(e instanceof Error ? e.message : '设备库加载失败')
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  /** 清单里找这条库设备：优先按 26 字符 id，短 id 的按名称 */
+  function findFor(eq: AdminEquipment, equipmentId?: string): EqDraft | undefined {
+    if (equipmentId) return draft.find((d) => d.equipmentId === equipmentId)
+    return draft.find((d) => !d.equipmentId && d.label === eq.name)
+  }
+
+  function toggleLib(eq: AdminEquipment) {
+    const equipmentId = dbEquipmentId(eq.id)
+    const hit = findFor(eq, equipmentId)
+    setErr('')
+    if (hit) {
+      setDraft((prev) => prev.filter((d) => d.key !== hit.key))
+      return
+    }
+    if (draft.length >= EQ_MAX) {
+      setErr(`最多 ${EQ_MAX} 件；清单已经满了，先去掉几件再加。`)
+      return
+    }
+    setDraft((prev) => [
+      ...prev,
+      { key: nextKey(), equipmentId, label: eq.name, role: 'must', qty: 1 },
+    ])
+  }
+
+  function addCustom() {
+    const label = custom.trim()
+    setErr('')
+    if (!label) return
+    if (label.length > 64) {
+      setErr('自定义名称最多 64 个字')
+      return
+    }
+    if (draft.some((d) => !d.equipmentId && d.label === label)) {
+      setErr(`清单里已经有「${label}」了`)
+      return
+    }
+    if (draft.length >= EQ_MAX) {
+      setErr(`最多 ${EQ_MAX} 件；清单已经满了，先去掉几件再加。`)
+      return
+    }
+    setDraft((prev) => [...prev, { key: nextKey(), label, role: 'must', qty: 1 }])
+    setCustom('')
+  }
+
+  function bump(key: string, delta: number) {
+    setDraft((prev) =>
+      prev.map((d) =>
+        d.key === key ? { ...d, qty: Math.min(99, Math.max(1, d.qty + delta)) } : d,
+      ),
+    )
+  }
+
+  function setRole(key: string, role: EqRole) {
+    setDraft((prev) => prev.map((d) => (d.key === key ? { ...d, role } : d)))
+  }
+
+  async function save() {
+    setErr('')
+    setSaving(true)
+    try {
+      const items = draft.map((d) =>
+        d.equipmentId
+          ? { equipmentId: d.equipmentId, role: d.role, qty: d.qty }
+          : { customLabel: d.label, role: d.role, qty: d.qty },
+      )
+      await api.setPlanEquipment(orderId, items)
+      onSaved(items.length)
+    } catch (e) {
+      setErr(eqSaveErrorText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // 库里的每一件（勾选即加入清单；已加入的直接在这里改件数与角色）
+  const libRows = (lib ?? []).map((eq) => ({ eq, equipmentId: dbEquipmentId(eq.id) }))
+  // 清单里有、库里没有的：手写设备，或库设备被删了 —— 也要能减件数和移除
+  const extraRows = draft.filter(
+    (d) => !(lib ?? []).some((eq) => {
+      const equipmentId = dbEquipmentId(eq.id)
+      return equipmentId ? d.equipmentId === equipmentId : !d.equipmentId && d.label === eq.name
+    }),
+  )
+
+  return (
+    <>
+      <div className="dev-sheet-mask" onClick={onClose} />
+      <aside className="dev-sheet" role="dialog" aria-modal="true" aria-label="当天携带设备">
+        <div className="dev-sheet-head">
+          <div>
+            <b>当天携带设备</b>
+            <p className="muted-sm" style={{ margin: '4px 0 0' }}>
+              勾选设备、改件数（− N ＋）和「必带 / 选带 / 备用」；清单外的也能手写。保存后手机端「设备核对」看到的是同一份。
+            </p>
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭">
+            ✕
+          </button>
+        </div>
+
+        <div className="stack">
+          <p className="field-label" style={{ margin: 0 }}>
+            已选 {draft.length} 件
+            {draft.length ? ` · ${draft.filter((d) => d.role === 'must').length} 件必带` : ''}
+          </p>
+
+          {lib === null ? (
+            <p className="muted-sm">加载设备库…</p>
+          ) : (
+            <ul className="plan-eq-list">
+              {libRows.map(({ eq, equipmentId }) => {
+                const hit = findFor(eq, equipmentId)
+                return (
+                  <li key={eq.id} className={hit ? 'plan-eq-row is-on' : 'plan-eq-row'}>
+                    <input
+                      type="checkbox"
+                      className="ui-check-input"
+                      checked={!!hit}
+                      onChange={() => toggleLib(eq)}
+                      aria-label={`${eq.name} 要带`}
+                    />
+                    <div className="plan-eq-main">
+                      <div className="plan-eq-name">{eq.name}</div>
+                      <div className="plan-eq-sub">
+                        {EQ_CAT_LABEL[eq.category] ?? eq.category}
+                        {eq.brand ? ` · ${eq.brand}` : ''}
+                        {eq.status === 'repairing' ? ' · 维修中' : ''}
+                      </div>
+                    </div>
+                    <div className="plan-eq-stepper">
+                      <button
+                        type="button"
+                        onClick={() => hit && bump(hit.key, -1)}
+                        disabled={!hit || hit.qty <= 1}
+                        aria-label={`${eq.name} 少带一件`}
+                      >
+                        −
+                      </button>
+                      <span className="plan-eq-qty">{hit ? hit.qty : 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => hit && bump(hit.key, 1)}
+                        disabled={!hit || hit.qty >= 99}
+                        aria-label={`${eq.name} 多带一件`}
+                      >
+                        ＋
+                      </button>
+                    </div>
+                    <select
+                      className="plan-eq-role"
+                      value={hit ? hit.role : 'must'}
+                      disabled={!hit}
+                      onChange={(e) => hit && setRole(hit.key, e.target.value as EqRole)}
+                      aria-label={`${eq.name} 必带 / 选带 / 备用`}
+                    >
+                      <option value="must">必带</option>
+                      <option value="optional">选带</option>
+                      <option value="spare">备用</option>
+                    </select>
+                  </li>
+                )
+              })}
+
+              {extraRows.map((d) => (
+                <li key={d.key} className="plan-eq-row is-on">
+                  <input
+                    type="checkbox"
+                    className="ui-check-input"
+                    checked
+                    onChange={() => setDraft((prev) => prev.filter((x) => x.key !== d.key))}
+                    aria-label={`${d.label} 要带`}
+                  />
+                  <div className="plan-eq-main">
+                    <div className="plan-eq-name">{d.label}</div>
+                    <div className="plan-eq-sub">手写 / 库外设备</div>
+                  </div>
+                  <div className="plan-eq-stepper">
+                    <button
+                      type="button"
+                      onClick={() => bump(d.key, -1)}
+                      disabled={d.qty <= 1}
+                      aria-label={`${d.label} 少带一件`}
+                    >
+                      −
+                    </button>
+                    <span className="plan-eq-qty">{d.qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => bump(d.key, 1)}
+                      disabled={d.qty >= 99}
+                      aria-label={`${d.label} 多带一件`}
+                    >
+                      ＋
+                    </button>
+                  </div>
+                  <select
+                    className="plan-eq-role"
+                    value={d.role}
+                    onChange={(e) => setRole(d.key, e.target.value as EqRole)}
+                    aria-label={`${d.label} 必带 / 选带 / 备用`}
+                  >
+                    <option value="must">必带</option>
+                    <option value="optional">选带</option>
+                    <option value="spare">备用</option>
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {libErr ? (
+            <p className="warn-text">
+              设备库没加载出来（{libErr}）——不影响手写和保存已选清单。
+            </p>
+          ) : null}
+
+          <div>
+            <p className="field-label" style={{ margin: '0 0 6px' }}>
+              手写清单外设备
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                className="input"
+                value={custom}
+                maxLength={64}
+                placeholder="如：反光板 / 客户的胶卷机"
+                onChange={(e) => setCustom(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addCustom()
+                  }
+                }}
+              />
+              <Button onClick={addCustom} disabled={!custom.trim()}>
+                加入
+              </Button>
+            </div>
+          </div>
+
+          {err ? <p className="error-text">{err}</p> : null}
+        </div>
+
+        <div className="dev-sheet-foot">
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save()}>
+            {saving ? '保存中…' : `保存清单（${draft.length} 件）`}
+          </Button>
+        </div>
+      </aside>
+    </>
+  )
+}
+
 export default function OrderDetail() {
   const { id = '' } = useParams()
   const [data, setData] = useState<OrderFull | null>(null)
@@ -147,6 +499,8 @@ export default function OrderDetail() {
   // copyProg 来自 Rust 的 copy-progress 事件，画真进度条而不是一句"复制中…"。
   const [copying, setCopying] = useState(false)
   const [copyProg, setCopyProg] = useState<CopyProgress | null>(null)
+  // 当天携带设备的编辑抽屉（与手机端同一份数据）
+  const [eqOpen, setEqOpen] = useState(false)
 
   useEffect(() => {
     if (!inDesktop) return
@@ -846,9 +1200,14 @@ export default function OrderDetail() {
             title="拍摄计划"
             hint={planLocked ? '拍完了，计划只读；要补记请让店长改' : '客户的需求 & 你要做的事，出一次就够了'}
             right={
-              <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
-                传 PDF
-              </Button>
+              <>
+                <Button disabled={busy || planLocked} onClick={() => setEqOpen(true)}>
+                  + 添加设备
+                </Button>
+                <Button disabled={busy || planLocked} onClick={() => planRef.current?.click()}>
+                  传 PDF
+                </Button>
+              </>
             }
           >
             {planLocked ? (
@@ -877,12 +1236,14 @@ export default function OrderDetail() {
             <div className="plan-equipment">
               <p className="muted-sm">当天携带设备</p>
               {(data?.equipment ?? []).length === 0 ? (
-                <span className="muted-sm">还没有登记设备；在手机端订单详情「编辑清单」里添加。</span>
+                <span className="muted-sm">
+                  还没有登记设备；点右上角「+ 添加设备」，或让手机端在「编辑清单」里加。
+                </span>
               ) : (
                 <ul className="file-list">
                   {(data?.equipment ?? []).map((e) => (
                     <li key={e.id}>
-                      <span>{e.name}</span>
+                      <span>{e.name || e.custom_label || '设备'}</span>
                       <span className="muted-sm">
                         {' '}
                         ×{e.qty ?? 1}
@@ -905,7 +1266,7 @@ export default function OrderDetail() {
               }}
             />
             <p className="muted-sm">
-              设备件数（×N）与核对在手机端「编辑清单 / 设备核对」里改；这里按清单只读展示。
+              这份清单和手机端「编辑清单」是同一份；到场逐件核对仍由摄影师在手机端「设备核对」里做。
             </p>
           </Widget> : null}
 
@@ -1123,6 +1484,24 @@ export default function OrderDetail() {
           </Widget>
         </aside>
       </div>
+
+      {eqOpen ? (
+        <PlanEquipmentSheet
+          orderId={id}
+          equipment={data?.equipment ?? []}
+          onClose={() => setEqOpen(false)}
+          onSaved={(count) => {
+            setEqOpen(false)
+            void load().then(() =>
+              setMsg(
+                count
+                  ? `已保存当天携带设备 ${count} 件；手机端「设备核对」看到的是同一份。`
+                  : '已清空当天携带设备清单。',
+              ),
+            )
+          }}
+        />
+      ) : null}
     </div>
   )
 }

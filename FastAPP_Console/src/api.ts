@@ -812,20 +812,22 @@ const adminBatch = {
   savePlan: (id: string, body: { kind?: 'client_brief' | 'studio_plan'; note?: string; pdfUrl?: string; status?: 'draft' | 'sent' | 'approved' | 'rejected' }) =>
     request<{ id: string }>('PUT', `/api/admin/orders/${id}/plan`, { body }),
 
-  /** 计划里的设备（可用台账设备，也可用摄影自定义的一件） */
-  savePlanEquipment: (
+  /**
+   * 计划里的设备（当天要带什么）。与手机端「编辑清单」同一份数据：
+   * `PUT /api/admin/orders/:id/plan/equipment`，body 只有 `{ items }`，
+   * 后端自己找/建 studio_plan（不再要求客户端传 planId）。
+   * 台账设备 id 是 `eq-1` 这种短 id，落库只认 26 字符 id，所以短 id 走 customLabel。
+   */
+  setPlanEquipment: (
     id: string,
-    body: {
-      planId: string
-      items: Array<{
-        equipmentId?: string
-        customLabel?: string
-        role?: 'must' | 'optional' | 'spare'
-        /** 携带件数 1–99；不传默认 1 */
-        qty?: number
-      }>
-    },
-  ) => request<{ count: number }>('PUT', `/api/admin/orders/${id}/plan/equipment`, { body }),
+    items: Array<{
+      equipmentId?: string
+      customLabel?: string
+      role?: 'must' | 'optional' | 'spare'
+      /** 携带件数 1–99；不传默认 1 */
+      qty?: number
+    }>,
+  ) => request<{ count: number }>('PUT', `/api/admin/orders/${id}/plan/equipment`, { body: { items } }),
 
   /** 订单补录：按手机号 / 账号 / 昵称找人 */
   backfillSearch: (q: string) =>
