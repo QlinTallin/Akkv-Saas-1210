@@ -7,6 +7,7 @@ import { newId, newOrderNo } from '../lib/id'
 import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
 import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
 import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
+import { PLAN_EQ_BODY, clampQty, STUDIO_PLAN_KIND } from '../lib/planEquipment'
 import {
   buildPluginBundle,
   PLUGIN_MESSAGE_LIMIT,
@@ -1499,30 +1500,6 @@ adminRouter.put(
   }),
 )
 
-/** 设备件数：1–99，越界夹到边界；非法值按 1（前端步进器已有边界，这里兜底） */
-function clampQty(v: unknown): number {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return 1
-  return Math.min(99, Math.max(1, Math.trunc(n)))
-}
-
-const PLAN_EQ_BODY = z.object({
-  planId: z.string().trim().length(26),
-  items: z
-    .array(
-      z.object({
-        /** 台账里的设备 */
-        equipmentId: z.string().trim().length(26).optional(),
-        /** 摄影自定义的一件（没进台账），与 equipmentId 二选一 */
-        customLabel: z.string().trim().max(64).optional(),
-        role: z.enum(['must', 'optional', 'spare']).default('must'),
-        /** 携带件数（同一型号带多件），默认 1 */
-        qty: z.coerce.number().optional(),
-      }),
-    )
-    .max(40),
-})
-
 adminRouter.put(
   '/orders/:id/plan/equipment',
   h(async (req, res) => {
@@ -1530,11 +1507,34 @@ adminRouter.put(
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
     const b = PLAN_EQ_BODY.parse(req.body ?? {})
-    const plan = await one<{ id: string }>('SELECT id FROM order_plans WHERE id = ? AND order_id = ? LIMIT 1', [
-      b.planId,
-      order.id,
-    ])
-    if (!plan) throw ApiError.notFound('计划不存在', 'PLAN_NOT_FOUND')
+    // 2026-12-06：桌面只发 items（新契约），planId 可选。
+    //   - 传了：必须是本订单的计划，否则 404（防止拿别的单的 id 写进来）
+    //   - 没传：用本单已有的 studio_plan；还没有就建一个空的草稿计划
+    let plan: { id: string } | null = null
+    if (b.planId) {
+      plan = await one<{ id: string }>('SELECT id FROM order_plans WHERE id = ? AND order_id = ? LIMIT 1', [
+        b.planId,
+        order.id,
+      ])
+      if (!plan) throw ApiError.notFound('计划不存在', 'PLAN_NOT_FOUND')
+    } else {
+      plan = await one<{ id: string }>('SELECT id FROM order_plans WHERE order_id = ? AND kind = ? LIMIT 1', [
+        order.id,
+        STUDIO_PLAN_KIND,
+      ])
+      if (!plan) {
+        const autoPlanId = newId()
+        await exec('INSERT INTO order_plans (id, order_id, kind, status, created_by) VALUES (?,?,?,?,?)', [
+          autoPlanId,
+          order.id,
+          STUDIO_PLAN_KIND,
+          'draft',
+          req.user!.id,
+        ])
+        plan = { id: autoPlanId }
+        await log(order.id, 'plan_save', req.user!.id, { kind: STUDIO_PLAN_KIND, status: 'draft', auto: true })
+      }
+    }
     for (const it of b.items) {
       if (!it.equipmentId && !it.customLabel) throw ApiError.badRequest('设备要么选台账，要么写自定义名称', 'EQ_EMPTY')
     }
