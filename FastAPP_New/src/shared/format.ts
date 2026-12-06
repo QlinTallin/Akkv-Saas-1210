@@ -77,13 +77,14 @@ export function weekdayCN(dateStr: string): string {
 
 /** '2026-11-28' → '11月28日' */
 export function formatDateCN(dateStr: string): string {
-  const [, m, d] = dateStr.split('-')
+  const [, m, d] = String(dateStr).slice(0, 10).split('-')
   return `${Number(m)}月${Number(d)}日`
 }
 
 /** '2026-11-28' → '2026年11月28日' */
 export function formatDateFullCN(dateStr: string): string {
-  const [y, m, d] = dateStr.split('-')
+  // 传进来的可能是 ISO 时间串（2026-12-05T13:00:00.000Z），先截成日期部分
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-')
   return `${y}年${Number(m)}月${Number(d)}日`
 }
 
