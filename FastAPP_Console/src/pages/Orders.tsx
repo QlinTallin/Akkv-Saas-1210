@@ -4,6 +4,7 @@ import { api, type AdminAction, type Order, type OrderStatus } from '../api'
 import FreeBoard, { useFreeBoard } from '../components/FreeBoard'
 import { Card, Empty, STATUS_META, STATUS_ORDER, yuan } from '../ui'
 import { useViewMode } from '../lib/prefs'
+import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { overdueDays } from '../deadline'
 
 /** 商家动作与状态前置条件（与后端 assertTransition 一致；按钮不合法就不出现） */
@@ -122,21 +123,28 @@ export default function Orders() {
     nav(`/orders/${id}`)
   }
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  /** quiet=true 用于自动轮询：不闪 loading、不动滚动位置，失败也不弹错误条 */
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
-      setOrders(await api.adminOrders())
+      const next = await api.adminOrders()
+      // 数据没变就不 setState：30s 轮询不能把列表/滚动位置各重排一次
+      setOrders((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+      if (!quiet) setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败')
+      if (!quiet) setError(e instanceof Error ? e.message : '加载失败')
     } finally {
-      setLoading(false)
+      if (!quiet) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  // 订单列表自动刷新：30s 一次，切回前台/窗口聚焦立即拉；切到后台停。
+  // 真机问题（2026-12-06）：两个窗口并排时 A 改状态，B 的列表必须自己变。
+  useVisiblePoll(() => load(true), 30_000)
 
   const today = todayStr()
   const list = useMemo(() => orders.filter((o) => inGroup(o, status)), [orders, status])

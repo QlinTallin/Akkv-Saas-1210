@@ -13,6 +13,7 @@ import {
 import { Badge, Button, Empty, Field, STATUS_META, yuan } from '../ui'
 import { addDays, deadlineMeta, fmtMd, overdueDays, todayLocal } from '../deadline'
 import { compressImage, compressSummary, shortBytes, type CompressResult } from '../lib/image'
+import { useVisiblePoll } from '../lib/useVisiblePoll'
 
 /**
  * 订单详情：一屏一组「小组件」，全站同一套卡片语言。
@@ -701,6 +702,23 @@ export default function OrderDetail() {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  // 自动刷新：15s 一次，切回前台/窗口聚焦立即拉；切到后台停。
+  // 只更新展示数据——不覆盖商家正在填的计划备注/交期表单，也不在操作进行中抢状态。
+  // 真机问题（2026-12-06）：两个窗口并排时 A 改状态，B 必须自己变，不能"点刷新才更新"。
+  useVisiblePoll(
+    async () => {
+      if (busy || eqOpen || finalizeOpen || promiseEdit) return
+      try {
+        const d = await api.orderFull(id)
+        setData((prev) => (prev && JSON.stringify(prev) === JSON.stringify(d) ? prev : d))
+      } catch {
+        // 轮询失败静默：用户主动操作时load()会报错
+      }
+    },
+    15_000,
+    !!id,
+  )
 
   const o = data?.order
   const status = o?.status ?? 'pending_deposit'
