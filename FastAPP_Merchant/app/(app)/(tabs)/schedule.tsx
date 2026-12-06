@@ -2,16 +2,17 @@ import { useMemo, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { api } from '@/api'
-import type { Photographer, ScheduleDay, ScheduleWindow, ServiceType } from '@/api/types'
+import type { Photographer, ScheduleDay, ScheduleTemplate, ScheduleWindow, ServiceType } from '@/api/types'
 import { useAuth } from '@/auth/AuthProvider'
 import { OrderCard, nameTails } from '@/components/biz/OrderCard'
 import { Button } from '@/components/ui/Button'
 import { Card, Inset } from '@/components/ui/Card'
+import { Field } from '@/components/ui/Field'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader, SectionTitle, Hint } from '@/components/ui/Section'
 import { Segmented } from '@/components/ui/Segmented'
 import { Sheet } from '@/components/ui/Sheet'
-import { Empty, ErrorView, Loading } from '@/components/ui/States'
+import { ErrorView, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { useMutation, useQuery } from '@/hooks/useQuery'
 import {
@@ -45,19 +46,24 @@ export default function ScheduleScreen() {
   const [photographer, setPhotographer] = useState<Photographer>(user?.photographer ?? 'qinglin')
   const [month, setMonth] = useState(todayStr().slice(0, 7))
   const [selected, setSelected] = useState(todayStr())
-  const [tab, setTab] = useState<'schedule' | 'orders'>('schedule')
-  const [orderScope, setOrderScope] = useState<'all' | 'date'>('all')
   const [draft, setDraft] = useState<ScheduleWindow[] | null>(null)
   const [draftPreset, setDraftPreset] = useState<ServiceType | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [addStart, setAddStart] = useState('10:00')
   const [addEnd, setAddEnd] = useState('12:00')
   const [addError, setAddError] = useState<string | null>(null)
+  // 场照日地点：null = 跟随后端 day.location，非 null = 用户正在改
+  const [locDraft, setLocDraft] = useState<string | null>(null)
+  const [tplOpen, setTplOpen] = useState(false)
+  const [tplName, setTplName] = useState('')
+  const [tplLocation, setTplLocation] = useState('')
+  const [tplEditingId, setTplEditingId] = useState<string | null>(null)
+  const [tplBusy, setTplBusy] = useState(false)
 
   const monthQ = useQuery(`schedule:${photographer}:${month}`, () => api.adminSchedules(month, photographer))
   const windowsQ = useQuery(`windows:${photographer}:${selected}`, () => api.adminWindows(selected, photographer))
-  const ordersAllQ = useQuery('orders:all', () => api.adminOrders({ limit: 100 }))
   const ordersDateQ = useQuery(`orders:date:${selected}`, () => api.adminOrders({ date: selected }))
+  const templatesQ = useQuery('schedule:templates', () => api.scheduleTemplates())
 
   const day = useMemo(
     () => (monthQ.data ?? []).find((x) => x.date === selected),
@@ -100,6 +106,7 @@ export default function ScheduleScreen() {
     setSelected(`${next}-01`)
     setDraft(null)
     setDraftPreset(null)
+    setLocDraft(null)
   }
 
   function changeDate(date: string) {
@@ -107,6 +114,7 @@ export default function ScheduleScreen() {
     setSelected(date)
     setDraft(null)
     setDraftPreset(null)
+    setLocDraft(null)
   }
 
   async function persist(next: ScheduleWindow[]) {
@@ -143,6 +151,108 @@ export default function ScheduleScreen() {
     } catch (e) {
       Alert.alert('设置失败', (e as Error).message)
     }
+  }
+
+  /**
+   * 场照日地点：直接落库 schedule_days.location（2026-12-06 起后端 PATCH 支持）。
+   * 不是"只回填界面"的提醒——正片/影棚日不显示这个输入。
+   */
+  async function saveLocation() {
+    const next = (locDraft ?? day?.location ?? '').trim()
+    try {
+      await api.setScheduleDayLocation(selected, photographer, next || null)
+      setLocDraft(null)
+      monthQ.reload()
+    } catch (e) {
+      Alert.alert('保存地点失败', (e as Error).message)
+    }
+  }
+
+  /** 套用后端模板：换时段 + 模板带地点就同时把当天地点落库；日型仍由用户自己定 */
+  async function applyTemplate(t: ScheduleTemplate) {
+    setDraft(t.windows.map((w) => ({ start: w.start, end: w.end, capacity: w.capacity })))
+    setDraftPreset(null)
+    setTplOpen(false)
+    if (t.location) {
+      setLocDraft(null)
+      try {
+        await api.setScheduleDayLocation(selected, photographer, t.location)
+        monthQ.reload()
+      } catch (e) {
+        Alert.alert('写入当天地点失败', (e as Error).message)
+      }
+    }
+  }
+
+  function openTplManager() {
+    resetTplForm()
+    setTplOpen(true)
+  }
+
+  function resetTplForm() {
+    setTplName('')
+    setTplLocation('')
+    setTplEditingId(null)
+  }
+
+  function beginEditTemplate(t: ScheduleTemplate) {
+    setTplEditingId(t.id)
+    setTplName(t.name)
+    setTplLocation(t.location ?? '')
+  }
+
+  /** 保存模板 = 名称 + 地点 + 当前时段（草稿优先）；编辑态则更新原模板 */
+  async function submitTemplate() {
+    const name = tplName.trim()
+    if (!name) return Alert.alert('请填模板名称')
+    const list = (draft ?? windows).map((w) => ({
+      start: w.start,
+      end: w.end,
+      capacity: w.capacity ?? 1,
+    }))
+    if (!list.length) return Alert.alert('当前没有可保存的时段', '先添加排期或套用一次模版')
+    setTplBusy(true)
+    try {
+      if (tplEditingId) {
+        await api.updateScheduleTemplate(tplEditingId, {
+          name,
+          location: tplLocation.trim() || null,
+          windows: list,
+        })
+      } else {
+        await api.createScheduleTemplate({
+          name,
+          photographer,
+          location: tplLocation.trim() || null,
+          windows: list,
+        })
+      }
+      resetTplForm()
+      templatesQ.reload()
+    } catch (e) {
+      Alert.alert('保存模板失败', (e as Error).message)
+    } finally {
+      setTplBusy(false)
+    }
+  }
+
+  async function removeTemplate(t: ScheduleTemplate) {
+    Alert.alert('删除模板', `确定删除「${t.name}」？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '删除',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteScheduleTemplate(t.id)
+            if (tplEditingId === t.id) resetTplForm()
+            templatesQ.reload()
+          } catch (e) {
+            Alert.alert('删除失败', (e as Error).message)
+          }
+        },
+      },
+    ])
   }
 
   async function oneKeyRest() {
@@ -229,15 +339,14 @@ export default function ScheduleScreen() {
 
   const monthCellsList = useMemo(() => monthCells(month), [month])
   const today = todayStr()
-  const allOrders = ordersAllQ.data ?? []
   const dateOrders = ordersDateQ.data ?? []
-  const shownOrders = orderScope === 'all' ? allOrders : dateOrders
+  const templates = templatesQ.data ?? []
   // 同名客户才补手机尾号（周亦然 · 3797），算一次给所有卡片共用
-  const shownTails = useMemo(() => nameTails(shownOrders), [shownOrders])
+  const dateTails = useMemo(() => nameTails(dateOrders), [dateOrders])
   const remainHours = day?.remainMin ? Math.round((day.remainMin / 60) * 10) / 10 : null
 
   return (
-    <Screen onRefresh={() => { monthQ.reload(); windowsQ.reload(); ordersAllQ.reload() }} refreshing={monthQ.loading}>
+    <Screen onRefresh={() => { monthQ.reload(); windowsQ.reload() }} refreshing={monthQ.loading}>
       <PageHeader
         icon="schedule"
         title="档期管理"
@@ -361,17 +470,7 @@ export default function ScheduleScreen() {
         {remainHours != null ? <Text style={styles.remainText}>剩余可约 {remainHours} 小时</Text> : null}
       </View>
 
-      <Segmented
-        options={[
-          { value: 'schedule' as const, label: `排期时段${windows.length ? ` ${windows.length}` : ''}` },
-          { value: 'orders' as const, label: `订单 ${dateOrders.length}` },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
-
-      {tab === 'schedule' ? (
-        <View style={{ gap: s.md }}>
+      <View style={{ gap: s.md }}>
           <Card style={{ gap: s.md }}>
             <SectionTitle
               title="当天业务类型设定"
@@ -390,11 +489,20 @@ export default function ScheduleScreen() {
               value={day?.kind ?? 'none'}
               onChange={(v) => void toggleKind(v === 'none' ? null : v)}
             />
-            {/* 定位只在「场照日（漫展）」有意义；正片/影棚日不显示，避免用户以为正片也要定位 */}
-            {day?.kind === 'changzhao' && day?.location ? (
-              <Inset>
-                <Text style={styles.locationText}>📍 {day.location}</Text>
-              </Inset>
+            {/* 地点只在「场照日（漫展）」有意义：直接写 schedule_days.location 落库，正片/影棚日不显示 */}
+            {day?.kind === 'changzhao' ? (
+              <View style={styles.locRow}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Field
+                    label="场照地点"
+                    value={locDraft ?? day?.location ?? ''}
+                    onChange={setLocDraft}
+                    placeholder="如 国家会展中心 / 朝阳公园·北门"
+                    maxLength={128}
+                  />
+                </View>
+                <Button title="保存" size="md" onPress={() => void saveLocation()} />
+              </View>
             ) : null}
             <View style={styles.actionRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -404,9 +512,6 @@ export default function ScheduleScreen() {
                 <Button title="一键当日开放" variant="default" onPress={() => void oneKeyOpen()} />
               </View>
             </View>
-            <Hint>
-              「休息」= 当天不可约；「开放」= 恢复按营业时间自动切分。已满由「营业时长 − 已排订单占用」自动计算。
-            </Hint>
             <View style={styles.templateRow}>
               <Pressable
                 style={[
@@ -429,9 +534,23 @@ export default function ScheduleScreen() {
                 <Text style={styles.templateHint}>10:00-16:30 每半小时共 13 档</Text>
               </Pressable>
             </View>
-            <Hint>
-              套用模版 = 换下面的「时段」并切换当天日型（正片模版→正片日、场照模版→场照日）；时段等你点「确认」才写入，日型点模版立即生效。
-            </Hint>
+
+            {/* 后端模板：带地点的模板套用时会把地点同时写进当天 */}
+            {templates.map((t) => (
+              <Pressable key={t.id} style={styles.tplRow} onPress={() => void applyTemplate(t)}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.tplName} numberOfLines={1}>
+                    {t.name}
+                  </Text>
+                  <Text style={styles.tplHint} numberOfLines={1}>
+                    {t.windows.length} 档{t.location ? ` · ${t.location}` : ' · 未设地点'}
+                  </Text>
+                </View>
+                <Text style={styles.tplApply}>套用</Text>
+              </Pressable>
+            ))}
+            <Button title="模板管理" icon="settings" block onPress={openTplManager} />
+            <Hint>时段要点「确认」才会写入；套用模板时若模板带地点，会同时写入当天地点。</Hint>
           </Card>
 
           <SectionTitle
@@ -450,10 +569,7 @@ export default function ScheduleScreen() {
           {windows.length === 0 && !windowsQ.loading ? (
             <Card style={styles.emptyCard}>
               <Icon name="clock" size={30} color={c.muted} />
-              <Text style={styles.emptyTitle}>当日暂无手排时段</Text>
-              <Text style={styles.emptyHint}>
-                没有手排时段时，预约页按「营业时间 + 套系时长」自动切分。需要固定时段请点上方「正片/场照模版」或「添加排期」。
-              </Text>
+              <Text style={styles.emptyTitle}>当日暂无手排时段 · 按营业时长自动切分</Text>
             </Card>
           ) : null}
 
@@ -532,39 +648,24 @@ export default function ScheduleScreen() {
               </View>
             </View>
           ) : null}
-        </View>
-      ) : (
-        <View style={{ gap: s.md }}>
-          <Segmented
-            options={[
-              { value: 'all' as const, label: `全部订单 ${allOrders.length}` },
-              { value: 'date' as const, label: `当日订单 ${dateOrders.length}` },
-            ]}
-            value={orderScope}
-            onChange={setOrderScope}
-          />
-          <Hint>
-            {orderScope === 'all' ? '展示所有历史与当前订单' : `仅看 ${dateLabel(selected)}`}
-          </Hint>
-          {shownOrders.length === 0 ? (
-            <Empty
-              title={orderScope === 'all' ? '暂无任何订单' : '当日暂无订单'}
-              description="线下接单可以点这里的按钮补录"
-              actionTitle="补录订单"
-              onAction={() => router.push('/(app)/orders/create')}
-            />
+
+          {/* 只做「当天订单摘要」；全部订单 + 状态筛选在工作台，这里不再有「全部订单」入口 */}
+          <SectionTitle title={`当天订单${dateOrders.length ? `（${dateOrders.length}）` : ''}`} />
+          {dateOrders.length === 0 ? (
+            <Inset>
+              <Text style={styles.restText}>当天暂无订单</Text>
+            </Inset>
           ) : (
-            shownOrders.map((o) => (
+            dateOrders.map((o) => (
               <OrderCard
                 key={o.id}
                 order={o}
-                nameTail={shownTails.get(o.id)}
+                nameTail={dateTails.get(o.id)}
                 onPress={() => router.push(`/(app)/orders/${o.id}`)}
               />
             ))
           )}
         </View>
-      )}
 
       <Sheet
         open={addOpen}
@@ -606,6 +707,58 @@ export default function ScheduleScreen() {
           }}
         />
         {addError ? <Text style={styles.addError}>{addError}</Text> : null}
+      </Sheet>
+
+      {/* 模板管理：名称 / 地点 / 时段（取当前排期）都能改；地点是落库字段，不是提醒 */}
+      <Sheet
+        open={tplOpen}
+        title="模板管理"
+        onClose={() => setTplOpen(false)}
+        footer={
+          <View style={styles.actionRow}>
+            <View style={{ flex: 1 }}>
+              <Button title="关闭" onPress={() => setTplOpen(false)} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title={tplEditingId ? '保存修改' : '存为模板'}
+                variant="primary"
+                loading={tplBusy}
+                onPress={() => void submitTemplate()}
+              />
+            </View>
+          </View>
+        }
+      >
+        <Field label="模板名称" value={tplName} onChange={setTplName} placeholder="如 漫展三段" maxLength={20} />
+        <Field
+          label="地点（可选）"
+          value={tplLocation}
+          onChange={setTplLocation}
+          placeholder="如 国家会展中心"
+          maxLength={120}
+          hint="套用模板时会一起写进当天地点"
+        />
+        <Text style={styles.sheetLabel}>
+          {tplEditingId ? '编辑中' : '时段取当前排期'} · {(draft ?? windows).length} 档
+        </Text>
+        {tplEditingId ? <Button title="取消编辑" onPress={resetTplForm} /> : null}
+        <SectionTitle title={`已有模板（${templates.length}）`} />
+        {templates.map((t) => (
+          <View key={t.id} style={styles.tplRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.tplName} numberOfLines={1}>
+                {t.name}
+              </Text>
+              <Text style={styles.tplHint} numberOfLines={1}>
+                {t.windows.length} 档{t.location ? ` · ${t.location}` : ' · 未设地点'}
+              </Text>
+            </View>
+            <Button title="编辑" size="md" onPress={() => beginEditTemplate(t)} />
+            <Button title="删除" size="md" variant="danger" onPress={() => void removeTemplate(t)} />
+          </View>
+        ))}
+        {templates.length === 0 ? <Text style={styles.restText}>还没有模板，填名称和地点后点「存为模板」</Text> : null}
       </Sheet>
     </Screen>
   )
@@ -681,11 +834,25 @@ const styles = StyleSheet.create({
   },
   templateTitle: { fontSize: 13, fontWeight: '700', color: c.ink },
   templateHint: { fontSize: 11, color: c.muted },
-  locationText: { fontSize: 12, color: c.ink2 },
+  locRow: { flexDirection: 'row', gap: s.sm, alignItems: 'flex-end' },
+  tplRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s.sm,
+    minHeight: 48,
+    borderRadius: r.md,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.cardDeep,
+    paddingHorizontal: s.md,
+    paddingVertical: s.sm,
+  },
+  tplName: { fontSize: 13, fontWeight: '700', color: c.ink },
+  tplHint: { fontSize: 11, color: c.muted },
+  tplApply: { fontSize: 12, fontWeight: '700', color: c.primary },
   restText: { fontSize: 12, color: c.muted },
   emptyCard: { alignItems: 'center', gap: s.sm, paddingVertical: s.xl },
   emptyTitle: { fontSize: 14, fontWeight: '700', color: c.ink },
-  emptyHint: { fontSize: 12, color: c.muted, textAlign: 'center', lineHeight: 18 },
   slotCard: {
     borderRadius: r.lg,
     borderWidth: StyleSheet.hairlineWidth,

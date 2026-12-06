@@ -105,7 +105,6 @@ export default function MarketingScreen() {
         />
       ) : null}
 
-      <Hint>营销数据与桌面端共用一套内容库，改动会同步到小程序展示。</Hint>
     </Screen>
   )
 }
@@ -384,7 +383,6 @@ function SamplesTab({
         <Empty title="还没有客片" description="上传后可在小程序首页展示，标为精选的会置顶" actionTitle="上传客片" onAction={onUpload} />
       ) : (
         <>
-          <Hint>点缩略图即可改名称、分类（店长）、切换首页精选或删除。</Hint>
           <View style={styles.grid}>
             {photos.map((p) => (
               <View key={p.id} style={styles.cell}>
@@ -513,7 +511,6 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
         <Text style={styles.sectionLabel}>共 {items.length} 场漫展</Text>
         <Button title="新增漫展计划" icon="plus" variant="primary" onPress={() => (needAdmin() ? undefined : setEditing('new'))} />
       </View>
-      {!canManage ? <Hint>当前是摄影师账号：可查看漫展信息，新增/改图/删除需要店长登录。</Hint> : null}
       {items.length === 0 ? (
         <Empty title="还没有漫展计划" description="发布漫展后，档期页会关联对应场馆与场照模式" actionTitle="新增漫展计划" onAction={() => setEditing('new')} />
       ) : (
@@ -709,7 +706,7 @@ function PricesTab({ packages, onChanged }: { packages: ContentPackage[]; onChan
 
   return (
     <View style={{ gap: s.md }}>
-      <Hint>点每张套餐卡右上角的「编辑」直接改价；按元输入，内部自动换算成分提交（PATCH /api/admin/content/packages/:id）。</Hint>
+      <Hint>点每张套餐卡右上角的「编辑」直接改价；按元输入，内部自动换算成分提交。</Hint>
       {packages.length === 0 ? (
         <Empty title="暂无套餐价格配置" description="套餐由桌面端内容管理维护" />
       ) : (
