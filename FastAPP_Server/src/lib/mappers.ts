@@ -201,6 +201,7 @@ export interface OrderRow {
   note: string | null
   copy_folder?: string | null
   copied_at?: string | null
+  started_at?: string | null
   delivered_at?: string | null
   select_opened_at?: string | null
   select_closed_at?: string | null
@@ -271,6 +272,7 @@ export function mapOrder(row: OrderRow): ApiOrder {
     ...(row.duration_min ? { durationMin: asNumber(row.duration_min) } : {}),
     ...(row.copy_folder ? { copyFolder: row.copy_folder } : {}),
     ...(row.copied_at ? { copiedAt: row.copied_at } : {}),
+    ...(row.started_at ? { startedAt: row.started_at } : {}),
     ...(row.delivered_at ? { deliveredAt: row.delivered_at } : {}),
     ...(row.select_opened_at && !row.select_closed_at ? { selecting: true } : {}),
     revisionCount: asNumber(row.revision_count ?? 0),

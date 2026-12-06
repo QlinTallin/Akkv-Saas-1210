@@ -96,6 +96,8 @@ async function main(): Promise<void> {
     ['title', 'VARCHAR(32) NULL'],
     ['last_login_at', 'DATETIME(3) NULL'],
   ])
+  // 到场打卡时间（安卓端「我已到场」→ 正计时 → 通知客户）
+  await ensureColumns(conn, 'orders', [['started_at', 'DATETIME(3) NULL']])
 
   const [doneRows] = await conn.query<mysql.RowDataPacket[]>('SELECT version FROM schema_migrations')
   const done = new Set(doneRows.map((r) => String(r.version)))

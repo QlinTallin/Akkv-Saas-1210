@@ -46,7 +46,7 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   package_price, guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
   scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail, contact_name, contact_phone,
   contact_wechat, coupon_id, download_url, site_map_url, retouch_images, note,
-  copy_folder, copied_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count, created_at, updated_at`
+  copy_folder, copied_at, started_at, delivered_at, finalized_at, select_opened_at, select_closed_at, revision_count, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
   return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
@@ -124,6 +124,7 @@ adminRouter.get(
 const actionSchema = z.object({
   action: z.enum([
     'mark_shot',
+    'start_shoot',
     'copy_done',
     'open_select',
     'close_select',
@@ -153,6 +154,14 @@ adminRouter.patch(
     assertOwnOrder(order, req.user!)
     const from = order.status as OrderStatus
     const actorId = req.user!.id
+
+    // 到场打卡：不推进状态，只记到场时间（安卓端拿它算拍摄时长、通知客户）
+    if (body.action === 'start_shoot') {
+      if (from !== 'waiting_shoot') throw ApiError.conflict('只有「待拍摄」才能打卡到场', 'STAGE_LOCKED')
+      if (order.started_at) throw ApiError.conflict('这一单已经打过卡了', 'ALREADY_STARTED')
+      await exec('UPDATE orders SET started_at = NOW(3) WHERE id = ?', [id])
+      await log(id, 'start_shoot', actorId)
+    }
 
     if (body.action === 'mark_shot') {
       // 拍完了 → 胶片还在卡里，进入「待拷贝」
