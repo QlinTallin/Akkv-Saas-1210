@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { api } from '@/api'
-import type { ContentEquipment, EquipCheck, EquipRole, OrderFile, OrderFull } from '@/api/types'
+import type { ContentEquipment, EquipCheck, EquipRole, Order, OrderFile, OrderFull } from '@/api/types'
 import { OrderActions } from '@/components/biz/OrderActions'
 import { StageBar } from '@/components/biz/StageBar'
 import { Badge } from '@/components/ui/Badge'
@@ -18,7 +18,7 @@ import { Screen } from '@/components/ui/Screen'
 import { invalidate, useQuery } from '@/hooks/useQuery'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
 import { placeLine } from '@/lib/location'
-import { statusMeta } from '@/lib/order-status'
+import { ACTION, statusMeta } from '@/lib/order-status'
 import { c, r, s } from '@/theme/tokens'
 import { useAccent } from '@/theme/ThemeProvider'
 
@@ -66,6 +66,11 @@ export default function OrderDetailScreen() {
 
   const meta = statusMeta(order.status)
   const toCollect = order.totalAmount - order.paidAmount
+
+  // 拍摄计时卡：只对「今天要拍 / 已经打卡」的订单显示。
+  // 拷卡完成时间后端有 copied_at；mark_shot 本身不写时间戳，所以最终时长退回操作日志里的 mark_shot 时间。
+  const markShotAt = full.logs.find((l) => l.action === 'mark_shot')?.created_at
+  const showTimer = order.status === 'waiting_shoot' || Boolean(order.startedAt)
 
   async function saveEquipment() {
     setBusy('equip')
@@ -200,6 +205,21 @@ export default function OrderDetailScreen() {
         <Text style={styles.sub}>{ORDER_STAGE_HINT[order.status]}</Text>
       </Card>
 
+      {showTimer ? (
+        <>
+          <SectionTitle title="拍摄计时" />
+          <ShootTimerCard
+            order={order}
+            markShotAt={markShotAt}
+            onStarted={() => {
+              invalidate('orders')
+              invalidate('order:')
+              void q.reload()
+            }}
+          />
+        </>
+      ) : null}
+
       <SectionTitle title="客户与联系" />
       <Card style={styles.kvCard}>
         <KV label="客户昵称" value={full.customer?.nickname ?? '—'} />
@@ -233,6 +253,7 @@ export default function OrderDetailScreen() {
       <SectionTitle title="推进订单" />
       <OrderActions
         order={order}
+        hide={['start_shoot']}
         onDone={() => {
           invalidate('orders')
           invalidate('order:')
@@ -413,6 +434,126 @@ export default function OrderDetailScreen() {
       <View style={{ height: s.xl }} />
     </Screen>
   )
+}
+
+/** 拍摄已结束的阶段：从「拍摄完成（mark_shot）」开始，时长应收口成最终值 */
+const PHOTO_DONE = new Set(['copying', 'copied', 'selecting', 'retouch_review', 'pending_balance', 'delivered'])
+
+/**
+ * 「拍摄计时」卡（2026-12-06 从工作台挪到订单详情）：
+ * - 未打卡（startedAt 为空）：显示「未到场」+ 打卡按钮（action=start_shoot，后端写 started_at）
+ * - 已打卡：每秒刷新「已拍摄 01:12:34」，下面小字「到场 10:42」
+ * - 拷卡完成（copying / copied）后显示最终时长：startedAt → copiedAt，没有 copiedAt 时退回 mark_shot 日志时间
+ * 计时对摄影师和店长都显示，不做角色判断；工作台那侧不再展示计时，避免两处不一致。
+ */
+function ShootTimerCard({
+  order,
+  markShotAt,
+  onStarted,
+}: {
+  order: Order
+  markShotAt?: string
+  onStarted: () => void
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  const [busy, setBusy] = useState(false)
+
+  const startedIso = order.startedAt
+  const startedMs = startedIso ? Date.parse(startedIso) : NaN
+  const started = Number.isFinite(startedMs)
+
+  // 拍完之后的所有阶段时长都应固定，不再每秒跳动：
+  // 拷卡中就有 mark_shot 时间（后端 mark_shot 不写时间戳，只能取日志），拷卡完成后后端写 copied_at。
+  const finished = PHOTO_DONE.has(order.status)
+  const endIso = order.copiedAt ?? (finished ? markShotAt : undefined)
+  const endMs = endIso ? Date.parse(endIso) : NaN
+  const endValid = Number.isFinite(endMs) && endMs >= startedMs
+
+  useEffect(() => {
+    if (!started || finished) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [started, finished])
+
+  async function checkIn() {
+    setBusy(true)
+    try {
+      await api.orderAction(order.id, 'start_shoot')
+      onStarted()
+    } catch (e) {
+      Alert.alert('打卡没成功', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function confirmCheckIn() {
+    Alert.alert(ACTION.start_shoot.label, ACTION.start_shoot.confirm, [
+      { text: '再想想', style: 'cancel' },
+      { text: '确定到场', onPress: () => void checkIn() },
+    ])
+  }
+
+  const elapsed = started ? Math.max(0, (finished && endValid ? endMs : now) - startedMs) : 0
+  const tone = finished ? 'success' : started ? 'primary' : 'warning'
+
+  return (
+    <Card style={styles.timerCard}>
+      <View style={styles.timerTop}>
+        <View style={{ flex: 1, gap: 2 }}>
+          {started ? (
+            <Text style={styles.timerValue}>
+              {finished && endValid ? '最终时长 ' : '已拍摄 '}
+              {formatElapsed(elapsed)}
+            </Text>
+          ) : (
+            <Text style={styles.timerIdle}>未到场</Text>
+          )}
+          <Text style={styles.sub}>
+            {started
+              ? `到场 ${clockOf(startedIso ?? '')}${
+                  endValid
+                    ? ` · 结束 ${clockOf(endIso ?? '')}`
+                    : finished
+                      ? ' · 结束时间未记录'
+                      : ''
+                }`
+              : '到现场后点下面的按钮打卡，客户也能看到到场时间'}
+          </Text>
+        </View>
+        <Badge tone={tone} label={finished ? '已结束' : started ? '计时中' : '未到场'} />
+      </View>
+      {!started ? (
+        <Button
+          title={ACTION.start_shoot.label}
+          icon="camera"
+          variant="primary"
+          size="lg"
+          block
+          loading={busy}
+          onPress={confirmCheckIn}
+        />
+      ) : null}
+    </Card>
+  )
+}
+
+/** 毫秒 → 01:12:34（小时不封顶，跨过零点也读得懂） */
+function formatElapsed(ms: number): string {
+  const total = Math.floor(ms / 1000)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = total % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+}
+
+/** ISO 时间 → 本机时钟 HH:MM */
+function clockOf(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '--:--'
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
 }
 
 /** 订单详情里的「编辑当天携带设备」：从内容库多选 + 自定义 + 角色，覆盖保存到 plan_equipment */
@@ -629,6 +770,10 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 18, fontWeight: '700', color: c.ink },
   sub: { fontSize: 12, color: c.muted, lineHeight: 18 },
+  timerCard: { gap: s.md },
+  timerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: s.sm },
+  timerValue: { fontSize: 26, fontWeight: '800', color: c.ink, fontVariant: ['tabular-nums'] },
+  timerIdle: { fontSize: 22, fontWeight: '700', color: c.muted },
   kvCard: { gap: 6 },
   kv: { flexDirection: 'row', justifyContent: 'space-between', gap: s.md },
   kvLabel: { fontSize: 12, color: c.muted },

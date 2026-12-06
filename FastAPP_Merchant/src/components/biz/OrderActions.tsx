@@ -25,7 +25,16 @@ const ICON_OF: Partial<Record<MerchantAction, IconName>> = {
  * 订单上能做什么，全部由状态决定（actionsFor）。
  * 页面不再写 if (status === ...) 的按钮，就不会出现「状态变了按钮还在」。
  */
-export function OrderActions({ order, onDone }: { order: Order; onDone: () => void }) {
+export function OrderActions({
+  order,
+  onDone,
+  hide,
+}: {
+  order: Order
+  onDone: () => void
+  /** 页面别处已经提供了同一个动作的按钮时（比如订单详情的「拍摄计时」卡自带「我已到场，开始计时」），把它从按钮组里去掉，避免同屏两个相同 CTA */
+  hide?: MerchantAction[]
+}) {
   const [sheet, setSheet] = useState<'retouch' | 'delivery' | 'reschedule' | 'copy' | null>(null)
 
   const mut = useMutation(
@@ -37,7 +46,9 @@ export function OrderActions({ order, onDone }: { order: Order; onDone: () => vo
     },
   )
 
-  const actions = actionsFor(order.status, order.paidAmount, order.totalAmount)
+  const actions = actionsFor(order.status, order.paidAmount, order.totalAmount).filter(
+    (a) => !hide?.includes(a),
+  )
 
   /** 线下收款要知道收的是定金还是尾款（和后端 stage 语义一致） */
   function stageOf(): 'deposit' | 'balance' {

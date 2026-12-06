@@ -81,8 +81,9 @@ export default function ScheduleScreen() {
     async (next: ScheduleWindow[]) => {
       // 注意：PUT /windows 只认 {start,end,capacity}；api.adminWindows 已把 GET 的
       // startTime/endTime 映射成 start/end，这里再 normalize 一次去重排序即可。
-      // 套用模版只写「时段」，绝不在这里改 day.kind：日型只由「正片日/场照日/未指定」
-      // 那组按钮（toggleKind）决定，否则套个模版会把当天的日型一起改掉。
+      // 这里只写「时段」，绝不改 day.kind：日型只在「正片日/场照日/未指定」按钮和
+      // 「套用模板」点击时显式设置（见 seedPreset/toggleKind），否则任何一次保存
+      // 都会把当天的日型顺手改掉。
       await api.replaceWindows({ date: selected, photographer, windows: normalizeWindows(next) })
       return true
     },
@@ -118,9 +119,21 @@ export default function ScheduleScreen() {
     }
   }
 
-  function seedPreset(kind: ServiceType) {
+  /**
+   * 套用模版 = 换下面的「时段」+ 同时切换当天的业务类型（日型）。
+   * 2026-12-06 用户反馈：以前套模板只换时段、不改日型，切到正片/场照模版后当天
+   * 还是旧日型。现在点模版就 PATCH 日型；手改时段 / 切日期 / 保存草稿都不碰 kind。
+   */
+  async function seedPreset(kind: ServiceType) {
     setDraftPreset(kind)
     setDraft(kind === 'zhengpian' ? PRESET_ZHENGPIAN : PRESET_CHANGZHAO)
+    try {
+      if (kind === 'zhengpian') await api.setScheduleDayKind(selected, photographer, 'zhengpian')
+      else await api.setScheduleDayKind(selected, photographer, 'changzhao')
+      monthQ.reload()
+    } catch (e) {
+      Alert.alert('切换当天业务类型失败', (e as Error).message)
+    }
   }
 
   async function toggleKind(kind: ServiceType | null) {
@@ -400,7 +413,7 @@ export default function ScheduleScreen() {
                   styles.template,
                   draftPreset === 'zhengpian' && { borderColor: a.primary, backgroundColor: a.primarySoft },
                 ]}
-                onPress={() => seedPreset('zhengpian')}
+                onPress={() => void seedPreset('zhengpian')}
               >
                 <Text style={styles.templateTitle}>正片模版</Text>
                 <Text style={styles.templateHint} numberOfLines={2}>10:00-18:00 每 2 小时共 4 档</Text>
@@ -410,14 +423,14 @@ export default function ScheduleScreen() {
                   styles.template,
                   draftPreset === 'changzhao' && { borderColor: a.primary, backgroundColor: a.primarySoft },
                 ]}
-                onPress={() => seedPreset('changzhao')}
+                onPress={() => void seedPreset('changzhao')}
               >
                 <Text style={styles.templateTitle}>场照模版</Text>
                 <Text style={styles.templateHint}>10:00-16:30 每半小时共 13 档</Text>
               </Pressable>
             </View>
             <Hint>
-              套用模版只会把下面的「时段」换掉并等你点「确认」保存，不会改当天日型；日型只由上面「正片日 / 场照日 / 未指定」决定。
+              套用模版 = 换下面的「时段」并切换当天日型（正片模版→正片日、场照模版→场照日）；时段等你点「确认」才写入，日型点模版立即生效。
             </Hint>
           </Card>
 

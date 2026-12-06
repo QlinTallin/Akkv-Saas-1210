@@ -30,6 +30,8 @@ export interface Order {
   status: OrderStatus
   /** 到场打卡时间（PATCH admin/orders/:id action=start_shoot 时后端写入；没打卡就没有这个字段） */
   startedAt?: string
+  /** 拷卡完成时间（action=copy_done 时后端写入；没拷卡就没有这个字段，订单详情用它算最终拍摄时长） */
+  copiedAt?: string
   retouchImages?: string[]
   downloadUrl?: string
   note?: string
