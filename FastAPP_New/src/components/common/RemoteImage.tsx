@@ -67,11 +67,6 @@ export function RemoteImage({
     const cached = getCachedImageTempPath(resolved)
     if (cached) {
       setTempPath(cached)
-      console.info('[RemoteImage] Image 使用缓存的本地临时文件', {
-        raw: src,
-        resolved,
-        tempFilePath: cached,
-      })
       return
     }
 
@@ -80,12 +75,6 @@ export function RemoteImage({
       .then((tempFilePath) => {
         if (!alive) return
         setTempPath(tempFilePath)
-        // 真机验收日志：resolved 是完整绝对地址，Image 真正渲染的是 tempFilePath
-        console.info('[RemoteImage] http 图已转为本地临时文件，Image 使用 tempFilePath', {
-          raw: src,
-          resolved,
-          tempFilePath,
-        })
       })
       .catch((error: unknown) => {
         if (!alive) return

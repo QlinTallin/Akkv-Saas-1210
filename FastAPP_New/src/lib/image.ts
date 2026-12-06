@@ -46,6 +46,11 @@ export function loadHttpImageTempPath(url: string): Promise<string> {
         throw new Error(`downloadFile 失败：statusCode=${statusCode}`)
       }
       tempPathCache.set(url, tempFilePath)
+      // 真机/单测共用的一条验收日志：resolved 是完整绝对地址，Image 真正渲染的是 tempFilePath
+      console.info('[RemoteImage] http 图已转为本地临时文件，Image 使用 tempFilePath', {
+        resolved: url,
+        tempFilePath,
+      })
       return tempFilePath
     })
     .finally(() => {
