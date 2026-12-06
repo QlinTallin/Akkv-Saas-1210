@@ -2796,3 +2796,23 @@ body {
 .plan-file-row .icon-btn { flex: 0 0 auto; width: 24px; height: 24px; font-size: 12px; }
 /* 拷贝作业卡里的"选图入口已自动打开"一行 */
 .copy-select-row { align-items: center; }
+
+/* 完单弹窗：确认客户取件方式（终稿打包 / 外部网盘链接）。真机问题：以前完单没让选，链接是自己生成的 */
+.fin-mask { position: fixed; inset: 0; z-index: 210; background: var(--x-black-a4, rgba(0, 0, 0, 0.38)); backdrop-filter: blur(1px); }
+.fin-modal {
+  position: fixed; z-index: 211; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 520px; max-width: calc(100vw - 32px); max-height: calc(100vh - 80px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 18px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 24px 64px var(--x-black-a35, rgba(0, 0, 0, 0.3));
+}
+.fin-head h2 { margin: 0 0 4px; font-size: 17px; }
+.fin-head p { margin: 0; }
+.fin-option {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; width: 100%;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); cursor: pointer; font: inherit; color: inherit;
+}
+.fin-option.on { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--card); }
+.fin-body { padding: 0 2px; }
+.fin-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

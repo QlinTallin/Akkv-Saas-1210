@@ -796,8 +796,14 @@ const adminBatch = {
   addOrderMessage: (id: string, body: { stage: OrderStage; sender?: 'customer' | 'studio'; body: string }) =>
     request<{ id: string }>('POST', `/api/admin/orders/${id}/messages`, { body }),
 
-  /** 完单：必须有终稿或交付链接 */
-  finalizeOrder: (id: string) => request<Order>('POST', `/api/admin/orders/${id}/finalize`),
+  /**
+   * 完单：必须显式选交付方式（二选一，服务端校验）。
+   *  - `{ finalFileIds }`：用已上传的终稿做取件包（单个直接用文件地址，多个服务端打 zip）
+   *  - `{ downloadUrl }`：商家自己的外部网盘链接
+   * 不传/两个都传会被后端 400（NO_DELIVERY_TARGET / AMBIGUOUS_DELIVERY_TARGET）。
+   */
+  finalizeOrder: (id: string, body: { downloadUrl?: string; finalFileIds?: string[] }) =>
+    request<Order>('POST', `/api/admin/orders/${id}/finalize`, { body }),
 
   /** 导出打包（zip）—— 带 token 取回 blob，由页面触发下载 */
   exportOrder: async (id: string): Promise<Blob> => {

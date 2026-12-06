@@ -475,6 +475,119 @@ function PlanEquipmentSheet({
   )
 }
 
+/**
+ * 完单弹窗：客户取件方式二选一。
+ *
+ * 真机问题（2026-12-06）：以前 final 上传就自动把第一个文件写成 orders.download_url，
+ * 完单时商家没机会选，客户拿到的链接来源不明。现在不选就不给完单：
+ *   - 用已上传终稿做取件包（多个文件服务端打成 zip，给客户一个下载链接）
+ *   - 填外部网盘链接
+ */
+function FinalizeDialog({
+  orderNo,
+  finalFiles,
+  onClose,
+  onSubmit,
+}: {
+  orderNo: string
+  finalFiles: OrderFile[]
+  onClose: () => void
+  onSubmit: (body: { downloadUrl?: string; finalFileIds?: string[] }) => Promise<void>
+}) {
+  const [mode, setMode] = useState<'package' | 'external'>('package')
+  const [picked, setPicked] = useState('all')
+  const [url, setUrl] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+
+  const submit = async () => {
+    setErr('')
+    if (mode === 'external' && !url.trim()) {
+      setErr('填一个客户能打开的网盘链接，再点「确认完单」。')
+      return
+    }
+    setSaving(true)
+    try {
+      if (mode === 'external') await onSubmit({ downloadUrl: url.trim() })
+      else if (picked === 'all') await onSubmit({ finalFileIds: finalFiles.map((f) => f.id) })
+      else await onSubmit({ finalFileIds: [picked] })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '完单失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="fin-mask" onClick={saving ? undefined : onClose} />
+      <div className="fin-modal" role="dialog" aria-modal="true" aria-label="确认客户取件方式">
+        <div className="fin-head">
+          <h2>确认客户取件方式</h2>
+          <p className="muted-sm">
+            订单 {orderNo} 完单后状态锁定为已交付，服务器上的过程沟通记录会清空（取件地址与文件保留）。
+          </p>
+        </div>
+
+        <button type="button" className={mode === 'package' ? 'fin-option on' : 'fin-option'} onClick={() => setMode('package')}>
+          <strong>用已上传的终稿做取件包</strong>
+          <span className="muted-sm">客户点开就是一个下载链接；选了多个文件会打成一个 zip。</span>
+        </button>
+        {mode === 'package' ? (
+          <div className="fin-body">
+            {finalFiles.length === 0 ? (
+              <p className="error-text">这一单还没有终稿：先在上面的「文件」里上传，或改用外部网盘链接。</p>
+            ) : (
+              <Field label="取件文件">
+                <select value={picked} onChange={(e) => setPicked(e.target.value)}>
+                  <option value="all">全部打包（{finalFiles.length} 个终稿）</option>
+                  {finalFiles.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
+        ) : null}
+
+        <button type="button" className={mode === 'external' ? 'fin-option on' : 'fin-option'} onClick={() => setMode('external')}>
+          <strong>填外部网盘链接</strong>
+          <span className="muted-sm">百度网盘 / 阿里云盘等；客户点开直接跳到你的分享页。</span>
+        </button>
+        {mode === 'external' ? (
+          <div className="fin-body">
+            <Field label="取件链接">
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://pan.baidu.com/s/..."
+                autoFocus
+              />
+            </Field>
+          </div>
+        ) : null}
+
+        {err ? <div className="alert">{err}</div> : null}
+
+        <div className="fin-foot">
+          <Button onClick={onClose} disabled={saving}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            disabled={saving || (mode === 'package' && finalFiles.length === 0)}
+            onClick={() => void submit()}
+          >
+            {saving ? '提交中…' : '确认完单'}
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}
+
 export default function OrderDetail() {
   const { id = '' } = useParams()
   const [data, setData] = useState<OrderFull | null>(null)
@@ -505,6 +618,8 @@ export default function OrderDetail() {
   const [copyProg, setCopyProg] = useState<CopyProgress | null>(null)
   // 当天携带设备的编辑抽屉（与手机端同一份数据）
   const [eqOpen, setEqOpen] = useState(false)
+  // 完单弹窗：取件方式二选一，不选不给完单
+  const [finalizeOpen, setFinalizeOpen] = useState(false)
 
   useEffect(() => {
     if (!inDesktop) return
@@ -607,6 +722,8 @@ export default function OrderDetail() {
   }
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
+  // 取件包本身也会以 final 行记录在案（note 打标记），完单选文件时不能再把它包进去
+  const pickFiles = useMemo(() => finalFiles.filter((f) => f.note !== 'delivery-package'), [finalFiles])
   // 复制进度（来源 copy-progress 事件）：百分比按字节算，避免大小文件不等权导致"卡在 99%"
   const copyPct = copyProg && copyProg.totalBytes > 0 ? Math.min(100, Math.round((copyProg.bytes / copyProg.totalBytes) * 100)) : 0
   const copyPhaseLabel = !copyProg
@@ -799,15 +916,14 @@ export default function OrderDetail() {
     }
   }
 
-  async function doFinalize() {
-    if (!window.confirm('完单后：状态锁定为已交付，服务器上这段过程的沟通记录会被清空（交付地址与文件保留）。确定？')) return
+  /** 完单：先弹窗让商家选客户取件方式（终稿打包 / 外部网盘链接），不选不给完单 */
+  async function submitFinalize(body: { downloadUrl?: string; finalFileIds?: string[] }) {
     setBusy(true)
     try {
-      await api.finalizeOrder(id)
+      await api.finalizeOrder(id, body)
+      setFinalizeOpen(false)
       await load()
-      setMsg('已完单')
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : '完单失败')
+      setMsg('已完单，客户取件链接已按你选择的方式写好。')
     } finally {
       setBusy(false)
     }
@@ -941,7 +1057,7 @@ export default function OrderDetail() {
           <Button onClick={() => void doExport()} disabled={busy}>
             导出打包
           </Button>
-          <Button variant="primary" onClick={() => void doFinalize()} disabled={busy || status === 'delivered'}>
+          <Button variant="primary" onClick={() => setFinalizeOpen(true)} disabled={busy || status === 'delivered'}>
             完单
           </Button>
         </div>
@@ -1045,7 +1161,7 @@ export default function OrderDetail() {
               ) : null}
 
               {status === 'pending_balance' ? (
-                <Button variant="primary" disabled={busy} onClick={() => void doFinalize()}>
+                <Button variant="primary" disabled={busy} onClick={() => setFinalizeOpen(true)}>
                   尾款已到，完单
                 </Button>
               ) : null}
@@ -1619,6 +1735,15 @@ export default function OrderDetail() {
               ),
             )
           }}
+        />
+      ) : null}
+
+      {finalizeOpen ? (
+        <FinalizeDialog
+          orderNo={o.orderNo}
+          finalFiles={pickFiles}
+          onClose={() => setFinalizeOpen(false)}
+          onSubmit={submitFinalize}
         />
       ) : null}
     </div>
