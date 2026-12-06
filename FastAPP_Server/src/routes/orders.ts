@@ -24,12 +24,12 @@ async function loadOrder(id: string): Promise<OrderRow | null> {
 
 async function loadDepositRule(): Promise<DepositRule> {
   const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
-  if (!row) return { rate: 0.3, minDepositCents: 5000 }
+  if (!row) return { rate: 0.3, minDepositCents: 0 }
   const raw = typeof row.v === 'string' ? JSON.parse(row.v) : row.v
   const o = (raw ?? {}) as { depositRate?: number; minDepositCents?: number }
   return {
     rate: typeof o.depositRate === 'number' ? o.depositRate : 0.3,
-    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 5000,
+    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 0,
   }
 }
 

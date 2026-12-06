@@ -15,7 +15,9 @@ export interface DepositRule {
 
 export const DEFAULT_DEPOSIT_RULE: DepositRule = {
   rate: 0.3,
-  minDepositCents: 5000,
+  // 下限默认 0：定金只由比例决定。特惠单/小额单如果比例算出 < 1 元，就按「全款」收，
+  // 而不是硬凑一个下限（用户 2026-12-06 决定去掉 50 元下限）。
+  minDepositCents: 0,
 }
 
 /** 取某摄影师对某套餐的单价（分）。有差异价时用差异价。 */

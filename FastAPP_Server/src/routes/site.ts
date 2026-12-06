@@ -100,7 +100,7 @@ siteRouter.get(
     for (const t of textRows) texts[t.k] = t.v
 
     const studioExtra = pick<{ foundedYear?: number; families?: number; rating?: number }>(settingRows, 'studio', {})
-    const payment = pick(settingRows, 'payment', { depositRate: 0.3, minDepositCents: 5000, onlineEnabled: false })
+    const payment = pick(settingRows, 'payment', { depositRate: 0.3, minDepositCents: 0, onlineEnabled: false })
     // 营业参数取代旧的「三个固定时段模板」：时段现在由商品时长现场推算
     const businessHours = await loadBusinessHours().catch(() => DEFAULT_HOURS)
     const categories = pick<{ value: string; label: string }[]>(settingRows, 'categories', [])
