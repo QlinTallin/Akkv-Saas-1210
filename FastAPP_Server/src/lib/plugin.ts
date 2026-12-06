@@ -128,6 +128,24 @@ export interface PluginBundle {
   files: PluginFile[]
   selections: PluginSelections
   messages: PluginMessage[]
+  /**
+   * 拍摄计划图（order_files.kind = 'plan'）。0.1.8 PS 面板右栏用；
+   * 老插件忽略未知字段，所以是纯追加字段，不改任何已有语义。
+   */
+  planFiles?: PluginPlanFile[]
+  /** 拍摄计划的文字要点（order_plans.note，优先商家 studio_plan，其次客户 client_brief）。 */
+  planNote?: string
+}
+
+/** 计划图：给面板展示用的展示名 + 可访问地址 */
+export interface PluginPlanFile {
+  name: string
+  url: string
+}
+
+export interface PluginPlanRowLike {
+  kind: string | null
+  note: string | null
 }
 
 export interface PluginFileRowLike {
@@ -155,14 +173,29 @@ export function buildPluginBundle(params: {
   files: PluginFileRowLike[]
   picked: Array<string | null | undefined>
   messages: PluginMessageRowLike[]
+  /** order_plans 行（可空）；只读，用来带出计划文字要点 */
+  plans?: PluginPlanRowLike[]
 }): PluginBundle {
   const o = params.order
   const files: PluginFile[] = []
+  const planFiles: PluginPlanFile[] = []
   for (const f of params.files) {
     const fsName = pluginFsName(f)
     if (!fsName) continue
-    files.push({ fsName, url: String(f.url ?? ''), kind: String(f.kind ?? 'other') })
+    const kind = String(f.kind ?? 'other')
+    files.push({ fsName, url: String(f.url ?? ''), kind })
+    if (kind === 'plan') {
+      planFiles.push({ name: String(f.name ?? '').trim() || fsName, url: String(f.url ?? '') })
+    }
   }
+  /* 计划文字：商家排产（studio_plan）优先，没写再看客户简报（client_brief） */
+  let planNote = ''
+  const plans = params.plans ?? []
+  const planByKind = (kind: string): string => {
+    const hit = plans.find((p) => String(p.kind ?? '') === kind)
+    return hit ? String(hit.note ?? '').trim() : ''
+  }
+  planNote = planByKind('studio_plan') || planByKind('client_brief')
   const picked: string[] = []
   for (const p of params.picked) {
     const name = String(p ?? '').trim()
@@ -191,6 +224,8 @@ export function buildPluginBundle(params: {
     files,
     selections: { picked },
     messages,
+    planFiles,
+    planNote,
   }
 }
 

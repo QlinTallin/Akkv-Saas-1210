@@ -93,6 +93,46 @@ test('紧凑包：fs_name 为空的老数据用 url basename 顶上', () => {
   assert.equal(bundle.messages.length, 1)
 })
 
+test('紧凑包：计划图 + 计划要点（0.1.8 面板右栏只读字段）', () => {
+  const bundle = buildPluginBundle({
+    order: order(),
+    statusText: '准备中',
+    customerName: '小满',
+    files: [
+      { fs_name: 'plan_1.jpg', name: '构图参考 1', url: 'http://192.168.100.249:3000/uploads/a/plan_1.jpg', kind: 'plan' },
+      { fs_name: 'plan_2.jpg', name: '', url: 'http://192.168.100.249:3000/uploads/a/plan_2.jpg', kind: 'plan' },
+      { fs_name: 'DSC_0001.JPG', name: '精修 01', url: 'http://h/uploads/x/1.webp', kind: 'retouch' },
+    ],
+    picked: [],
+    messages: [],
+    plans: [
+      { kind: 'client_brief', note: '客户：想要自然一点的侧光' },
+      { kind: 'studio_plan', note: '白纱 + 逆光，主灯 8 点方向' },
+    ],
+  })
+  // 只有 kind='plan' 的文件进 planFiles；展示名优先 name，空则回退 fsName
+  assert.deepEqual(bundle.planFiles, [
+    { name: '构图参考 1', url: 'http://192.168.100.249:3000/uploads/a/plan_1.jpg' },
+    { name: 'plan_2.jpg', url: 'http://192.168.100.249:3000/uploads/a/plan_2.jpg' },
+  ])
+  // 计划文字优先商家排产，其次客户简报
+  assert.equal(bundle.planNote, '白纱 + 逆光，主灯 8 点方向')
+  assert.equal(bundle.files.length, 3)
+})
+
+test('紧凑包：没有计划时 planFiles 为空数组、planNote 为空串', () => {
+  const bundle = buildPluginBundle({
+    order: order(),
+    statusText: '准备中',
+    customerName: '小满',
+    files: [{ fs_name: 'DSC_1.JPG', name: '精修', url: 'http://h/1.jpg', kind: 'retouch' }],
+    picked: [],
+    messages: [],
+  })
+  assert.deepEqual(bundle.planFiles, [])
+  assert.equal(bundle.planNote, '')
+})
+
 test('行协议：TAB 分隔、控制符折平、空字段占位、count 与 end 收尾', () => {
   const lines = toPluginLines([])
   assert.equal(lines, 'qtna-lines\t1\nend\n')

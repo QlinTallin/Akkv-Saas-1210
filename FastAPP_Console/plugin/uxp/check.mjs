@@ -87,7 +87,7 @@ if (manifest) {
   ok(m.id === 'studio.qtna.panel', 'id = studio.qtna.panel', String(m.id));
   ok(/^[a-z0-9]+\.[a-z0-9.]+$/.test(String(m.id)), 'id 形如反向域名（小写）', String(m.id));
   ok(m.name === '两小只摄影', 'name = 两小只摄影', String(m.name));
-  ok(m.version === '0.1.7', 'version = 0.1.7', String(m.version));
+  ok(m.version === '0.1.8', 'version = 0.1.8', String(m.version));
   ok(/^\d+\.\d+\.\d+$/.test(String(m.version)), 'version 为 semver', String(m.version));
   ok(m.main === 'index.html', 'main = index.html', String(m.main));
   ok(existsSync(join(panelDir, String(m.main))), 'main 指向的文件存在', String(m.main));
@@ -109,11 +109,15 @@ if (manifest) {
   for (const h of ['127.0.0.1', 'localhost']) {
     for (let port = 17321; port <= 17329; port++) expectedDomains.push(`http://${h}:${port}`);
   }
+  /* 0.1.8：拍摄计划图由服务端返回绝对 URL 的 <img> 直接加载（只读图片，不参与桥请求）。
+     PUBLIC_BASE 生产默认 192.168.100.249:3000，本地调试 127.0.0.1:3000。 */
+  const planImageOrigins = ['http://127.0.0.1:3000', 'http://192.168.100.249:3000'];
+  expectedDomains.push(...planImageOrigins);
   const missingDomains = expectedDomains.filter((d) => !domains.includes(d));
   const unexpectedDomains = domains.filter((d) => !expectedDomains.includes(d));
   ok(
     missingDomains.length === 0 && unexpectedDomains.length === 0,
-    `network.domains = 裸主机 + 127.0.0.1/localhost × 17321–17329（${domains.length} 条）`,
+    `network.domains = 裸主机 + 127.0.0.1/localhost × 17321–17329 + 计划图两个 origin（${domains.length} 条）`,
     missingDomains.length || unexpectedDomains.length
       ? '缺：' + missingDomains.join(', ') + '；多：' + unexpectedDomains.join(', ')
       : 'ok'
@@ -123,7 +127,8 @@ if (manifest) {
       (d) =>
         d === 'http://127.0.0.1' ||
         d === 'http://localhost' ||
-        /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/.test(d)
+        /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/.test(d) ||
+        planImageOrigins.includes(d)
     ),
     'network 域名为精确 origin（裸主机 + 端口逐条匹配，不含路径）',
     JSON.stringify(domains.slice(0, 3)) + ' …'
@@ -456,13 +461,16 @@ if (!jsRaw) {
   } catch (e) {
     fail('JS 语法合法', e.message);
   }
-  const httpMatches = [...jsRaw.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]);
+  /* 0.1.8：mock 计划图是内联 SVG（xmlns 是命名空间，不是网络请求），扫描网络源前先剥掉 */
+  const jsForOrigins = jsRaw.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, '');
+  const httpMatches = [...jsForOrigins.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]);
   const originRe = /^http:\/\/(127\.0\.0\.1|localhost):173(2[1-9])$/;
+  const planImageOriginRe = /^http:\/\/(127\.0\.0\.1|192\.168\.100\.249):3000$/;
   const badOrigins = httpMatches.filter((u) => {
     const m = u.match(/^https?:\/\/[^\/]+/);
-    return !m || !originRe.test(m[0]);
+    return !m || (!originRe.test(m[0]) && !planImageOriginRe.test(m[0]));
   });
-  ok(badOrigins.length === 0, '网络源只指向本机桥（127.0.0.1/localhost × 17321–17329）', badOrigins.length ? badOrigins.join(', ') : 'ok');
+  ok(badOrigins.length === 0, '网络源只指向本机桥（127.0.0.1/localhost × 17321–17329）或计划图资源域', badOrigins.length ? badOrigins.join(', ') : 'ok');
   ok(jsRaw.includes('/plugin/orders'), '调用 /plugin/orders');
   ok(jsRaw.includes('/plugin/ping'), '调用 /plugin/ping');
   ok(jsRaw.includes('/plugin/orders/'), '调用 /plugin/orders/:id（详情）');
@@ -490,7 +498,7 @@ if (!jsRaw) {
   ok(!/POLL_MS\b/.test(jsRaw), '旧的固定 POLL_MS=1500 已移除（改用设置里的刷新间隔）');
 
   /* 0.1.1：网络降级链 / 端口发现 / 诊断 / 整数布局 */
-  ok(/PANEL_VERSION\s*=\s*'0\.1\.7'/.test(jsRaw), '面板版本 0.1.7');
+  ok(/PANEL_VERSION\s*=\s*'0\.1\.8'/.test(jsRaw), '面板版本 0.1.8');
   ok(
     /function transportFetch/.test(jsRaw) && /function transportXhr/.test(jsRaw) && /function transportUxpNetwork/.test(jsRaw),
     '三条请求路径都在：fetch → XMLHttpRequest → require("uxp").network'
@@ -561,7 +569,7 @@ if (!jsRaw) {
   ok(!/applyLayout\(\)\s*;/.test(jsRaw), '禁止无原因裸调 applyLayout（数据刷新路径不再布局）');
   ok(/applyLayout\('resize'\)/.test(jsRaw) && /applyLayout\('boot'\)/.test(jsRaw) && /applyLayout\('doc'\)/.test(jsRaw) && /applyLayout\('data:counts'\)/.test(jsRaw), '布局调用点都标注了触发原因');
   ok(/state\.layoutCache/.test(jsRaw) && /cacheKey/.test(jsRaw) && /state\.layoutCacheHits/.test(jsRaw), '卡片高度缓存（同一条件下复用分配结果，不重算）');
-  ok(/\.style\.height = Math\.max\(16/.test(jsRaw) && (jsRaw.match(/\.style\.height = Math\.max\(16/g) || []).length === 2, '滚动容器高度写死为整数 px（滚动条出现/消失不顶布局）');
+  ok(/\.style\.height = Math\.max\(16/.test(jsRaw) && (jsRaw.match(/\.style\.height = Math\.max\(16/g) || []).length === 3, '滚动容器高度写死为整数 px（需求/计划/订单三块列表）');
   ok(/function hudCount/.test(jsRaw) && /function hudWindow/.test(jsRaw) && /function hudText/.test(jsRaw) && /function hudSnapshot/.test(jsRaw), '抖不抖 HUD：layoutRuns / domMut / poll 计数与最近 10 秒窗口');
   ok(/function toggleHud/.test(jsRaw) && /hudBtn/.test(jsRaw) && /aria-pressed/.test(jsRaw), 'HUD 默认隐藏、设置页「高级信息」里开关、带 aria-pressed');
   ok(/window\.__qtnaHud = hudSnapshot/.test(jsRaw) && /hud: hudSnapshot\(\)/.test(jsRaw), 'HUD 计数进入自检与 window 供真机读取');
@@ -708,7 +716,38 @@ ok(/function recordOk/.test(jsRaw) && /var ms = info && \(typeof info\.ms/.test(
 ok(/state\.channelMode === 'file'/.test(jsRaw) && /state\.channelMode === 'http'/.test(jsRaw), '连接通道模式生效：仅文件 / 仅 HTTP 明确分支');
 ok(/settings: settingsCheck/.test(jsRaw), '运行时自检覆盖设置项（持久化值 / 表单一致 / 不横向溢出）');
 ok(!/id="diagBtn"|diagPanel|function openDiagnostics|function closeDiagnostics/.test(jsRaw), '诊断入口已移除（右上角改为设置）');
-ok(/PANEL_VERSION\s*=\s*'0\.1\.7'/.test(jsRaw), '0.1.7 版本号写入代码（诊断复制文本同源）');
+ok(/PANEL_VERSION\s*=\s*'0\.1\.8'/.test(jsRaw), '0.1.8 版本号写入代码（诊断复制文本同源）');
+
+/* ---------------- 0.1.8：左右分屏（客户需求 / 拍摄计划） ---------------- */
+section('0.1.8 左右分屏');
+ok(/id="splitRow"/.test(htmlRaw) && /id="splitRow"[^>]*data-orient="row"/.test(htmlRaw), '主区两列容器 #splitRow（默认横向 row）');
+ok(htmlRaw.indexOf('id="needsCard"') < htmlRaw.indexOf('id="planCard"'), '左「客户需求」在右「拍摄计划」之前');
+ok(/id="planTitle"[^>]*>拍摄计划</.test(htmlRaw), '计划卡标题「拍摄计划」');
+ok(/id="planList"[^>]*tabindex="0"/.test(htmlRaw), '计划图列表可聚焦（键盘可直接滚动）');
+ok(
+  /id="planViewer"[^>]*hidden/.test(htmlRaw) && /id="planViewerImg"/.test(htmlRaw) && /id="planViewerPrev"/.test(htmlRaw) && /id="planViewerNext"/.test(htmlRaw),
+  '计划图放大浮层：大图 + 上一张/下一张，默认隐藏'
+);
+ok(/id="planNote"[^>]*hidden/.test(htmlRaw), '计划文字要点默认隐藏（没有 note 时不占空间）');
+ok(/\.split\b/.test(cssRaw) && /\.split\[data-orient="row"\]/.test(cssRaw) && /\.split\[data-orient="col"\]/.test(cssRaw), 'CSS 两列 .split[data-orient=row] / 上下 .split[data-orient=col] 两套');
+ok(/\.split\[data-orient="row"\] \.card\s*\{[^}]*flex-basis:\s*0px/.test(cssRaw), '横向分屏各占 50%（flex-basis:0px + flex-grow:1）');
+ok(/\.card-plan/.test(cssRaw) && /\.plantile/.test(cssRaw) && /\.planimg/.test(cssRaw), '计划卡 / 缩略图 / 图片块样式');
+ok(/\.planrow-gap/.test(cssRaw) && /\.planrow\b/.test(cssRaw), '计划图 2 列排布（行 + 间隙块，避免 gap）');
+ok(/\.plannote/.test(cssRaw) && /\[data-theme="dark"\] \.card-plan/.test(cssRaw) && /\[data-theme="dark"\] \.plantile/.test(cssRaw), '计划区（含文字要点）深色主题逐条覆盖');
+ok(/PLAN_STACK_BELOW\s*=\s*300/.test(jsRaw), '窄屏阈值单一常量 PLAN_STACK_BELOW = 300');
+ok(/\(window\.innerWidth \|\| 0\) < PLAN_STACK_BELOW/.test(jsRaw), '窗口窄于 300px 判定为上下两段');
+ok(/setAttribute\('data-orient', narrow \? 'col' : 'row'\)/.test(jsRaw), '布局时切换 data-orient（row ↔ col 窄屏退化）');
+ok(/function normalizePlanFiles/.test(jsRaw) && /function normalizePlanNote/.test(jsRaw), '解析 planFiles / planNote（兼容 files 里 kind=plan）');
+ok(/planFiles: planFiles/.test(jsRaw) && /planNote: mockPlan/.test(jsRaw), '详情协议把 planFiles / planNote 归一化进 state');
+ok(/function collectPlan/.test(jsRaw) && /function renderPlan/.test(jsRaw) && /function planTileNode/.test(jsRaw), '计划图渲染走 collectPlan → renderPlan（节点级）');
+ok(/patchChildren\(box, state\.planSig, nodes\)/.test(jsRaw), '计划图列表用 patchChildren 节点级 diff（禁 innerHTML）');
+ok(jsRaw.includes('这单没有上传计划图，去桌面端补一张'), '计划图空态文案：去桌面端补一张');
+ok(jsRaw.includes('客户还没留言'), '需求空态文案「客户还没留言」');
+ok(/function openPlanViewer/.test(jsRaw) && /function closePlanViewer/.test(jsRaw) && /function stepPlan/.test(jsRaw), '浮层打开 / 关闭 / 左右切换');
+ok(/key === 'Escape'/.test(jsRaw) && /ArrowLeft/.test(jsRaw) && /ArrowRight/.test(jsRaw), '浮层支持 Esc 关闭、←/→ 切换（document keydown）');
+ok(/state\.planSig/.test(jsRaw) && /state\.planCount/.test(jsRaw), '计划图状态与签名进入布局守卫');
+ok(/plan: planCheck/.test(jsRaw) && /expectedOrient/.test(jsRaw), '运行时自检覆盖分屏朝向 / 图数 / 横向溢出');
+ok(/function mockPlanUrl/.test(jsRaw) && /var MOCK_PLANS/.test(jsRaw), 'mock 计划图数据（浏览器验证可信）');
 
 /* ---------------- 0.1.6：近 7 天视图区间 ---------------- */
 section('0.1.6 近 7 天视图区间');

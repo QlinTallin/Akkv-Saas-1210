@@ -16,6 +16,7 @@ import {
   toPluginLines,
   type PluginFileRowLike,
   type PluginMessageRowLike,
+  type PluginPlanRowLike,
 } from '../lib/plugin'
 import { assertQuota } from '../lib/quota'
 import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../services/schedule'
@@ -1005,13 +1006,15 @@ adminRouter.get(
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
-    const [files, messages, selections] = await Promise.all([
+    const [files, messages, selections, plans] = await Promise.all([
       query('SELECT fs_name, name, url, kind FROM order_files WHERE order_id = ? ORDER BY kind, created_at', [order.id]),
       query(
         'SELECT stage, sender, body, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at DESC LIMIT ?',
         [order.id, PLUGIN_MESSAGE_LIMIT],
       ),
       query('SELECT file_name FROM order_selections WHERE order_id = ? AND picked = 1 ORDER BY file_name', [order.id]),
+      // 0.1.8：只读带出拍摄计划的文字要点，给 PS 面板右栏「拍摄计划」用
+      query('SELECT kind, note FROM order_plans WHERE order_id = ?', [order.id]),
     ])
     const apiOrder = mapOrder(order)
     const bundle = buildPluginBundle({
@@ -1023,6 +1026,7 @@ adminRouter.get(
       picked: selections.map((s) => String((s as { file_name?: unknown }).file_name ?? '')),
       // 查的是最近 20 条（DESC），给插件时按时间正序
       messages: (messages as unknown as PluginMessageRowLike[]).slice().reverse(),
+      plans: plans as unknown as PluginPlanRowLike[],
     })
     if (String(req.query.format ?? '') === 'lines') {
       res.type('text/plain; charset=utf-8').send(toPluginLines(pluginBundleToRecords(bundle)))

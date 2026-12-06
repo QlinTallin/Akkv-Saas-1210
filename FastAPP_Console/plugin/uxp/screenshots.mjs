@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const panelDir = join(here, 'qtna-panel');
 const args = process.argv.slice(2);
 const only = args.indexOf('--only') >= 0 ? args[args.indexOf('--only') + 1] : '';
-const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.7-PS';
+const outDir = args.indexOf('--out') >= 0 ? args[args.indexOf('--out') + 1] : 'D:/Saas(DeepSeek)/发布包/验证截图-0.1.8-PS';
 const EDGE = process.env.EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 mkdirSync(outDir, { recursive: true });
@@ -190,6 +190,9 @@ const scenes = [
   { id: 'dsf125', theme: 'light', title: '125% 显示缩放模拟 · 320×900（DSF 1.25）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 1.25 },
   { id: 'settings', file: '06-设置浮层-320x900.png', theme: 'light', title: '设置浮层 · 320×900（地址/通道/主题/刷新间隔 + 高级信息展开）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, settings: true },
   { id: 'settings-min', file: '06b-设置浮层-300x400.png', theme: 'dark', title: '设置浮层 · 300×400 深色（最小尺寸压力测试）', url: '/index.html?mock=1&theme=dark', w: 300, h: 400, dsf: 2, settings: true },
+  { id: 'plan-full', file: '11-计划图有图-320x900.png', theme: 'light', title: '拍摄计划图 · 有图（两列缩略图 + 文字要点）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, plan: 'full' },
+  { id: 'plan-viewer', file: '12-计划图放大浮层-320x900.png', theme: 'light', title: '拍摄计划图 · 点击放大浮层（可左右切换 / Esc 关闭）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, plan: 'viewer' },
+  { id: 'plan-empty', file: '13-计划图空态-320x900.png', theme: 'light', title: '拍摄计划图 · 空态（这单没有上传计划图）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, plan: 'empty' },
   { id: 'idle', file: '07-空闲10秒-无DOM变更.png', theme: 'light', title: '空闲 10 秒 · DOM 变更次数应 = 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, waitMs: 15600 },
   { id: 'hud', file: '08-HUD-抖不抖计数器.png', theme: 'light', title: 'HUD · 连续 10 秒 layoutRuns / domMut 应为 0', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, idle: true, hud: true, waitMs: 17600 },
   { id: 'recent7', file: '09-近7天视图.png', theme: 'light', title: '近 7 天视图 · 区间 [今天-6, 今天]（含今天）', url: '/index.html?mock=1&theme=light', w: 320, h: 900, dsf: 2, view: 'recent7' },
@@ -234,20 +237,54 @@ async function capture(edgeCtx, scene, baseUrl) {
     await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("advToggle").click()' }, S);
     await sleep(300); /* 展开高级信息（默认折叠） */
   }
+  if (scene.plan) {
+    /* mock 订单列表是异步拉的：先等列表出现再点，否则点击会落空、被自动选中覆盖 */
+    for (let i = 0; i < 40; i++) {
+      const r = await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll(".orderitem").length', returnByValue: true }, S);
+      if (r.result && r.result.value > 0) break;
+      await sleep(150);
+    }
+    /* default mock-1（周亦然）带 3 张计划图；mock-2 没有计划图 → 空态。
+       自动选中可能已经落在 mock-1 上，直接点它会触发「再点一次取消选中」，
+       所以先点另一单把选择切走，再点目标单，保证结果确定。 */
+    const targetId = scene.plan === 'empty' ? 'mock-2' : 'mock-1';
+    const firstId = targetId === 'mock-1' ? 'mock-3' : 'mock-1';
+    const clickOrder = async (id) => {
+      await cdp.send('Runtime.evaluate', {
+        expression: 'var it=document.querySelector(".orderitem[data-id=\\"' + id + '\\"] .order");if(it){it.click();true}else false'
+      }, S);
+    };
+    await clickOrder(firstId);
+    await sleep(300);
+    await clickOrder(targetId);
+    await sleep(900); /* 等详情 mock（90ms）+ 计划图渲染 + 布局 */
+    if (scene.plan !== 'empty') {
+      for (let i = 0; i < 20; i++) {
+        const r = await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll("#planList .plantile").length', returnByValue: true }, S);
+        if (r.result && r.result.value > 0) break;
+        await sleep(150);
+      }
+    }
+    if (scene.plan === 'viewer') {
+      await cdp.send('Runtime.evaluate', { expression: 'var t=document.querySelector("#planList .plantile");if(t){t.click();true}else false' }, S);
+      await sleep(600); /* 等放大浮层打开 */
+    }
+  }
   await sleep(scene.waitMs || 4300); /* mock 自检 1200/2400/3400ms；idle 场景额外等 10s MutationObserver */
 
   const expr =
     '(function(){' +
     'if(window.__qtnaSelfCheck){try{window.__qtnaSelfCheck();}catch(e){}}' +
     'var el=document.getElementById("selfcheck");' +
-    'var ids=["app","main","docCard","needsCard","ordersCard","needsList","orderList","statusText","docMatch"];' +
+    'var ids=["app","main","docCard","splitRow","needsCard","planCard","needsList","planList","ordersCard","orderList","statusText","docMatch"];' +
     'var rects={};' +
     'for(var i=0;i<ids.length;i++){var e=document.getElementById(ids[i]);if(!e)continue;var r=e.getBoundingClientRect();rects[ids[i]]={top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),height:Math.round(r.height)};}' +
     'var segs=document.querySelectorAll(".seg");var segRects=[];for(var s=0;s<segs.length;s++){var sr=segs[s].getBoundingClientRect();segRects.push({id:segs[s].id,left:Math.round(sr.left),right:Math.round(sr.right),width:Math.round(sr.width)});}' +
     'var sp=document.getElementById("settingsPanel"),sb=document.getElementById("settingsBody"),adv=document.getElementById("advBox"),rs=document.getElementById("testConnResult");var settings={visible:!!sp&&!sp.hidden&&sp.getBoundingClientRect().height>0,advOpen:!!(adv&&!adv.hidden),host:(document.getElementById("setHost")||{value:""}).value||"",port:(document.getElementById("setPort")||{value:""}).value||"",dir:(document.getElementById("setFileDir")||{value:""}).value||"",result:rs?String(rs.textContent||""):"",channel:(document.getElementById("advChannel")||{textContent:""}).textContent||"",lastOk:(document.getElementById("advLastOk")||{textContent:""}).textContent||"",trial:[document.getElementById("advTrialFetch"),document.getElementById("advTrialXhr"),document.getElementById("advTrialUxp")].map(function(x){return x?String(x.textContent||""):"";}),panelOverflow:sp?sp.scrollWidth-sp.clientWidth:-1,bodyOverflow:sb?sb.scrollWidth-sb.clientWidth:-1,setoptCount:document.querySelectorAll(".setopt").length};' +
     'var th=document.getElementById("docThumb"),ti=document.getElementById("thumbImg"),tn=document.getElementById("thumbNote");var thumbDom={h:th?Math.round(th.getBoundingClientRect().height):0,w:th?Math.round(th.getBoundingClientRect().width):0,imgSrc:ti?String(ti.getAttribute("src")||"").slice(0,60):"",imgDisplay:ti?String(ti.style.display||""):"",note:tn?String(tn.textContent||""):""};' +
-    'var hud=(typeof window.__qtnaHud==="function")?window.__qtnaHud():(window.__qtnaHud||null);var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={settingsPanel:sp?{h:Math.round(sp.getBoundingClientRect().height),hidden:sp.hidden,over:sp.scrollWidth-sp.clientWidth}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
-    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, settings: settings, dbg: dbg, thumbDom: thumbDom, idle: window.__qtnaIdle||null, hud: hud, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
+    'var pl=document.getElementById("planList"),pc=document.getElementById("planCard"),pn=document.getElementById("planNote"),pv=document.getElementById("planViewer"),pImg=document.getElementById("planViewerImg"),pCount=document.getElementById("planViewerCount"),split=document.getElementById("splitRow");var emptyT=pl?pl.querySelector(".emptytitle"):null;var plan={visible:!!pl&&pl.getBoundingClientRect().height>0,tiles:pl?pl.querySelectorAll(".plantile").length:0,imgs:pl?pl.querySelectorAll(".planimg").length:0,note:pn?String(pn.textContent||""):"",noteShown:!!pn&&!pn.hidden,empty:emptyT?String(emptyT.textContent||""):"",viewerVisible:!!pv&&!pv.hidden&&pv.getBoundingClientRect().height>0,viewerCount:pCount?String(pCount.textContent||""):"",viewerImgLen:pImg?String(pImg.getAttribute("src")||"").length:0,orient:split?String(split.getAttribute("data-orient")||""):"",overflow:pl?pl.scrollWidth-pl.clientWidth:-1,cardH:pc?Math.round(pc.getBoundingClientRect().height):0,splitH:split?Math.round(split.getBoundingClientRect().height):0,rowCount:pl?pl.querySelectorAll(".planrow").length:0};' +
+    'var hud=(typeof window.__qtnaHud==="function")?window.__qtnaHud():(window.__qtnaHud||null);var mEl=document.getElementById("main"),nt=document.getElementById("notice"),lc=document.getElementById("needsCard"),oc=document.getElementById("ordersCard");var dbg={settingsPanel:sp?{h:Math.round(sp.getBoundingClientRect().height),hidden:sp.hidden,over:sp.scrollWidth-sp.clientWidth}:null,notice:nt?{h:Math.round(nt.getBoundingClientRect().height),hidden:nt.hidden}:null,cards:{needsStyle:lc?lc.style.height:"",planStyle:pc?pc.style.height:"",ordersStyle:oc?oc.style.height:"",needsH:lc?Math.round(lc.getBoundingClientRect().height):0,planH:pc?Math.round(pc.getBoundingClientRect().height):0,ordersH:oc?Math.round(oc.getBoundingClientRect().height):0},mainScroll:mEl?{sh:mEl.scrollHeight,ch:mEl.clientHeight}:null};' +
+    'return JSON.stringify({selfcheck: el?el.textContent:null, rects: rects, segRects: segRects, settings: settings, plan: plan, dbg: dbg, thumbDom: thumbDom, idle: window.__qtnaIdle||null, hud: hud, viewport:{width:window.innerWidth,height:window.innerHeight}, theme: document.documentElement.getAttribute("data-theme"), overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth});' +
     '})()';
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true }, S);
   const payload = JSON.parse(evalRes.result.value);
@@ -265,7 +302,7 @@ async function capture(edgeCtx, scene, baseUrl) {
       selfcheck = { parseError: e.message, raw: String(payload.selfcheck).slice(0, 500) };
     }
   }
-  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, settings: payload.settings, dbg: payload.dbg, thumbDom: payload.thumbDom, idle: payload.idle, hud: payload.hud, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
+  return { file, selfcheck, rects: payload.rects, segRects: payload.segRects, settings: payload.settings, plan: payload.plan, dbg: payload.dbg, thumbDom: payload.thumbDom, idle: payload.idle, hud: payload.hud, viewport: payload.viewport, domTheme: payload.theme, overflowX: payload.overflowX };
 }
 
 function pngSize(absPath) {
@@ -322,7 +359,7 @@ async function main() {
         noClip: !(sc.issues || []).some((t) => t.indexOf('裁切') >= 0),
         minButton: !!(sc.typography && sc.typography.minButtonHeight >= 23.5),
         minFont: !!(sc.typography && sc.typography.minFontSize >= 11),
-        version: sc.version === '0.1.7',
+        version: sc.version === '0.1.8',
         thumb: scene.w >= 320 ? !!(sc.thumb && sc.thumb.visible) : !!(sc.thumb !== undefined),
         thumbImg: scene.w >= 320 ? !!(sc.thumb && sc.thumb.imgVisible && sc.thumb.srcLen > 20) : true,
         idleDone: scene.idle ? !!(sc.idle && sc.idle.done) : true,
@@ -331,7 +368,7 @@ async function main() {
         compatIcons: !!(sc.compat && Array.isArray(sc.compat.iconSizes) && sc.compat.iconSizes.length === 3 && sc.compat.iconSizes.every((x) => x === '32x32')),
         iconTextUnclipped: !!(sc.compat && sc.compat.iconSizes && sc.compat.iconSizes.length === 3),
         compatBrand: !!(sc.compat && sc.compat.brandNameHeight > 0 && sc.compat.brandNameHeight <= 20 && sc.compat.brandNameWidth >= 40),
-        compatCards: !!(sc.compat && Array.isArray(sc.compat.cardHeights) && sc.compat.cardHeights.length === 3 && sc.compat.cardHeights.every((x) => parseInt(x.split('x')[1], 10) > 20)),
+        compatCards: !!(sc.compat && Array.isArray(sc.compat.cardHeights) && sc.compat.cardHeights.length === 4 && sc.compat.cardHeights.every((x) => parseInt(x.split('x')[1], 10) > 20)),
         compatBodyFont: !!(sc.compat && sc.compat.bodyFontSize === 12),
         segFit: (r.segRects || []).length === 4 && (r.segRects || []).every((x) => x.width >= 20 && x.right <= scene.w + 0.5),
         integerLayout: !!(sc.layout && typeof sc.layout.fractionalRects === 'number' && sc.layout.fractionalRects === 0),
@@ -348,6 +385,23 @@ async function main() {
         entry.checks.settingsChoices = !!(r.settings && r.settings.setoptCount === 9);
         entry.checks.settingsSelfcheck = !!(sc.settings && sc.settings.panelOpen === true && sc.settings.advancedOpen === true);
       }
+      if (scene.plan) {
+        entry.plan = r.plan;
+        entry.checks.planVisible = !!(r.plan && r.plan.visible && r.plan.cardH > 24);
+        entry.checks.planNoClip = !!(r.plan && r.plan.overflow <= 1 && sc.plan && sc.plan.overflowX <= 1);
+        entry.checks.planSelfcheck = !!(sc.plan && typeof sc.plan.files === 'number');
+        if (scene.plan === 'empty') {
+          entry.checks.planEmpty = !!(r.plan && r.plan.tiles === 0 && r.plan.empty.indexOf('这单没有上传计划图') >= 0);
+          entry.checks.planOrient = !!(r.plan && r.plan.orient === 'row');
+        } else {
+          entry.checks.planTiles = !!(r.plan && r.plan.tiles === 3 && r.plan.imgs === 3);
+          entry.checks.planTwoCols = !!(r.plan && r.plan.rowCount === 2 && r.plan.orient === 'row');
+          entry.checks.planNote = !!(r.plan && r.plan.noteShown && r.plan.note.length > 8);
+        }
+        if (scene.plan === 'viewer') {
+          entry.checks.planViewer = !!(r.plan && r.plan.viewerVisible && r.plan.viewerImgLen > 20 && /^\d+ \/ \d+$/.test(r.plan.viewerCount));
+        }
+      }
       entry.failedChecks = Object.keys(entry.checks).filter((k) => !entry.checks[k]);
       if (entry.failedChecks.length) failures++;
       if (sc.issues && sc.issues.length) problems.push('自检问题：' + sc.issues.join('；'));
@@ -360,7 +414,12 @@ async function main() {
     console.log('\n▸ ' + scene.title);
     console.log('  截图：' + r.file + '（' + (px ? px.width + '×' + px.height : '?') + '，' + (entry.bytes / 1024).toFixed(1) + ' KB）');
     console.log('  视口：' + r.viewport.width + '×' + r.viewport.height + '，横向溢出=' + r.overflowX + 'px');
-    console.log('  卡片位置：' + ['docCard', 'needsCard', 'ordersCard'].map((k) => k + '=' + (r.rects[k] ? r.rects[k].top + '→' + r.rects[k].bottom : '?')).join('，'));
+    console.log('  卡片位置：' + ['docCard', 'needsCard', 'planCard', 'ordersCard'].map((k) => k + '=' + (r.rects[k] ? r.rects[k].top + '→' + r.rects[k].bottom : '?')).join('，'));
+    if (scene.plan && r.plan) {
+      console.log('  计划区：orient=' + r.plan.orient + '，缩略图=' + r.plan.tiles + ' 张（' + r.plan.rowCount + ' 行），卡高=' + r.plan.cardH + '，溢出=' + r.plan.overflow + '，浮层=' + r.plan.viewerVisible + '，空态=' + (r.plan.empty || '—'));
+      console.log('  计划要点：' + (r.plan.note || '—'));
+      console.log('  [plan] ' + JSON.stringify(r.plan));
+    }
     if (scene.settings && r.settings) {
       console.log('  设置浮层：visible=' + r.settings.visible + '，高级信息展开=' + r.settings.advOpen + '，通道=' + r.settings.channel);
       console.log('  表单：host=' + r.settings.host + '，port=' + r.settings.port + '，目录=' + r.settings.dir + '，横向溢出=' + r.settings.panelOverflow + '/' + r.settings.bodyOverflow);

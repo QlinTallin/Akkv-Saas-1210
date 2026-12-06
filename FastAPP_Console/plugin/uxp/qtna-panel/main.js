@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var PANEL_VERSION = '0.1.7';
+  var PANEL_VERSION = '0.1.8';
   var BRIDGE_HOSTS = ['127.0.0.1', 'localhost'];
   var BRIDGE_PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328, 17329];
   var PROBE_TIMEOUT = 1500;
@@ -25,6 +25,8 @@
   var FILE_BRIDGE_REL = 'QTNA/bridge';
   var NEEDS_LIMIT = 20;
   var WARM_LIMIT = 12;
+  var PLAN_STACK_BELOW = 300; /* 面板窄于此宽度：左右分屏退化为上下两段 */
+  var PLAN_LIMIT = 24; /* 单张计划图最多展示 24 张缩略图 */
   var APP_DIR = 'D:\\Saas(DeepSeek)\\FastAPP_Console';
 
   var STATUS_ZH = {
@@ -72,6 +74,10 @@
     layoutReasons: [],
     layoutCounts: '',
     needsCount: 0,
+    planCount: 0,
+    planSig: '',
+    planViewerOn: false,
+    planIndex: 0,
     matchOn: false,
     hudOn: false,
     domMut: 0,
@@ -1236,8 +1242,51 @@
     return out;
   }
 
-  function normalizePicked(obj) {
-    var picked = null;
+  /* ---------- 拍摄计划：order_files kind='plan' + order_plans.note ---------- */
+  function normalizePlanFiles(d) {
+    var out = [];
+    var seen = {};
+    var raw = d && d.planFiles;
+    var i;
+    if (raw && typeof raw.length === 'number') {
+      for (i = 0; i < raw.length; i++) {
+        var f = raw[i];
+        if (!f) continue;
+        var url = typeof f === 'string' ? f : nz(f.url);
+        var name = typeof f === 'string' ? '' : nz(f.name || f.fsName);
+        if (!url || seen[url]) continue;
+        seen[url] = true;
+        out.push({ name: name || url.split('/').pop() || '计划图', url: url });
+        if (out.length >= PLAN_LIMIT) break;
+      }
+    }
+    if (!out.length) {
+      /* 兜底：桌面端/服务端还是旧版时，详情 files 里已经带 kind='plan' 的图片 */
+      var files = d && d.files;
+      if (files && typeof files.length === 'number') {
+        for (i = 0; i < files.length; i++) {
+          var ff = files[i];
+          if (!ff || nz(ff.kind) !== 'plan') continue;
+          var u = nz(ff.url);
+          if (!u || seen[u]) continue;
+          seen[u] = true;
+          out.push({ name: nz(ff.fsName || ff.name) || '计划图', url: u });
+          if (out.length >= PLAN_LIMIT) break;
+        }
+      }
+    }
+    return out;
+  }
+
+  function normalizePlanNote(d) {
+    if (!d) return '';
+    var note = nz(d.planNote);
+    if (note) return note;
+    if (d.plan && typeof d.plan === 'object') return nz(d.plan.note);
+    return '';
+  }
+
+  function normalizePicked(obj) {    var picked = null;
     if (obj && obj.selections && obj.selections.picked && typeof obj.selections.picked.length === 'number') {
       picked = obj.selections.picked;
     } else if (obj && obj.picked && typeof obj.picked.length === 'number') {
@@ -1314,6 +1363,8 @@
     var base = normOrderJson(d.order);
     base.id = base.id || nz(d.order.id);
     base.files = normalizeFiles(d.files);
+    base.planFiles = normalizePlanFiles(d);
+    base.planNote = normalizePlanNote(d);
     base.picked = normalizePicked(d);
     base.messages = normalizeMessages(d.messages);
     base.hasDetail = true;
@@ -1882,7 +1933,7 @@
     }
   }
 
-  function renderNeeds() {
+  function renderNeedsList() {
     var box = $('needsList');
     var metaEl = $('needsMeta');
     if (!box || !metaEl) return;
@@ -1895,7 +1946,8 @@
 
     if (data.mode === 'order') {
       var o = data.order;
-      var meta = o.customer ? (data.total + ' 条 · ' + o.customer) : data.total + ' 条';
+      var splitColW = Math.floor(((window.innerWidth || 320) - 24 - 8) * 0.58);
+      var meta = (o.customer && splitColW >= 172) ? (data.total + ' 条 · ' + o.customer) : data.total + ' 条';
       if (metaEl.textContent !== meta) metaEl.textContent = meta;
       sig.push(o.id, data.total, data.error || '', data.loading ? '1' : '0');
       if (data.error) {
@@ -1903,7 +1955,7 @@
       } else if (data.loading) {
         nodes.push(loadingNode('正在读取这一单的客户需求…'));
       } else if (!data.messages.length) {
-        nodes.push(emptyBlockNode('这一单还没有客户留言', '客户下单时写的备注、选片意见都会出现在这里。'));
+        nodes.push(emptyBlockNode('客户还没留言', '客户下单时写的备注、选片意见都会出现在这里。'));
       } else {
         for (var i = 0; i < data.messages.length; i++) {
           var m = data.messages[i];
@@ -1942,6 +1994,146 @@
       nodes.push(emptyBlockNode('这些订单还没有客户留言', '客户在桌面端写的选片、修图意见会同步到这里；也可以点下面的订单看详情。'));
     }
     patchChildren(box, textSig(sig), nodes);
+  }
+
+  /* 需求卡和计划卡同源（都依赖选中订单 + 详情）：任何一次需求刷新都把计划卡与布局带上。
+     签名没变时 renderPlan/applyLayout 会自动跳过，不会在轮询里抖动。 */
+  function renderNeeds() {
+    renderNeedsList();
+    renderPlan();
+    applyLayout('plan');
+  }
+
+  /* ================= 渲染：拍摄计划卡（0.1.8 右栏） ================= */
+
+  function collectPlan() {
+    var selected = state.selectedId ? findOrder(state.selectedId) : null;
+    if (!selected) return { mode: 'none', files: [], note: '', loading: false, error: '' };
+    var detail = state.detailCache[selected.id];
+    return {
+      mode: 'order',
+      order: selected,
+      files: detail && detail.planFiles ? detail.planFiles : [],
+      note: detail && detail.planNote ? detail.planNote : '',
+      loading: !detail && !!state.detailLoading[selected.id],
+      error: state.detailError[selected.id] || ''
+    };
+  }
+
+  function planTileNode(file, idx) {
+    var tile = attach(h('button', 'plantile'), { type: 'button', 'data-plan-idx': String(idx) });
+    var img = attach(h('img', 'planimg'), { alt: file.name || '计划图', src: file.url });
+    tile.appendChild(img);
+    tile.appendChild(h('span', 'planname', file.name || '计划图'));
+    img.addEventListener('error', function () {
+      tile.className = 'plantile is-broken';
+    });
+    return tile;
+  }
+
+  function renderPlan() {
+    var box = $('planList');
+    var noteEl = $('planNote');
+    var metaEl = $('planMeta');
+    if (!box || !metaEl || !noteEl) return;
+    var data = collectPlan();
+    state.planCount = data.files.length;
+    var meta = '—';
+    if (data.mode === 'order') meta = data.loading ? '读取中' : (data.files.length ? data.files.length + ' 张' : '—');
+    if (metaEl.textContent !== meta) metaEl.textContent = meta;
+    if (data.mode === 'order' && data.note) {
+      if (noteEl.textContent !== data.note) noteEl.textContent = data.note;
+      show(noteEl);
+    } else {
+      hide(noteEl);
+    }
+    var nodes = [];
+    var sig = [data.mode];
+    if (data.mode === 'order') {
+      sig.push(data.order.id, data.note || '', data.files.length, data.error || '', data.loading ? '1' : '0');
+      for (var i = 0; i < data.files.length; i++) {
+        sig.push(data.files[i].url, data.files[i].name);
+      }
+      if (data.error) {
+        nodes.push(emptyBlockNode('拍摄计划读不出来', data.error + ' 点右上角刷新再试。'));
+      } else if (data.loading) {
+        nodes.push(loadingNode('正在读取拍摄计划…'));
+      } else if (!data.files.length) {
+        nodes.push(emptyBlockNode('这单没有上传计划图，去桌面端补一张', '桌面端订单里上传「计划图」后会按两列排在这里，修图时对着看。'));
+      } else {
+        for (var k = 0; k < data.files.length; k += 2) {
+          var row = h('div', 'planrow');
+          row.appendChild(planTileNode(data.files[k], k));
+          if (data.files[k + 1]) {
+            row.appendChild(h('div', 'planrow-gap'));
+            row.appendChild(planTileNode(data.files[k + 1], k + 1));
+          } else {
+            /* 单数张：补一个占位块，最后一张保持半列宽，不会被拉成通栏 */
+            row.appendChild(h('div', 'planrow-pad'));
+          }
+          nodes.push(row);
+        }
+      }
+    } else {
+      sig.push(state.loading ? 'l' : '');
+      nodes.push(emptyBlockNode('还没有选中订单', '点下面的订单，这里会显示当时做计划用的计划图和要点。'));
+    }
+    state.planSig = textSig(sig);
+    patchChildren(box, state.planSig, nodes);
+  }
+
+  function planViewerFiles() {
+    var data = collectPlan();
+    return data.mode === 'order' && !data.loading ? data.files : [];
+  }
+
+  function renderPlanViewer() {
+    var files = planViewerFiles();
+    if (!files.length) {
+      closePlanViewer();
+      return;
+    }
+    if (state.planIndex >= files.length) state.planIndex = 0;
+    if (state.planIndex < 0) state.planIndex = files.length - 1;
+    var file = files[state.planIndex];
+    var img = $('planViewerImg');
+    var count = $('planViewerCount');
+    var title = $('planViewerTitle');
+    if (img && img.getAttribute('src') !== file.url) img.setAttribute('src', file.url);
+    if (count) count.textContent = (state.planIndex + 1) + ' / ' + files.length;
+    if (title) title.textContent = file.name || '拍摄计划图';
+    var prev = $('planViewerPrev');
+    var next = $('planViewerNext');
+    if (prev) prev.setAttribute('aria-disabled', files.length <= 1 ? 'true' : 'false');
+    if (next) next.setAttribute('aria-disabled', files.length <= 1 ? 'true' : 'false');
+  }
+
+  function openPlanViewer(idx) {
+    var files = planViewerFiles();
+    if (!files.length) return;
+    state.planViewerOn = true;
+    state.planIndex = Math.max(0, Math.min(files.length - 1, idx || 0));
+    renderPlanViewer();
+    var viewer = $('planViewer');
+    if (viewer) {
+      show(viewer);
+      var closeBtn = $('planViewerClose');
+      if (closeBtn && closeBtn.focus) closeBtn.focus();
+    }
+  }
+
+  function closePlanViewer() {
+    state.planViewerOn = false;
+    hide($('planViewer'));
+    var img = $('planViewerImg');
+    if (img) img.setAttribute('src', '');
+  }
+
+  function stepPlan(delta) {
+    var files = planViewerFiles();
+    if (!files.length) return;
+    state.planIndex = (state.planIndex + delta + files.length) % files.length;
+    renderPlanViewer();
   }
 
   /* ================= 渲染：订单列表 ================= */
@@ -2117,6 +2309,7 @@
     renderConn();
     renderDoc();
     renderNeeds();
+    renderPlan();
     renderOrders();
     renderNotice();
     renderSegments();
@@ -2145,6 +2338,7 @@
       stateOrders.length,
       layoutOrderSig.join(','),
       state.needsCount || 0,
+      state.planSig || '',
       state.view,
       state.date || '',
       state.selectedId || '',
@@ -2176,10 +2370,14 @@
     if (!(contentH > 0)) return;
     var docEl = $('docCard');
     var needsEl = $('needsCard');
+    var planEl = $('planCard');
+    var splitEl = $('splitRow');
     var ordersEl = $('ordersCard');
-    if (!docEl || !needsEl || !ordersEl) return;
+    if (!docEl || !needsEl || !planEl || !splitEl || !ordersEl) return;
     docEl.style.height = '';
     needsEl.style.height = '';
+    planEl.style.height = '';
+    splitEl.style.height = '';
     ordersEl.style.height = '';
     var gap = 8;
     try {
@@ -2187,9 +2385,11 @@
       if (mt >= 0) gap = mt;
     } catch (e) {}
     /* 0.1.2：不再用 @media（UXP 各版本媒体查询支持不一），改为 JS 按可用高度切紧凑态。
-       400px 高的最小面板下，隐藏文档尺寸/匹配副行，避免卡片被挤爆。 */
+       400px 高的最小面板下，隐藏文档尺寸/匹配副行，避免卡片被挤爆。
+       0.1.8：窗口窄于 300px 时左右分屏退化为上下两段（同一条 JS 判定，不依赖媒体查询）。 */
     var compact = contentH <= 520;
     var tight = contentH <= 340;
+    var narrow = (window.innerWidth || 0) < PLAN_STACK_BELOW;
     var dimEl = document.querySelector('.docdim');
     var subEl = document.querySelector('.matchsub');
     var hintEl = document.querySelector('.matchhint');
@@ -2202,8 +2402,8 @@
     if (matchEl) matchEl.style.display = tight ? 'none' : '';
     var thumbEl = $('docThumb');
     if (thumbEl) thumbEl.style.display = tight ? 'none' : '';
-    /* 400px 高的最小面板：卡片内边距 12→8、标题下间距 8→4，把空间让给两张滚动列表 */
-    var cardEls = [docEl, needsEl, ordersEl];
+    /* 400px 高的最小面板：卡片内边距 12→8、标题下间距 8→4，把空间让给滚动列表 */
+    var cardEls = [docEl, needsEl, planEl, ordersEl];
     for (var ce = 0; ce < cardEls.length; ce++) {
       if (cardEls[ce]) cardEls[ce].style.padding = tight ? '8px' : '';
     }
@@ -2213,7 +2413,87 @@
     }
     /* 紧凑态要允许卡片高度小于设计稿的 min-height，否则内联 px 会被 min-height 顶住越界 */
     needsEl.style.minHeight = compact ? '0px' : '';
+    planEl.style.minHeight = compact ? '0px' : '';
     ordersEl.style.minHeight = compact ? '0px' : '';
+    splitEl.setAttribute('data-orient', narrow ? 'col' : 'row');
+
+    function applyHeights(sH, oH, nH, pH) {
+      splitEl.style.height = sH + 'px';
+      splitEl.style.flexGrow = '0';
+      splitEl.style.flexShrink = '0';
+      splitEl.style.flexBasis = 'auto';
+      /* 分屏两卡是 flex 子项，但高度/宽度都被内联样式锁死（避免 flex 和显式高度打架），
+         所以左右两列宽度必须在 JS 里算成整数 px；竖排时清掉宽度让 align-items:stretch 接管。 */
+      if (!narrow) {
+        var splitW = Math.max(0, Math.floor(splitEl.getBoundingClientRect().width));
+        if (splitW > 0) {
+          /* 需求正文比计划图更长，按 58/42 分，同时两边都留够最小可读宽度 */
+          var leftW = Math.max(70, Math.floor((splitW - 8) * 0.58));
+          if (leftW > splitW - 8 - 60) leftW = splitW - 8 - 60;
+          needsEl.style.width = leftW + 'px';
+          planEl.style.width = Math.max(60, splitW - 8 - leftW) + 'px';
+        }
+      } else {
+        needsEl.style.width = '';
+        planEl.style.width = '';
+      }
+      needsEl.style.height = nH + 'px';
+      needsEl.style.flexGrow = '0';
+      needsEl.style.flexShrink = '0';
+      needsEl.style.flexBasis = 'auto';
+      planEl.style.height = pH + 'px';
+      planEl.style.flexGrow = '0';
+      planEl.style.flexShrink = '0';
+      planEl.style.flexBasis = 'auto';
+      ordersEl.style.height = oH + 'px';
+      ordersEl.style.flexGrow = '0';
+      ordersEl.style.flexShrink = '0';
+      ordersEl.style.flexBasis = 'auto';
+    }
+
+    /* 滚动容器高度写死成整数 px：计划卡还要扣掉要点文字（换行行数不固定）的实际高度 */
+    function setListHeights(nH, pH, oH) {
+      try {
+        var needsListEl = $('needsList');
+        var planListEl = $('planList');
+        var orderListEl = $('orderList');
+        var needsCardPad = (function (el) {
+          try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e4) { return 24; }
+        })(needsEl);
+        var planCardPad = (function (el) {
+          try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e5) { return 24; }
+        })(planEl);
+        var ordersCardPad = (function (el) {
+          try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e6) { return 24; }
+        })(ordersEl);
+        var needsHeadH = needsEl.firstElementChild ? Math.ceil(needsEl.firstElementChild.getBoundingClientRect().height) : 20;
+        var planHeadH = planEl.firstElementChild ? Math.ceil(planEl.firstElementChild.getBoundingClientRect().height) : 20;
+        var ordersHeadH = ordersEl.firstElementChild ? Math.ceil(ordersEl.firstElementChild.getBoundingClientRect().height) : 20;
+        var noteEl2 = $('planNote');
+        var planNoteH = 0;
+        if (noteEl2 && !noteEl2.hasAttribute('hidden')) {
+          planNoteH = Math.ceil(noteEl2.getBoundingClientRect().height) + 8;
+        }
+        if (needsListEl) {
+          needsListEl.style.height = Math.max(16, nH - needsHeadH - needsCardPad) + 'px';
+          needsListEl.style.flexGrow = '0';
+          needsListEl.style.flexShrink = '0';
+          needsListEl.style.flexBasis = 'auto';
+        }
+        if (planListEl) {
+          planListEl.style.height = Math.max(16, pH - planHeadH - planCardPad - planNoteH) + 'px';
+          planListEl.style.flexGrow = '0';
+          planListEl.style.flexShrink = '0';
+          planListEl.style.flexBasis = 'auto';
+        }
+        if (orderListEl) {
+          orderListEl.style.height = Math.max(16, oH - ordersHeadH - ordersCardPad) + 'px';
+          orderListEl.style.flexGrow = '0';
+          orderListEl.style.flexShrink = '0';
+          orderListEl.style.flexBasis = 'auto';
+        }
+      } catch (e7) {}
+    }
 
     var docH = Math.ceil(docEl.getBoundingClientRect().height);
     var extraH = 0;
@@ -2228,109 +2508,102 @@
       extraH += Math.ceil(mt2 + el.getBoundingClientRect().height);
     }
     var minNeeds = compact ? 56 : 88;
+    var minPlan = compact ? 56 : 88;
     var minOrders = compact ? 48 : 72;
-    /* 0.1.5：卡片高度缓存——同一内容高度/文档卡高度/紧凑态/选中单下，分配结果直接复用，不重算。 */
-    var cacheKey = [contentH, docH, extraH, compact ? 1 : 0, tight ? 1 : 0, state.view, state.selectedId || '', state.matchOn ? 1 : 0].join('|');
+    var minSplit = narrow ? (minNeeds + gap + minPlan) : Math.max(minNeeds, minPlan);
+    /* 0.1.5：卡片高度缓存——同一内容高度/文档卡高度/紧凑态/选中单/横竖分屏下，分配结果直接复用，不重算。 */
+    var cacheKey = [contentH, docH, extraH, compact ? 1 : 0, tight ? 1 : 0, narrow ? 1 : 0, state.view, state.selectedId || '', state.matchOn ? 1 : 0].join('|');
     state.layoutCache = state.layoutCache || {};
     var cached = state.layoutCache[cacheKey];
-    var needsH, ordersH;
+    var splitH, ordersH, needsH, planH;
     if (cached) {
-      needsH = cached.needsH;
+      splitH = cached.splitH;
       ordersH = cached.ordersH;
+      needsH = cached.needsH;
+      planH = cached.planH;
       state.layoutCacheHits = (state.layoutCacheHits || 0) + 1;
     } else {
-      var avail = contentH - docH - gap - gap - extraH;
-      if (avail < minNeeds + minOrders) {
-        /* 空间连最小值都不够：宁可两张卡各留一条可视行 + 内部滚动，也绝不让卡片越界。 */
-        needsH = Math.max(24, Math.round(avail * 0.55));
-        ordersH = Math.max(20, avail - needsH);
-        if (needsH + ordersH > avail) {
-          needsH = Math.max(20, Math.round(avail * 0.5));
-          ordersH = Math.max(20, avail - needsH);
+      /* 三块卡片各有 8px 上外边距（.card margin: 8px 0 0 0），必须扣 3 个 gap 才不越界 */
+      var avail = contentH - docH - gap - gap - gap - extraH;
+      if (avail < minSplit + minOrders) {
+        /* 空间连最小值都不够：各留一条可视行 + 内部滚动，也绝不让卡片越界。 */
+        splitH = Math.max(24, Math.round(avail * 0.6));
+        ordersH = Math.max(20, avail - splitH);
+        if (splitH + ordersH > avail) {
+          splitH = Math.max(20, Math.round(avail * 0.55));
+          ordersH = Math.max(20, avail - splitH);
         }
       } else {
-        needsH = Math.round(avail * 0.55);
-        if (needsH < minNeeds) needsH = minNeeds;
-        if (needsH > avail - minOrders) needsH = avail - minOrders;
-        ordersH = avail - needsH;
+        splitH = Math.round(avail * 0.62);
+        if (splitH < minSplit) splitH = minSplit;
+        if (splitH > avail - minOrders) splitH = avail - minOrders;
+        ordersH = avail - splitH;
       }
-      state.layoutCache[cacheKey] = { needsH: needsH, ordersH: ordersH };
+      if (narrow) {
+        var innerAvail = splitH - gap;
+        needsH = Math.max(24, Math.round(innerAvail * 0.55));
+        planH = Math.max(24, innerAvail - needsH);
+        if (needsH + planH > innerAvail) {
+          needsH = Math.max(20, Math.round(innerAvail * 0.5));
+          planH = Math.max(20, innerAvail - needsH);
+        }
+      } else {
+        needsH = splitH;
+        planH = splitH;
+      }
+      state.layoutCache[cacheKey] = { splitH: splitH, ordersH: ordersH, needsH: needsH, planH: planH };
       var cacheKeys = [];
       for (var ck in state.layoutCache) {
         if (Object.prototype.hasOwnProperty.call(state.layoutCache, ck)) cacheKeys.push(ck);
       }
       while (cacheKeys.length > 30) delete state.layoutCache[cacheKeys.shift()];
     }
-    needsEl.style.height = needsH + 'px';
-    ordersEl.style.height = ordersH + 'px';
-    needsEl.style.flexGrow = '0';
-    needsEl.style.flexShrink = '0';
-    needsEl.style.flexBasis = 'auto';
-    ordersEl.style.flexGrow = '0';
-    ordersEl.style.flexShrink = '0';
-    ordersEl.style.flexBasis = 'auto';
-    /* 0.1.5：滚动容器高度也写死成整数 px，避免内容微变时滚动条出现/消失把布局顶来顶去 */
-    try {
-      var needsListEl = $('needsList');
-      var orderListEl = $('orderList');
-      var needsCardPad = (function (el) {
-        try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e4) { return 24; }
-      })(needsEl);
-      var ordersCardPad = (function (el) {
-        try { var c = getComputedStyle(el); return (parseFloat(c.paddingTop) || 0) + (parseFloat(c.paddingBottom) || 0); } catch (e5) { return 24; }
-      })(ordersEl);
-      var needsHeadEl = needsEl.firstElementChild;
-      var ordersHeadEl = ordersEl.firstElementChild;
-      var needsHeadH = needsHeadEl ? Math.ceil(needsHeadEl.getBoundingClientRect().height) : 20;
-      var ordersHeadH = ordersHeadEl ? Math.ceil(ordersHeadEl.getBoundingClientRect().height) : 20;
-      if (needsListEl) {
-        needsListEl.style.height = Math.max(16, needsH - needsHeadH - needsCardPad) + 'px';
-        needsListEl.style.flexGrow = '0';
-        needsListEl.style.flexShrink = '0';
-        needsListEl.style.flexBasis = 'auto';
-      }
-      if (orderListEl) {
-        orderListEl.style.height = Math.max(16, ordersH - ordersHeadH - ordersCardPad) + 'px';
-        orderListEl.style.flexGrow = '0';
-        orderListEl.style.flexShrink = '0';
-        orderListEl.style.flexBasis = 'auto';
-      }
-    } catch (e6) {}
+    applyHeights(splitH, ordersH, needsH, planH);
+    setListHeights(needsH, planH, ordersH);
 
     /* 第二遍：文档卡/提示条可能在本函数取过尺寸之后才变高（例如 #docMatch 刚显示），
-       所以用真实边界再验一次，把溢出量从两张滚动卡里收回来，保证永不裁切。 */
+       所以用真实边界再验一次，把溢出量从订单卡、分屏卡里收回来，保证永不裁切。 */
     var over = 0;
     try {
       var padB2 = cs ? parseFloat(cs.paddingBottom) || 0 : 8;
       var limit = mainEl.getBoundingClientRect().bottom - padB2;
-      over = Math.ceil(ordersEl.getBoundingClientRect().bottom - limit);
-      if (over > 0) {
-        var reduceNeeds = Math.ceil(over / 2);
-        var reduceOrders = over - reduceNeeds;
-        var nh = needsH - reduceNeeds;
-        var oh = ordersH - reduceOrders;
-        if (nh < minNeeds) {
-          oh -= minNeeds - nh;
-          nh = minNeeds;
+      /* 收缩后必须真的把新高度写回 DOM 再量，最多 3 轮收敛。 */
+      for (var pass = 0; pass < 3; pass++) {
+        over = Math.ceil(ordersEl.getBoundingClientRect().bottom - limit);
+        if (over <= 0) break;
+        var moved = false;
+        var oReduce = Math.min(over, Math.max(0, ordersH - minOrders));
+        if (oReduce > 0) {
+          ordersH -= oReduce;
+          over -= oReduce;
+          moved = true;
         }
-        if (oh < minOrders) {
-          nh -= minOrders - oh;
-          oh = minOrders;
+        if (over > 0) {
+          var sReduce = Math.min(over, Math.max(0, splitH - minSplit));
+          if (sReduce > 0) {
+            splitH -= sReduce;
+            over -= sReduce;
+            moved = true;
+          }
         }
-        if (nh > minNeeds) nh = Math.max(nh, needsH - over);
-        if (oh > minOrders) oh = Math.max(oh, ordersH - over);
-        if (nh >= minNeeds && oh >= minOrders && nh + oh < needsH + ordersH) {
-          needsH = nh;
-          ordersH = oh;
-          needsEl.style.height = needsH + 'px';
-          ordersEl.style.height = ordersH + 'px';
+        if (!moved) break;
+        if (narrow) {
+          var inner2 = Math.max(0, splitH - gap);
+          needsH = Math.max(20, Math.round(inner2 * 0.55));
+          planH = Math.max(20, inner2 - needsH);
+        } else {
+          needsH = splitH;
+          planH = splitH;
         }
+        applyHeights(splitH, ordersH, needsH, planH);
+        setListHeights(needsH, planH, ordersH);
       }
+      over = Math.max(0, Math.ceil(ordersEl.getBoundingClientRect().bottom - limit));
     } catch (e) {}
 
-    state.lastLayout = { contentH: contentH, docH: docH, gap: gap, extraH: extraH, needsH: needsH, ordersH: ordersH, over: over, at: Date.now() };
+    state.lastLayout = { contentH: contentH, docH: docH, gap: gap, extraH: extraH, splitH: splitH, ordersH: ordersH, needsH: needsH, planH: planH, narrow: narrow, over: over, at: Date.now() };
     state.layoutLog = state.layoutLog || [];
-    state.layoutLog.push({ docH: docH, contentH: contentH, needsH: needsH, ordersH: ordersH, over: over });
+    state.layoutLog.push({ docH: docH, contentH: contentH, splitH: splitH, ordersH: ordersH, needsH: needsH, planH: planH, narrow: narrow, over: over });
     if (state.layoutLog.length > 20) state.layoutLog.shift();
   }
 
@@ -2658,6 +2931,41 @@
         toggleOrder(item.getAttribute('data-id'));
       });
     }
+
+    var planList = $('planList');
+    if (planList) {
+      planList.addEventListener('click', function (e) {
+        var tile = closestAttr(e.target, 'data-plan-idx');
+        if (!tile) return;
+        var idx = parseInt(tile.getAttribute('data-plan-idx'), 10);
+        if (isNaN(idx)) return;
+        openPlanViewer(idx);
+      });
+    }
+
+    var planViewer = $('planViewer');
+    if (planViewer) {
+      planViewer.addEventListener('click', function (e) {
+        if (e.target === planViewer) closePlanViewer();
+      });
+    }
+    var planViewerClose = $('planViewerClose');
+    if (planViewerClose) planViewerClose.addEventListener('click', function () { closePlanViewer(); });
+    var planViewerPrev = $('planViewerPrev');
+    if (planViewerPrev) planViewerPrev.addEventListener('click', function () { stepPlan(-1); });
+    var planViewerNext = $('planViewerNext');
+    if (planViewerNext) planViewerNext.addEventListener('click', function () { stepPlan(1); });
+
+    /* 0.1.8：计划图浮层支持 Esc 关闭、←/→ 切换（UXP 里 document keydown 可用） */
+    document.addEventListener('keydown', function (e) {
+      var key = e.key || '';
+      if (state.planViewerOn) {
+        if (key === 'Escape' || e.keyCode === 27) { closePlanViewer(); return; }
+        if (key === 'ArrowLeft' || e.keyCode === 37) { stepPlan(-1); return; }
+        if (key === 'ArrowRight' || e.keyCode === 39) { stepPlan(1); return; }
+      }
+      if ((key === 'Escape' || e.keyCode === 27) && state.settingsOn) closeSettings();
+    });
 
     var docMatch = $('docMatch');
     if (docMatch) {
@@ -2989,6 +3297,13 @@
     for (var k = 0; k < extra.files.length; k++) {
       files.push({ fsName: extra.files[k], kind: k < 3 ? 'final' : 'retouch', url: '' });
     }
+    var mockPlan = MOCK_PLANS[id] || null;
+    var planFiles = [];
+    if (mockPlan) {
+      for (var p = 0; p < mockPlan.files.length; p++) {
+        planFiles.push({ name: mockPlan.files[p], url: mockPlanUrl(p, 240, 160) });
+      }
+    }
     return {
       id: base.id,
       orderNo: base.orderNo,
@@ -3000,6 +3315,8 @@
       slotRange: base.slotRange,
       photographer: base.photographer,
       files: files,
+      planFiles: planFiles,
+      planNote: mockPlan ? mockPlan.note : '',
       picked: extra.picked.slice(),
       messages: extra.messages.map(function (m) {
         return { createdAt: m.createdAt, stage: m.stage || '', sender: m.sender, body: m.body };
@@ -3016,38 +3333,43 @@
     return out;
   }
 
+  /* mock 订单日期按「今天」相对生成：预览截图/自检不受运行日期影响 */
+  function mockDay(offset) {
+    return shiftDate(todayStr(), offset);
+  }
+
   var MOCK_ORDERS = [
     {
       id: 'mock-1', orderNo: 'ORD202612031945590636', customer: '周亦然', status: 'copying', statusLabel: '待拷贝',
-      packageName: '单人正片', scheduledDate: '2026-12-05', slotRange: '13:00-15:00', photographer: '轻林'
+      packageName: '单人正片', scheduledDate: mockDay(0), slotRange: '13:00-15:00', photographer: '轻林'
     },
     {
       id: 'mock-2', orderNo: 'ORD202612041022331207', customer: '林小满', status: 'selecting', statusLabel: '选片中',
-      packageName: '亲子写真', scheduledDate: '2026-12-05', slotRange: '15:30-17:00', photographer: '轻林'
+      packageName: '亲子写真', scheduledDate: mockDay(0), slotRange: '15:30-17:00', photographer: '轻林'
     },
     {
       id: 'mock-3', orderNo: 'ORD202612041630040881', customer: '苏念与陈屿', status: 'retouch_review', statusLabel: '修图确认',
-      packageName: '双人婚纱', scheduledDate: '2026-12-05', slotRange: '09:00-11:00', photographer: '阿遥'
+      packageName: '双人婚纱', scheduledDate: mockDay(0), slotRange: '09:00-11:00', photographer: '阿遥'
     },
     {
       id: 'mock-4', orderNo: 'ORD202612021830550412', customer: '顾清和', status: 'delivered', statusLabel: '已交付',
-      packageName: '闺蜜写真', scheduledDate: '2026-12-04', slotRange: '10:00-12:00', photographer: '阿遥'
+      packageName: '闺蜜写真', scheduledDate: mockDay(-1), slotRange: '10:00-12:00', photographer: '阿遥'
     },
     {
       id: 'mock-5', orderNo: 'ORD202612011015330219', customer: '程屿安', status: 'waiting_shoot', statusLabel: '待拍摄',
-      packageName: '证件照', scheduledDate: '2026-12-03', slotRange: '14:00-14:40', photographer: '轻林'
+      packageName: '证件照', scheduledDate: mockDay(-2), slotRange: '14:00-14:40', photographer: '轻林'
     },
     {
       id: 'mock-6', orderNo: 'ORD202611301430221508', customer: '沈知夏', status: 'copied', statusLabel: '已拷贝',
-      packageName: '情侣写真', scheduledDate: '2026-12-02', slotRange: '11:00-13:00', photographer: '阿遥'
+      packageName: '情侣写真', scheduledDate: mockDay(-3), slotRange: '11:00-13:00', photographer: '阿遥'
     },
     {
       id: 'mock-7', orderNo: 'ORD202611290905110763', customer: '许星野', status: 'cancelled', statusLabel: '已取消',
-      packageName: '宠物写真', scheduledDate: '2026-11-29', slotRange: '16:00-17:00', photographer: '轻林'
+      packageName: '宠物写真', scheduledDate: mockDay(-6), slotRange: '16:00-17:00', photographer: '轻林'
     },
     {
       id: 'mock-8', orderNo: 'ORD202611280920440915', customer: '周予安一家', status: 'delivered', statusLabel: '已交付',
-      packageName: '全家福', scheduledDate: '2026-11-28', slotRange: '09:30-11:30', photographer: '阿遥'
+      packageName: '全家福', scheduledDate: mockDay(-8), slotRange: '09:30-11:30', photographer: '阿遥'
     }
   ];
 
@@ -3120,6 +3442,29 @@
       messages: [
         { createdAt: '2026-11-28T12:00:00+08:00', sender: 'customer', body: '全家福拍得很好，老人很满意。' }
       ]
+    }
+  };
+
+  /* mock 计划图：内联 SVG 占位（真机不跑 mock，不会加载外部资源） */
+  function mockPlanUrl(idx, w, h) {
+    var colors = ['#E7D9DE', '#DCE4F2', '#E5E7DA'];
+    var bg = colors[idx % colors.length];
+    var innerW = w - 24;
+    var innerH = h - 60;
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '">' +
+      '<rect width="' + w + '" height="' + h + '" fill="' + bg + '"/>' +
+      '<rect x="12" y="12" width="' + innerW + '" height="' + innerH + '" fill="#FFFFFF" stroke="#B8436A" stroke-width="2"/>' +
+      '<circle cx="' + Math.round(w / 2) + '" cy="' + Math.round(12 + innerH / 2) + '" r="14" fill="' + bg + '"/>' +
+      '<path d="M12 ' + (12 + innerH) + ' L' + Math.round(w / 2) + ' ' + Math.round(12 + innerH / 2) + ' L' + (w - 12) + ' ' + (12 + innerH) + '" fill="none" stroke="#44527F" stroke-width="2"/>' +
+      '<text x="20" y="' + (h - 24) + '" font-family="sans-serif" font-size="14" fill="#1F2329">计划图 ' + (idx + 1) + '</text>' +
+      '</svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+
+  var MOCK_PLANS = {
+    'mock-1': {
+      note: '计划要点：暖色肤色、保留自然肤质；右侧逆光加反光板补脸；以 3/4 侧脸为主，少用正脸大特写。',
+      files: ['PLAN_4821_01.jpg', 'PLAN_4821_02.jpg', 'PLAN_4821_03.jpg']
     }
   };
 
@@ -3274,7 +3619,7 @@
       var minOrdersH = vh < 520 ? 16 : 24;
       if (orderEl.clientHeight < minOrdersH) issues.push('订单区可视高度不足 ' + orderEl.clientHeight + 'px（阈值 ' + minOrdersH + '）');
     }
-    var cards = ['docCard', 'needsCard', 'ordersCard'];
+    var cards = ['docCard', 'needsCard', 'planCard', 'ordersCard'];
     var maxBottom = 0;
     for (var q = 0; q < cards.length; q++) {
       var cr = rect($(cards[q]));
@@ -3284,7 +3629,7 @@
       issues.push('卡片被裁切：bottom=' + Math.round(maxBottom) + ' > main.bottom=' + Math.round(mainRect.bottom));
     }
     /* 整数像素布局：卡片/行/消息/分段块的 top 与 height 都应是整数（1.25/1.5 缩放下的锯齿来源之一） */
-    var fracSel = '#docCard,#needsCard,#ordersCard,.cardhead,.msg,.order,.orderitem,.seg,.statusbar,.matchmain,.setopt,.setadvline';
+    var fracSel = '#docCard,#needsCard,#planCard,#ordersCard,.cardhead,.msg,.order,.orderitem,.seg,.statusbar,.matchmain,.setopt,.setadvline,.plantile,.planrow,.planviewtitle,.planviewhint,.planviewcount';
     var fracEls = document.querySelectorAll(fracSel);
     var fractionalRects = 0;
     var fracSamples = [];
@@ -3320,7 +3665,7 @@
       }
     }
 
-    var fontSel = '.brandname,.brandsub,.cardtitle,.cardmeta,.seg,.docname,.docdim,.matchtext,.matchsub,.matchhint,.msgsender,.msgtime,.msgbody,.ordertime,.ordercustomer,.orderpkg,.ordermeta,.detailhead,.fname,.ftag,.statustext,.btn,.badge,.emptytitle,.emptydesc,.notice,.loading,.settitle,.setlabel,.sethint,.setresult,.setadvline,.setopt';
+    var fontSel = '.brandname,.brandsub,.cardtitle,.cardmeta,.seg,.docname,.docdim,.matchtext,.matchsub,.matchhint,.msgsender,.msgtime,.msgbody,.ordertime,.ordercustomer,.orderpkg,.ordermeta,.detailhead,.fname,.ftag,.statustext,.btn,.badge,.emptytitle,.emptydesc,.notice,.loading,.settitle,.setlabel,.sethint,.setresult,.setadvline,.setopt,.plannote,.plantile,.planname,.planviewtitle,.planviewhint,.planviewcount';
     var fonts = document.querySelectorAll(fontSel);
     var minFont = null;
     for (i = 0; i < fonts.length; i++) {
@@ -3396,7 +3741,7 @@
         issues.push('图标按钮文字被截断：' + (icons[ic].id || 'iconbtn') + ' scrollWidth=' + icons[ic].scrollWidth + ' > ' + Math.round(ir.width));
       }
     }
-    var cardIds = ['docCard', 'needsCard', 'ordersCard'];
+    var cardIds = ['docCard', 'needsCard', 'planCard', 'ordersCard'];
     for (var wc = 0; wc < cardIds.length; wc++) {
       var cel = $(cardIds[wc]);
       var cr = cel ? cel.getBoundingClientRect() : null;
@@ -3497,6 +3842,60 @@
       }
     }
 
+    /* 0.1.8 分屏自检：横向两列 / 窄屏上下两段、需求卡与计划卡不重叠、计划图与浮层状态 */
+    var planCheck = {
+      narrow: (window.innerWidth || 0) < PLAN_STACK_BELOW,
+      stackBelow: PLAN_STACK_BELOW,
+      orient: $('splitRow') ? $('splitRow').getAttribute('data-orient') : '',
+      splitH: 0,
+      needsH: 0,
+      planH: 0,
+      files: state.planCount || 0,
+      tiles: document.querySelectorAll('#planList .plantile').length,
+      note: $('planNote') && $('planNote').style.display !== 'none' ? ($('planNote').textContent || '') : '',
+      empty: '',
+      viewer: !!state.planViewerOn,
+      viewerVisible: !!($('planViewer') && !$('planViewer').hidden),
+      overflowX: 0
+    };
+    var planEmptyEl = $('planList') ? $('planList').querySelector('.emptytitle') : null;
+    if (planEmptyEl) planCheck.empty = planEmptyEl.textContent || '';
+    var splitRowEl = $('splitRow');
+    var needsCardEl = $('needsCard');
+    var planCardEl = $('planCard');
+    var needsCardRect = rect(needsCardEl);
+    var planCardRect = rect(planCardEl);
+    if (splitRowEl) planCheck.splitH = Math.round(splitRowEl.getBoundingClientRect().height);
+    if (needsCardRect) planCheck.needsH = Math.round(needsCardRect.height);
+    if (planCardRect) planCheck.planH = Math.round(planCardRect.height);
+    planCheck.expectedOrient = planCheck.narrow ? 'col' : 'row';
+    if (planCheck.orient !== planCheck.expectedOrient) {
+      issues.push('分屏朝向不对：窗口宽 ' + (window.innerWidth || 0) + 'px，data-orient=' + planCheck.orient + '（期望 ' + planCheck.expectedOrient + '）');
+    }
+    if (!planCheck.splitH || planCheck.splitH < 40) issues.push('分屏区高度异常：' + planCheck.splitH + 'px');
+    if (!planCheck.planH || planCheck.planH < 24) issues.push('计划卡高度异常：' + planCheck.planH + 'px');
+    if (planCheck.narrow) {
+      if (needsCardRect && planCardRect && planCardRect.top < needsCardRect.bottom - 1) {
+        issues.push('窄屏上下分屏重叠：计划卡 top=' + Math.round(planCardRect.top) + ' < 需求卡 bottom=' + Math.round(needsCardRect.bottom));
+      }
+      if (planCheck.planH >= planCheck.splitH) issues.push('窄屏计划卡占满整个分屏区：' + planCheck.planH + ' / ' + planCheck.splitH);
+    } else {
+      if (needsCardRect && planCardRect) {
+        if (Math.abs(needsCardRect.top - planCardRect.top) > 1) issues.push('横向分屏两卡没有对齐：top ' + Math.round(needsCardRect.top) + ' vs ' + Math.round(planCardRect.top));
+        if (planCardRect.left < needsCardRect.right - 1) issues.push('横向分屏两卡重叠');
+        if (Math.abs(needsCardRect.height - planCardRect.height) > 1) issues.push('横向分屏两卡不等高：' + Math.round(needsCardRect.height) + ' vs ' + Math.round(planCardRect.height));
+      }
+    }
+    var planListEl = $('planList');
+    if (planListEl) {
+      planCheck.overflowX = Math.max(0, (planListEl.scrollWidth || 0) - (planListEl.clientWidth || 0));
+      if (planCheck.overflowX > 1) issues.push('计划图区横向溢出 ' + planCheck.overflowX + 'px');
+    }
+    if (planCheck.files > 0 && planCheck.tiles !== planCheck.files) {
+      issues.push('计划图数量不一致：状态 ' + planCheck.files + ' 张，实际渲染 ' + planCheck.tiles + ' 张');
+    }
+    if (planCheck.files > 0 && planCheck.tiles === 0) issues.push('有计划图却没有渲染缩略图');
+
     state.selfcheck = {
       ok: issues.length === 0,
       issues: issues,
@@ -3515,6 +3914,7 @@
       viewRange: state.viewRange || null,
       viewFilter: viewFilter,
       settings: settingsCheck,
+      plan: planCheck,
       bridgeVersion: state.bridgeVersion,
       statusText: statusText,
       tokens: tokens,

@@ -55,13 +55,26 @@
         <div class="docmatch" id="docMatch" hidden></div>
       </section>
 
-      <section class="card card-needs" id="needsCard" aria-labelledby="needsTitle">
-        <div class="cardhead">
-          <h2 class="cardtitle" id="needsTitle">客户需求</h2>
-          <span class="cardmeta" id="needsMeta">—</span>
-        </div>
-        <div class="needslist" id="needsList" tabindex="0" aria-label="客户意见与工作室回复"></div>
-      </section>
+      <div class="split" id="splitRow" data-orient="row">
+
+        <section class="card card-needs" id="needsCard" aria-labelledby="needsTitle">
+          <div class="cardhead">
+            <h2 class="cardtitle" id="needsTitle">客户需求</h2>
+            <span class="cardmeta" id="needsMeta">—</span>
+          </div>
+          <div class="needslist" id="needsList" tabindex="0" aria-label="客户意见与工作室回复"></div>
+        </section>
+
+        <section class="card card-plan" id="planCard" aria-labelledby="planTitle">
+          <div class="cardhead">
+            <h2 class="cardtitle" id="planTitle">拍摄计划</h2>
+            <span class="cardmeta" id="planMeta">—</span>
+          </div>
+          <div class="plannote" id="planNote" hidden></div>
+          <div class="planlist" id="planList" tabindex="0" aria-label="拍摄计划图，点击放大"></div>
+        </section>
+
+      </div>
 
       <section class="card card-orders" id="ordersCard" aria-labelledby="ordersTitle">
         <div class="cardhead">
@@ -152,6 +165,22 @@
           </div>
           <div class="sethint" id="settingsSaved">修改后点「保存并生效」，无需重启 Photoshop</div>
 
+        </div>
+      </div>
+
+      <div class="planview" id="planViewer" hidden>
+        <div class="planviewhead">
+          <span class="planviewtitle" id="planViewerTitle">拍摄计划图</span>
+          <span class="planviewcount" id="planViewerCount">1 / 1</span>
+          <button class="btn btn-sm" id="planViewerClose" type="button">关闭</button>
+        </div>
+        <div class="planviewbody">
+          <img class="planviewimg" id="planViewerImg" alt="拍摄计划图" width="240" height="160" />
+        </div>
+        <div class="planviewfoot">
+          <button class="btn btn-sm" id="planViewerPrev" type="button">上一张</button>
+          <span class="planviewhint">点空白处或按 Esc 关闭</span>
+          <button class="btn btn-sm" id="planViewerNext" type="button">下一张</button>
         </div>
       </div>
 
