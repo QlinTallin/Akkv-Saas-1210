@@ -27,9 +27,18 @@ interface ReqOptions {
   timeoutMs?: number
 }
 
+/**
+ * 客户端来源标记（2026-12-06）。
+ * 后端对少数"只能手机端做"的动作做来源校验（目前是 mark_shot：拍摄完成 →
+ * 待拷贝），靠这个头区分手机端与桌面工作台；旧安卓包没有头时会退化成 UA 判定。
+ * 所有商家端请求统一带上，别在单个调用里再加。
+ */
+const CLIENT_HEADER = 'X-Client'
+const CLIENT_VALUE = 'merchant-mobile'
+
 export async function request<T>(method: string, path: string, opts: ReqOptions = {}): Promise<T> {
   const { data, auth = true, timeoutMs = 15000 } = opts
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', [CLIENT_HEADER]: CLIENT_VALUE }
   if (data !== undefined) headers['Content-Type'] = 'application/json'
   if (auth) {
     const token = await getToken()
@@ -93,7 +102,7 @@ export async function uploadImage(uri: string): Promise<string> {
   const token = await getToken()
   const res = await fetch(getApiBase() + '/api/upload', {
     method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: token ? { Authorization: `Bearer ${token}`, [CLIENT_HEADER]: CLIENT_VALUE } : { [CLIENT_HEADER]: CLIENT_VALUE },
     body: form,
   })
   const body = safeJson(await res.text())

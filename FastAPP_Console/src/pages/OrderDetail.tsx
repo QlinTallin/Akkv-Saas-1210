@@ -95,6 +95,30 @@ function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
   return fn(cmd, args)
 }
 
+/** 订阅后端 emit 的事件（Rust 侧 copy-progress）；返回取消订阅函数 */
+function tauriListen<T>(event: string, handler: (payload: T) => void): Promise<() => void> {
+  const w = window as unknown as {
+    __TAURI__?: {
+      event?: { listen?: (e: string, cb: (msg: { payload: T }) => void) => Promise<() => void> }
+    }
+  }
+  const fn = w.__TAURI__?.event?.listen
+  if (!fn) return Promise.reject(new Error('NO_TAURI_EVENT'))
+  return fn(event, (msg) => handler(msg.payload))
+}
+
+/** copy_card 推来的进度（Rust 侧口径，见 src-tauri/src/main.rs 的 emit_copy_progress） */
+type CopyProgress = {
+  phase: 'scan' | 'copy' | 'done' | string
+  done: number
+  total: number
+  bytes: number
+  totalBytes: number
+  file: string
+}
+
+const gb = (n: number) => `${(n / 1073741824).toFixed(2)} GB`
+
 export default function OrderDetail() {
   const { id = '' } = useParams()
   const [data, setData] = useState<OrderFull | null>(null)
@@ -119,6 +143,28 @@ export default function OrderDetail() {
   const [scanned, setScanned] = useState(false)
   const inDesktop = typeof window !== 'undefined' && !!(window as unknown as { __TAURI__?: unknown }).__TAURI__
   const [progress, setProgress] = useState('')
+  // 复制期间的状态：copying 用来禁用重复点击（以前「转圈假死」还能再点一次），
+  // copyProg 来自 Rust 的 copy-progress 事件，画真进度条而不是一句"复制中…"。
+  const [copying, setCopying] = useState(false)
+  const [copyProg, setCopyProg] = useState<CopyProgress | null>(null)
+
+  useEffect(() => {
+    if (!inDesktop) return
+    let alive = true
+    let unlisten: (() => void) | undefined
+    void tauriListen<CopyProgress>('copy-progress', (p) => setCopyProg(p))
+      .then((un) => {
+        if (alive) unlisten = un
+        else un()
+      })
+      .catch(() => {
+        /* 浏览器里没有 __TAURI__.event，忽略 */
+      })
+    return () => {
+      alive = false
+      unlisten?.()
+    }
+  }, [inDesktop])
 
   /** 扫描插着的存储卡：只有桌面版能读盘，浏览器里给明确提示 */
   const scanCards = async () => {
@@ -151,15 +197,19 @@ export default function OrderDetail() {
 
   /** 预检或真复制：目标一律是 <根目录>\\原图 */
   const tryCopy = async (dryRun: boolean) => {
-    if (!card) return
+    if (!card || copying) return
+    setCopying(true)
+    setCopyProg({ phase: 'scan', done: 0, total: 0, bytes: 0, totalBytes: 0, file: '' })
     const target = `${folderDraft.trim()}\\原图`
     setProgress(dryRun ? '预检中…' : '复制中，别关窗口…')
     try {
-      const msg = await tauriInvoke<string>('copy_card', { src: card.dcim, dest: target, dryRun })
-      setProgress(msg)
-      if (!dryRun && msg.startsWith('完成')) setMsg('复制完成，确认无误后再点「确认已拷贝」')
+      const done = await tauriInvoke<string>('copy_card', { src: card.dcim, dest: target, dryRun })
+      setProgress(done)
+      if (!dryRun && done.startsWith('完成')) setMsg('复制完成，确认无误后再点「确认已拷贝」')
     } catch (err) {
       setProgress(String(err instanceof Error ? err.message : err))
+    } finally {
+      setCopying(false)
     }
   }
 
@@ -198,6 +248,15 @@ export default function OrderDetail() {
   }
   const stepIndex = Math.max(0, FLOW.findIndex((f) => f.key === status))
   const finalFiles = useMemo(() => (data?.files ?? []).filter((f) => f.kind === 'final'), [data])
+  // 复制进度（来源 copy-progress 事件）：百分比按字节算，避免大小文件不等权导致"卡在 99%"
+  const copyPct = copyProg && copyProg.totalBytes > 0 ? Math.min(100, Math.round((copyProg.bytes / copyProg.totalBytes) * 100)) : 0
+  const copyPhaseLabel = !copyProg
+    ? '准备中…'
+    : copyProg.phase === 'scan'
+      ? '正在清点文件…'
+      : copyProg.phase === 'done'
+        ? '收尾校验…'
+        : `正在复制 ${copyProg.done}/${copyProg.total}`
 
   /** 打开交期编辑：没有现成日期就按「拍摄日 + 默认 5/15 天」预填，省得手算 */
   function openPromise() {
@@ -433,9 +492,14 @@ export default function OrderDetail() {
               ) : null}
 
               {status === 'waiting_shoot' ? (
-                <Button variant="primary" disabled={busy} onClick={() => void run('mark_shot')}>
-                  拍摄完成，进入拷贝
-                </Button>
+                /**
+                 * 「拍摄完成 → 待拷贝」只能由现场拍摄的人在手机端确认（2026-12-06 用户要求）：
+                 * 桌面端不再提供按钮，后端也对非移动来源返回 403 MOBILE_ONLY。
+                 * 补录历史单走后端 admin + force，不在界面上开口子。
+                 */
+                <span className="muted-sm">
+                  拍摄完成请在<b>手机端</b>确认（现场拍照的人点）——工作台不再代点，避免人还在现场、电脑先把单子推到待拷贝。
+                </span>
               ) : null}
 
               {status === 'copying' ? (
@@ -901,19 +965,46 @@ export default function OrderDetail() {
                   onChange={setFolderDraft}
                   placeholder="D:\\2026\\1203-CP30\\RAW"
                 />
-                <Button variant="primary" disabled={busy || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
+                <Button variant="primary" disabled={busy || copying || !folderDraft.trim()} onClick={() => void run('copy_done', { folder: folderDraft.trim() })}>
                   确认已拷贝
                 </Button>
               </div>
               <div className="row" style={{ gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Button disabled={!inDesktop || !card || !folderDraft.trim() || busy} onClick={() => void tryCopy(true)}>
+                <Button disabled={!inDesktop || !card || !folderDraft.trim() || busy || copying} onClick={() => void tryCopy(true)}>
                   预检（不复制）
                 </Button>
-                <Button variant="primary" disabled={!inDesktop || !card || !folderDraft.trim() || busy} onClick={() => void tryCopy(false)}>
-                  复制到「原图」
+                <Button
+                  variant="primary"
+                  disabled={!inDesktop || !card || !folderDraft.trim() || busy || copying}
+                  onClick={() => void tryCopy(false)}
+                >
+                  {copying ? '复制中…' : '复制到「原图」'}
                 </Button>
                 <span className="muted-sm">{progress || (inDesktop ? '先扫描卡再点这里' : '读卡与复制只在桌面版可用')}</span>
               </div>
+              {/* 真进度条：Rust 侧分片复制每 8MB/250ms emit 一次，窗口不再"转圈假死" */}
+              {copying ? (
+                <div className="copy-progress">
+                  <div
+                    className="copy-progress-track"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={copyPct}
+                  >
+                    <i style={{ width: `${copyPct}%` }} />
+                  </div>
+                  <div className="copy-progress-meta">
+                    <span>{copyPhaseLabel}</span>
+                    <span>{copyProg && copyProg.totalBytes > 0 ? `${gb(copyProg.bytes)} / ${gb(copyProg.totalBytes)} · ${copyPct}%` : ''}</span>
+                  </div>
+                  {copyProg?.file ? (
+                    <span className="muted-sm ellipsis" title={copyProg.file}>
+                      {copyProg.file}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               </>
             ) : null}
           </Widget> : null}

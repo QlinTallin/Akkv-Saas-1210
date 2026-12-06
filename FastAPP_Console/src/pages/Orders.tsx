@@ -9,7 +9,7 @@ import { overdueDays } from '../deadline'
 /** 商家动作与状态前置条件（与后端 assertTransition 一致；按钮不合法就不出现） */
 const ACTIONS: { action: AdminAction; label: string; from: OrderStatus[]; kind?: 'primary' | 'danger' }[] = [
   { action: 'confirm_offline_payment', label: '收线下定金', from: ['pending_deposit'], kind: 'primary' },
-  { action: 'mark_shot', label: '拍完了', from: ['waiting_shoot'], kind: 'primary' },
+  // mark_shot 已移除：拍摄完成只能由现场拍摄的人在手机端确认（后端同步加了 403 MOBILE_ONLY 闸门）
   { action: 'send_delivery', label: '交付成片', from: ['retouch_review', 'pending_balance'], kind: 'primary' },
   {
     action: 'cancel',

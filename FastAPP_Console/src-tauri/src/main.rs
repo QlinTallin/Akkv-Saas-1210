@@ -312,13 +312,58 @@ fn copy_one(src: &Path, dst: &Path, on_bytes: &mut dyn FnMut(u64)) -> std::io::R
 
 /// 把卡上的照片/视频复制到目标目录，逐个校验 MD5。
 /// 返回 (已拷文件数, 已拷字节, md5 不一致数, 秒, 人类可读结论)
+///
+/// 性能（2026-12-06）：复制 + 逐文件 MD5 都是重 IO/CPU 活，以前是同步命令，
+/// 整段跑在 IPC/主线程上 —— 2–3GB 素材复制时工作台窗口会短暂"无响应"。
+/// 现在命令是 `async fn`，真正的活在 `spawn_blocking` 里跑，主线程只转发进度事件。
 #[tauri::command]
-fn copy_card(
+async fn copy_card(
     app: tauri::AppHandle,
     src: String,
     dest: String,
     dry_run: bool,
 ) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || copy_card_blocking(app, src, dest, dry_run))
+        .await
+        .map_err(|e| format!("复制任务异常退出：{}", e))?
+}
+
+/// 复制进度事件：前端「拷贝作业」监听它画进度条（phase=scan/copy/done）。
+const COPY_PROGRESS: &str = "copy-progress";
+
+/// 发一条进度：新前端读 copy-progress（带 file/phase），
+/// 旧前端只认 card-progress 的四个字段，两边都发，成本可忽略。
+fn emit_copy_progress(
+    app: &tauri::AppHandle,
+    phase: &str,
+    done: u64,
+    total: u64,
+    bytes: u64,
+    total_bytes: u64,
+    file: &str,
+) {
+    let payload = serde_json::json!({
+        "phase": phase,
+        "done": done,
+        "total": total,
+        "bytes": bytes,
+        "totalBytes": total_bytes,
+        "file": file,
+    });
+    let _ = app.emit(COPY_PROGRESS, payload);
+    let _ = app.emit(
+        "card-progress",
+        serde_progress(done, total, bytes, total_bytes),
+    );
+}
+
+fn copy_card_blocking(
+    app: tauri::AppHandle,
+    src: String,
+    dest: String,
+    dry_run: bool,
+) -> Result<String, String> {
+    emit_copy_progress(&app, "scan", 0, 0, 0, 0, "");
     let src_root = PathBuf::from(&src);
     if !src_root.is_dir() {
         return Err(format!("源目录不存在：{}", src));
@@ -358,6 +403,9 @@ fn copy_card(
 
     let start = Instant::now();
     let (mut done, mut bytes, mut mismatch, mut errors) = (0u64, 0u64, 0u64, Vec::new());
+    let file_count = files.len() as u64;
+
+    emit_copy_progress(&app, "copy", 0, file_count, 0, total_bytes, "");
 
     for f in &files {
         let name = f
@@ -370,24 +418,34 @@ fn copy_card(
             errors.push(format!("已存在，没覆盖：{}", name));
             continue;
         }
-        let mut cb = |n: u64| {
-            bytes += n;
-        };
-        match copy_one(f, &dst, &mut cb) {
-            Ok((size, a, b)) => {
-                if a != b {
-                    mismatch += 1;
-                    errors.push(format!("校验不一致：{}", name));
+        // 单文件内每 8MB（或每 250ms）推一次进度，大视频也能看到进度条在走；
+        // 事件很轻（只发数值），不占主线程。文件级进度看 done/total。
+        {
+            let app_ref = &app;
+            let done_so_far = done;
+            let mut in_file = 0u64;
+            let mut last_emit = Instant::now();
+            let mut cb = |n: u64| {
+                bytes += n;
+                in_file += n;
+                if in_file >= 8 << 20 || last_emit.elapsed().as_millis() >= 250 {
+                    in_file = 0;
+                    last_emit = Instant::now();
+                    emit_copy_progress(app_ref, "copy", done_so_far, file_count, bytes, total_bytes, &name);
                 }
-                done += 1;
-                let _ = size;
+            };
+            match copy_one(f, &dst, &mut cb) {
+                Ok((_size, a, b)) => {
+                    if a != b {
+                        mismatch += 1;
+                        errors.push(format!("校验不一致：{}", name));
+                    }
+                    done += 1;
+                }
+                Err(e) => errors.push(format!("复制失败：{}（{}）", name, e)),
             }
-            Err(e) => errors.push(format!("复制失败：{}（{}）", name, e)),
         }
-        let _ = app.emit(
-            "card-progress",
-            serde_progress(done, files.len() as u64, bytes, total_bytes),
-        );
+        emit_copy_progress(&app, "copy", done, file_count, bytes, total_bytes, &name);
     }
 
     let secs = start.elapsed().as_secs();
@@ -406,6 +464,7 @@ fn copy_card(
             msg.push_str(&format!("\n· {}", e));
         }
     }
+    emit_copy_progress(&app, "done", done, file_count, bytes, total_bytes, "");
     Ok(msg)
 }
 

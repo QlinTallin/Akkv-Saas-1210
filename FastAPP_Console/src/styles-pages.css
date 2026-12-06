@@ -752,3 +752,41 @@ body,
   margin-left: 6px;
   font-size: 11.5px;
 }
+
+/* ---------------------------------------------------------------
+   拷贝进度条（2026-12-06）
+   copy_card 以前是同步命令，2–3GB 素材复制时整窗"短暂无响应"；
+   现在命令走 spawn_blocking + copy-progress 事件，这里只负责把进度画出来。
+   高度固定 6px，避免出现进度条时下方按钮跳一下。
+   --------------------------------------------------------------- */
+.copy-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+}
+.copy-progress-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.copy-progress-track > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--primary, #4f7cff);
+  transition: width 0.2s linear;
+}
+.copy-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted, rgba(255, 255, 255, 0.62));
+}

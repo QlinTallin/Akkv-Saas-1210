@@ -25,6 +25,7 @@ import { acceptedAtAfterPromiseChange, withDeadline, type Deadlines } from '../l
 import { buildZip } from '../lib/zip'
 import { keyFromUrl, storage } from '../storage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
+import { isAdminForce, isMobileMerchant, MOBILE_ONLY_MESSAGE } from '../lib/clientSource'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
 import { manualOrderValues } from '../lib/manualOrder'
 import { sendOrderCreatedMail } from '../lib/mail'
@@ -147,6 +148,11 @@ const actionSchema = z.object({
   slotEnd: z.string().optional(),
   note: z.string().max(500).optional(),
   folder: z.string().max(255).optional(),
+  /**
+   * 补录开关：只对 mark_shot 生效，且必须 admin 角色。
+   * 也可用 query `?force=1`；见 mark_shot 分支的接口注释。
+   */
+  force: z.boolean().optional(),
 })
 
 adminRouter.patch(
@@ -169,6 +175,23 @@ adminRouter.patch(
     }
 
     if (body.action === 'mark_shot') {
+      /**
+       * 拍摄完成 → 待拷贝，只允许现场拍摄的人在**手机端**确认（2026-12-06 用户要求）。
+       *
+       * 来源校验：
+       *   - 放行：请求头 `X-Client: merchant-mobile`（商家端 request() 统一带）；
+       *           或 UA 含 Android（兼容未升级的旧安卓包）。见 lib/clientSource.ts。
+       *   - 拒绝：其他来源（桌面工作台、curl 直连）→ 403 `MOBILE_ONLY`
+       *           「拍摄完成请在手机端确认」。
+       *   - 补录：仅 admin 角色 + `?force=1`（或 body `force:true`）可绕过，
+       *           用于补录历史单；普通摄影师不适用。
+       *
+       * 注意：安卓端必须保持可用 —— 商家端所有请求已带 X-Client 头。
+       */
+      const forced = isAdminForce(req.user!.role, body.force === true || req.query.force)
+      if (!isMobileMerchant({ xClient: req.headers['x-client'], userAgent: req.headers['user-agent'] }) && !forced) {
+        throw new ApiError(403, MOBILE_ONLY_MESSAGE, 'MOBILE_ONLY')
+      }
       // 拍完了 → 胶片还在卡里，进入「待拷贝」
       assertTransition(from, 'copying', 'merchant')
       await exec('UPDATE orders SET status = ? WHERE id = ?', ['copying', id])
