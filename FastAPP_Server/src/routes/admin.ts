@@ -27,6 +27,7 @@ import { keyFromUrl, storage } from '../storage'
 import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { isAdminForce, isMobileMerchant, MOBILE_ONLY_MESSAGE } from '../lib/clientSource'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
+import { addReferences, listReferences, referenceBodySchema } from '../lib/references'
 import { manualOrderValues } from '../lib/manualOrder'
 import { sendOrderCreatedMail } from '../lib/mail'
 import { POLICY_KEYS, POLICY_LABELS, POLICY_LIMITS, toPolicyInt } from '../lib/policies'
@@ -1291,6 +1292,24 @@ adminRouter.post(
       req.user!.id,
     ])
     ok(res, { id })
+  }),
+)
+
+// ------------------------------------------------------------
+// 参考资料（bug5，商家侧）：商家上传自己想拍的参考图 + 一句想法
+//   POST /api/admin/orders/:id/references
+// 和客户侧 /api/orders/:id/references 写同一份数据（order_files kind='reference'
+// + order_messages stage='brief'），读取也走客户侧那个 GET（双方读同一份）。
+// ------------------------------------------------------------
+adminRouter.post(
+  '/orders/:id/references',
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    assertOwnOrder(order, req.user!)
+    const body = referenceBodySchema.parse(req.body ?? {})
+    const written = await addReferences(order.id, req.user!, body)
+    ok(res, { ...(await listReferences(order.id)), fileIds: written.fileIds, noteId: written.noteId })
   }),
 )
 

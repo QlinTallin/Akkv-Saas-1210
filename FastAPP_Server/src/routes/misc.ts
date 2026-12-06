@@ -51,9 +51,9 @@ function parseKind(raw: unknown): StorageKind {
   return KINDS.includes(v) ? v : 'misc'
 }
 
-// order_files 的 kind 枚举（见 sql/015 + 018）。和上面的 StorageKind 不是一回事：
+// order_files 的 kind 枚举（见 sql/015 + 018 + 025）。和上面的 StorageKind 不是一回事：
 // StorageKind 决定对象存储里的目录，ORDER_FILE_KINDS 决定这条记录在订单里算什么文件。
-const ORDER_FILE_KINDS = ['raw', 'retouch', 'final', 'preview', 'plan', 'other'] as const
+const ORDER_FILE_KINDS = ['raw', 'retouch', 'final', 'preview', 'plan', 'other', 'reference'] as const
 type OrderFileKind = (typeof ORDER_FILE_KINDS)[number]
 
 function parseOrderFileKind(raw: unknown): OrderFileKind {

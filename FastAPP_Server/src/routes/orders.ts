@@ -10,6 +10,7 @@ import { pluginFsName } from '../lib/plugin'
 import { readPolicies, type ReadPolicies } from '../lib/policies'
 import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
+import { addReferences, canAddReferences, listReferences, referenceBodySchema } from '../lib/references'
 import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
 import { bookSlot, releaseSlot } from '../services/schedule'
 import { buildPayParams, createJsapiPrepay, isWxpayConfigured } from '../lib/wxpay'
@@ -176,6 +177,44 @@ ordersRouter.post(
       [messageId],
     )
     ok(res, toCustomerMessage(row ?? { sender: 'customer', body, created_at: '' }))
+  }),
+)
+
+// ------------------------------------------------------------
+// 参考资料（bug5）：客户与商家互传参考图 + 文字想法，双方读同一份
+//   GET  /api/orders/:id/references  客户看自己的单（商家也可读，桌面同接口）
+//   POST /api/orders/:id/references  客户上传（商家走 /api/admin/orders/:id/references）
+// 数据复用 order_files(kind='reference') + order_messages(stage='brief')
+// ------------------------------------------------------------
+ordersRouter.get(
+  '/:id/references',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
+      throw ApiError.forbidden('无权查看这个订单的参考资料', 'NOT_ORDER_OWNER')
+    }
+    ok(res, await listReferences(order.id))
+  }),
+)
+
+ordersRouter.post(
+  '/:id/references',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const body = referenceBodySchema.parse(req.body ?? {})
+    const order = await loadOrder(req.params.id as string)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    // 客户只能传自己的单；商家侧有 /api/admin/orders/:id/references，走后台权限链
+    assertCustomerOwnsOrder(order.user_id, req.user!)
+    if (!canAddReferences(order.user_id, req.user!)) {
+      throw ApiError.forbidden('只有客户本人可以上传参考资料', 'NOT_ORDER_OWNER')
+    }
+    const written = await addReferences(order.id, req.user!, body)
+    ok(res, { ...(await listReferences(order.id)), fileIds: written.fileIds, noteId: written.noteId })
   }),
 )
 
