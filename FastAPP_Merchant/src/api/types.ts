@@ -57,11 +57,19 @@ export interface Slot {
 
 export interface ScheduleDay {
   date: string
-  weekday: number
+  weekday?: number
+  photographer?: Photographer
   status: 'open' | 'rest' | 'full'
+  /** 当天业务类型（正片日 / 场照日），null = 未指定 */
+  kind?: ServiceType | null
+  /** 漫展自动带出的场照模式 */
+  mode?: ServiceType | null
   slots: Slot[]
   comicConId?: string
   location?: string
+  /** 剩余可约分钟数与当天总分钟数（后端按月接口直接给） */
+  remainMin?: number
+  capacityMin?: number
 }
 
 export interface Photo {
@@ -121,12 +129,180 @@ export interface OrderPlan {
   created_at: string
 }
 
+export interface OrderFile {
+  id: string
+  kind: string
+  name: string
+  url: string
+  size: number
+  created_at: string
+}
+
+export interface OrderMessage {
+  id: string
+  stage: string
+  sender: 'customer' | 'studio'
+  body: string
+  created_at: string
+}
+
 export interface OrderFull {
   order: Order
   customer: { nickname: string; phone: string | null }
-  files: Array<{ id: string; kind: string; name: string; url: string; size: number; created_at: string }>
+  files: OrderFile[]
   messages: Array<{ id: string; stage: string; sender: 'customer' | 'studio'; body: string; created_at: string }>
   plans: OrderPlan[]
   equipment: PlanEquipment[]
   logs: Array<{ id: string; action: string; created_at: string }>
+}
+
+/* ---------- 排期手排时段（原版档期管理的「添加排期」） ---------- */
+
+export interface ScheduleWindow {
+  start: string
+  end: string
+  capacity?: number
+}
+
+/* ---------- 营销：优惠券（后端 adminCoupons.ts 原样对齐） ---------- */
+
+export interface AdminCoupon {
+  id: string
+  name: string
+  type: 'amount' | 'percent'
+  value: number
+  minAmount: number
+  validFrom: string
+  validTo: string
+  targetType: 'zhengpian' | 'changzhao' | 'all'
+  stock: number
+  claimed: number
+  used: number
+  active: boolean
+  codeOnly: boolean
+  code: string | null
+  codes: { total: number; unused: number }
+}
+
+export interface CouponCode {
+  code: string
+  status: string
+  used_at: string | null
+}
+
+export interface CreateCouponInput {
+  name: string
+  type: 'amount' | 'percent'
+  value: number
+  minAmount?: number
+  validFrom: string
+  validTo: string
+  targetType?: 'zhengpian' | 'changzhao' | 'all'
+  stock?: number
+  codeOnly?: boolean
+  code?: string
+}
+
+/* ---------- 内容（客片 / 套餐 / 漫展 / 设备台账，后端 adminContent.ts 原样） ---------- */
+
+export interface ContentPackage {
+  id: string
+  name: string
+  kind?: string
+  description?: string | null
+  price: number
+  price_xiaqi?: number | null
+  duration?: string | null
+  duration_min?: number | null
+  buffer_min?: number | null
+  retouch_count?: number | null
+  per_person?: number
+  min_guests?: number
+  active?: number
+  sort?: number
+}
+
+export interface ContentEquipment {
+  id: string
+  name: string
+  category: 'body' | 'lens' | 'light' | 'gear'
+  status?: string
+  status_note?: string | null
+  brand?: string | null
+  icon?: string | null
+  sort?: number
+}
+
+export interface ComicMedia {
+  id: string
+  con_id: string
+  url: string
+  kind: 'poster' | 'banner'
+  sort: number
+  created_at: string
+}
+
+export interface ComicCon {
+  id: string
+  name: string
+  cover_url: string
+  start_date: string
+  end_date: string
+  location: string
+  description?: string | null
+  sort: number
+  media: ComicMedia[]
+}
+
+/** 内容后台的原始客片行（featured/hero/sort 是数字） */
+export interface ContentPhoto {
+  id: string
+  url: string
+  title: string
+  category: string
+  brand_id: string | null
+  featured: number | null
+  hero: number | null
+  ratio: number | null
+  sort: number
+}
+
+export interface ContentBundle {
+  packages: ContentPackage[]
+  comicCons: ComicCon[]
+  notices: Array<Record<string, unknown>>
+  equipment: ContentEquipment[]
+  partners: Array<Record<string, unknown>>
+  photos: ContentPhoto[]
+  texts: Record<string, string>
+  studio: {
+    name: string
+    enName: string
+    tagline: string
+    intro: string
+    mode: string
+    phone: string
+    wechat: string
+    email: string
+    foundedYear: number
+    families: number
+    rating: number
+  }
+}
+
+/** 商家手工建单（电话单/到店单/补录），字段与 POST /api/admin/orders 的 MANUAL_BODY 一致 */
+export interface CreateOrderInput {
+  photographer: Photographer
+  date: string
+  slotStart: string
+  packageId?: string
+  serviceType?: ServiceType
+  guestCount?: number
+  contactName?: string
+  contactPhone?: string
+  locationType?: 'outdoor' | 'comic_con'
+  locationDetail?: string
+  note?: string
+  status?: Exclude<OrderStatus, 'cancelled'>
+  paidAmount?: number
 }

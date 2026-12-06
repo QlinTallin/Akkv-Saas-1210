@@ -5,6 +5,10 @@ import { AuthProvider } from '@/auth/AuthProvider'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import { c } from '@/theme/tokens'
 
+/**
+ * 与原版一致：只有 index（登录）与 (app) 两组路由，
+ * 登录成功后在 index 里 Redirect 到 /(app)/(tabs)/schedule，不再有单独的 /login 路由。
+ */
 export default function RootLayout() {
   return (
     <ThemeProvider>
@@ -21,10 +25,8 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
-            <Stack.Screen name="login" options={{ title: '工作室登录' }} />
             <Stack.Screen name="(app)" options={{ headerShown: false }} />
-            <Stack.Screen name="order/[id]" options={{ title: '订单详情' }} />
-            <Stack.Screen name="coupons" options={{ title: '券码核销' }} />
+            <Stack.Screen name="+not-found" options={{ headerShown: false }} />
           </Stack>
         </AuthProvider>
       </SafeAreaProvider>

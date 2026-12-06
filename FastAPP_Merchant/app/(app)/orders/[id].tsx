@@ -1,0 +1,449 @@
+import * as ImagePicker from 'expo-image-picker'
+import { useEffect, useState } from 'react'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { api } from '@/api'
+import type { EquipCheck, OrderFile } from '@/api/types'
+import { OrderActions } from '@/components/biz/OrderActions'
+import { StageBar } from '@/components/biz/StageBar'
+import { Badge } from '@/components/ui/Badge'
+import { Button } from '@/components/ui/Button'
+import { Card, Inset } from '@/components/ui/Card'
+import { Field } from '@/components/ui/Field'
+import { Icon } from '@/components/ui/Icon'
+import { Hint, SectionTitle } from '@/components/ui/Section'
+import { ErrorView, Loading } from '@/components/ui/States'
+import { Screen } from '@/components/ui/Screen'
+import { invalidate, useQuery } from '@/hooks/useQuery'
+import { dateLabel, hhmm, yuan } from '@/lib/format'
+import { statusMeta } from '@/lib/order-status'
+import { c, r, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
+
+const PHOTOGRAPHER: Record<string, string> = { qinglin: '青麟', xiaqi: '夏七' }
+const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
+const PLACE: Record<string, string> = { outdoor: '外拍', studio: '影棚', comic: '漫展现场' }
+const ROLE: Record<string, string> = { must: '必带', optional: '可选', spare: '备用' }
+const CHECK_STATES: EquipCheck[] = ['none', 'packed', 'on_site', 'missing']
+const CHECK_LABEL: Record<EquipCheck, string> = { none: '未勾选', packed: '已装包', on_site: '已到场', missing: '缺失' }
+const FILE_KIND: Record<string, string> = {
+  raw: '原片',
+  retouch: '试修图',
+  final: '成片',
+  preview: '预览',
+  plan: '方案',
+  other: '其他',
+}
+
+// TODO(backend): 交付链接目前只有 orders.download_url 一个字段，没有「提取码 / 有效期」；
+// 消息也没有「未读数」接口，这里只能展示全部消息。
+
+export default function OrderDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>()
+  const router = useRouter()
+  const a = useAccent()
+  const q = useQuery(`order:${id}`, () => api.orderFull(String(id)), { ttl: 8_000 })
+
+  const [draft, setDraft] = useState<Record<string, EquipCheck>>({})
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const full = q.data
+  const order = full?.order
+
+  useEffect(() => {
+    if (!full) return
+    const next: Record<string, EquipCheck> = {}
+    for (const e of full.equipment) next[e.id] = e.check_state
+    setDraft(next)
+  }, [full])
+
+  if (q.loading && !full) return <Screen><Loading /></Screen>
+  if (q.error && !full) return <Screen><ErrorView message={q.error} onRetry={q.reload} /></Screen>
+  if (!full || !order) return <Screen><ErrorView message="订单不存在" onRetry={q.reload} /></Screen>
+
+  const meta = statusMeta(order.status)
+  const toCollect = order.totalAmount - order.paidAmount
+
+  async function saveEquipment() {
+    setBusy('equip')
+    try {
+      const items = full!.equipment.map((e) => ({
+        id: e.id,
+        state: draft[e.id] ?? e.check_state,
+        note: draft[e.id] === 'missing' ? '手机端标记缺失' : undefined,
+      }))
+      await api.checkEquipment(order!.id, items)
+      invalidate('order:')
+      await q.reload()
+      Alert.alert('已保存', '设备核对结果已同步到桌面端')
+    } catch (e) {
+      Alert.alert('保存失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function pickFiles(kind: 'final' | 'retouch' | 'raw') {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (!perm.granted) {
+      Alert.alert('没有相册权限', '去系统设置里允许相册访问')
+      return
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: 20,
+      quality: 0.9,
+    })
+    if (res.canceled) return
+    setBusy('files')
+    try {
+      for (let i = 0; i < res.assets.length; i += 1) {
+        const asset = res.assets[i]
+        const url = await api.upload(asset.uri)
+        await api.addOrderFile(order!.id, {
+          kind,
+          name: asset.fileName ?? `${FILE_KIND[kind]}-${i + 1}.jpg`,
+          url,
+          size: asset.fileSize,
+        })
+      }
+      invalidate('order:')
+      await q.reload()
+    } catch (e) {
+      Alert.alert('上传失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function confirmRemove(file: OrderFile) {
+    Alert.alert('删除这个文件？', file.name, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '删除',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteOrderFile(order!.id, file.id)
+            invalidate('order:')
+            await q.reload()
+          } catch (e) {
+            Alert.alert('删除失败', e instanceof Error ? e.message : '请重试')
+          }
+        },
+      },
+    ])
+  }
+
+  async function sendMessage() {
+    const body = msg.trim()
+    if (!body) return
+    setBusy('msg')
+    try {
+      await api.addOrderMessage(order!.id, { body })
+      setMsg('')
+      invalidate('order:')
+      await q.reload()
+    } catch (e) {
+      Alert.alert('发送失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function finalize() {
+    Alert.alert('确认完单？', '完单后订单进入「已交付」，客户侧会看到成片链接', [
+      { text: '再等等', style: 'cancel' },
+      {
+        text: '确认完单',
+        onPress: async () => {
+          try {
+            await api.finalizeOrder(order!.id)
+            invalidate('orders')
+            invalidate('order:')
+            await q.reload()
+          } catch (e) {
+            Alert.alert('完单失败', e instanceof Error ? e.message : '先上传成片或填交付链接')
+          }
+        },
+      },
+    ])
+  }
+
+  return (
+    <Screen onRefresh={q.reload} refreshing={q.loading}>
+      <View style={styles.headerRow}>
+        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.back}>
+          <Icon name="chevron-left" size={20} color={c.ink} />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>订单详情</Text>
+          <Text style={styles.sub}>
+            {order.orderNo} · {order.contactName}
+          </Text>
+        </View>
+        <Badge tone={meta.step === 1 ? 'primary' : 'muted'} label={meta.label} />
+      </View>
+
+      <Card style={{ gap: s.md }}>
+        <StageBar status={order.status} />
+        <Text style={styles.sub}>{ORDER_STAGE_HINT[order.status]}</Text>
+      </Card>
+
+      <SectionTitle title="客户与联系" />
+      <Card style={styles.kvCard}>
+        <KV label="客户昵称" value={full.customer?.nickname ?? '—'} />
+        <KV label="客户手机" value={full.customer?.phone ?? '—'} />
+        <KV label="联系人" value={order.contactName} />
+        <KV label="联系电话" value={order.contactPhone} />
+        {order.contactWechat ? <KV label="微信" value={order.contactWechat} /> : null}
+        {order.note ? <KV label="备注" value={order.note} /> : null}
+      </Card>
+
+      <SectionTitle title="拍摄信息" />
+      <Card style={styles.kvCard}>
+        <KV label="拍摄日期" value={dateLabel(order.scheduledDate)} />
+        <KV label="时段" value={`${hhmm(order.slotStart)} - ${hhmm(order.slotEnd)}`} />
+        <KV label="套系" value={order.packageName} />
+        <KV label="类型" value={`${SERVICE[order.serviceType] ?? order.serviceType} · 摄影师 ${PHOTOGRAPHER[order.photographer] ?? order.photographer}`} />
+        <KV label="地点" value={`${PLACE[order.locationType] ?? order.locationType} · ${order.locationDetail}`} />
+        <KV label="人数" value={`${order.guestCount} 人`} />
+      </Card>
+
+      <SectionTitle title="金额" />
+      <Card style={styles.kvCard}>
+        <KV label="套餐价" value={yuan(order.packagePrice)} />
+        {order.discountAmount ? <KV label="优惠" value={`-${yuan(order.discountAmount)}`} /> : null}
+        <KV label="应付总额" value={yuan(order.totalAmount)} />
+        <KV label="定金" value={yuan(order.depositAmount)} />
+        <KV label="已收" value={yuan(order.paidAmount)} />
+        <KV label={toCollect > 0 ? '待收尾款' : '结清'} value={yuan(Math.max(0, toCollect))} strong={toCollect > 0} />
+      </Card>
+
+      <SectionTitle title="推进订单" />
+      <OrderActions
+        order={order}
+        onDone={() => {
+          invalidate('orders')
+          invalidate('order:')
+          void q.reload()
+        }}
+      />
+
+      <SectionTitle
+        title="设备核对"
+        action={
+          <Button
+            title={busy === 'equip' ? '保存中…' : '保存核对'}
+            size="md"
+            variant="primary"
+            loading={busy === 'equip'}
+            onPress={saveEquipment}
+          />
+        }
+      />
+      {full.equipment.length === 0 ? (
+        <Inset>
+          <Text style={styles.sub}>这个订单没有计划设备。</Text>
+        </Inset>
+      ) : (
+        <Card style={{ gap: s.sm }}>
+          {full.equipment.map((e) => {
+            const state = draft[e.id] ?? e.check_state
+            const bad = state === 'missing'
+            return (
+              <Pressable
+                key={e.id}
+                onPress={() => {
+                  const idx = CHECK_STATES.indexOf(state)
+                  const next = CHECK_STATES[(idx + 1) % CHECK_STATES.length]
+                  setDraft((prev) => ({ ...prev, [e.id]: next }))
+                }}
+                style={styles.equipRow}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.equipName}>{e.name}</Text>
+                  <Text style={styles.sub}>
+                    {ROLE[e.role] ?? e.role}
+                    {e.category ? ` · ${e.category}` : ''}
+                    {e.brand ? ` · ${e.brand}` : ''}
+                  </Text>
+                </View>
+                <Badge tone={bad ? 'danger' : state === 'none' ? 'muted' : 'success'} label={CHECK_LABEL[state]} />
+              </Pressable>
+            )
+          })}
+          <Hint>点一行循环切换：未勾选 → 已装包 → 已到场 → 缺失。</Hint>
+        </Card>
+      )}
+
+      <SectionTitle title={`交付文件（${full.files.length}）`} />
+      <Card style={{ gap: s.sm }}>
+        <View style={styles.rowWrap}>
+          <Button title="上传成片" icon="upload" size="md" loading={busy === 'files'} onPress={() => pickFiles('final')} />
+          <Button title="上传试修图" icon="photos" size="md" onPress={() => pickFiles('retouch')} />
+          <Button title="上传原片" icon="hard-drive" size="md" onPress={() => pickFiles('raw')} />
+        </View>
+        {order.downloadUrl ? (
+          <Inset>
+            <Text style={styles.sub}>交付链接（客户可见）</Text>
+            <Text style={styles.link} numberOfLines={2}>
+              {order.downloadUrl}
+            </Text>
+          </Inset>
+        ) : null}
+        {full.files.length === 0 ? (
+          <Text style={styles.sub}>还没有文件。上传成片后即可完单。</Text>
+        ) : (
+          full.files.map((f) => (
+            <View key={f.id} style={styles.fileRow}>
+              <Icon name="link" size={16} color={c.muted} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.fileName} numberOfLines={1}>
+                  {f.name}
+                </Text>
+                <Text style={styles.sub}>
+                  {FILE_KIND[f.kind] ?? f.kind} · {f.created_at.slice(0, 16).replace('T', ' ')}
+                </Text>
+              </View>
+              <Pressable onPress={() => confirmRemove(f)} hitSlop={8}>
+                <Icon name="trash" size={16} color={c.danger} />
+              </Pressable>
+            </View>
+          ))
+        )}
+        <Button
+          title="完单并交付"
+          icon="check-circle"
+          variant="primary"
+          block
+          size="lg"
+          disabled={order.status === 'delivered'}
+          onPress={finalize}
+        />
+        <Hint>完单要求至少一个成片文件或已填交付链接，否则后端会拒绝（NO_DELIVERY_FILE）。</Hint>
+      </Card>
+
+      <SectionTitle title={`沟通记录（${full.messages.length}）`} />
+      <Card style={{ gap: s.sm }}>
+        {full.messages.length === 0 ? (
+          <Text style={styles.sub}>还没有沟通记录。</Text>
+        ) : (
+          full.messages.map((m) => (
+            <View key={m.id} style={[styles.msg, m.sender === 'studio' ? styles.msgStudio : styles.msgCustomer]}>
+              <Text style={styles.msgMeta}>
+                {m.sender === 'studio' ? '商家' : '客户'} · {m.created_at.slice(5, 16).replace('T', ' ')}
+              </Text>
+              <Text style={styles.msgBody}>{m.body}</Text>
+            </View>
+          ))
+        )}
+        <Field label="发一条消息" value={msg} onChange={setMsg} placeholder="例如：原片已拷好，今晚发试修图" multiline />
+        <Button
+          title="发送"
+          icon="message"
+          variant="primary"
+          block
+          loading={busy === 'msg'}
+          disabled={!msg.trim()}
+          onPress={sendMessage}
+        />
+        <Hint>消息未读数后端暂未提供，这里只展示全部对话。</Hint>
+      </Card>
+
+      {full.plans.length ? (
+        <>
+          <SectionTitle title="拍摄方案" />
+          <Card style={{ gap: s.xs }}>
+            {full.plans.map((p) => (
+              <View key={p.id} style={styles.fileRow}>
+                <Icon name="package" size={16} color={c.muted} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fileName}>
+                    {p.kind === 'client_brief' ? '客户需求' : '工作室方案'}
+                  </Text>
+                  <Text style={styles.sub}>
+                    {p.status}
+                    {p.sent_at ? ` · 已发送 ${p.sent_at.slice(0, 10)}` : ''}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </Card>
+        </>
+      ) : null}
+
+      <SectionTitle title="操作日志" />
+      <Card style={{ gap: 6 }}>
+        {full.logs.slice(-12).map((l) => (
+          <Text key={l.id} style={styles.sub}>
+            {l.created_at.slice(0, 16).replace('T', ' ')} · {l.action}
+          </Text>
+        ))}
+      </Card>
+
+      <View style={{ height: s.xl }} />
+    </Screen>
+  )
+}
+
+const ORDER_STAGE_HINT: Record<string, string> = {
+  pending_deposit: '等待客户付定金。可点上方按钮确认线下收款。',
+  waiting_shoot: '等待拍摄。拍完后点「拍摄完成」，订单进入拷贝阶段。',
+  copying: '正在拷贝原片。填好拷贝目录后标记完成。',
+  copied: '原片已归档，可开放客户选图。',
+  selecting: '客户选图中。选完关闭选图并上传试修图。',
+  retouch_review: '试修审核中。确认后收取尾款。',
+  pending_balance: '等待收尾款。',
+  delivered: '订单已交付完成。',
+  cancelled: '订单已取消，档期与优惠券已释放。',
+}
+
+function KV({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <View style={styles.kv}>
+      <Text style={styles.kvLabel}>{label}</Text>
+      <Text style={[styles.kvValue, strong && { color: c.danger, fontWeight: '700' }]}>{value}</Text>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: s.sm },
+  back: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.card,
+  },
+  title: { fontSize: 18, fontWeight: '700', color: c.ink },
+  sub: { fontSize: 12, color: c.muted, lineHeight: 18 },
+  kvCard: { gap: 6 },
+  kv: { flexDirection: 'row', justifyContent: 'space-between', gap: s.md },
+  kvLabel: { fontSize: 12, color: c.muted },
+  kvValue: { fontSize: 13, color: c.ink, flexShrink: 1, textAlign: 'right' },
+  equipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s.sm,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
+  },
+  equipName: { fontSize: 13, color: c.ink, fontWeight: '600' },
+  rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: s.sm },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: s.sm, paddingVertical: 4 },
+  fileName: { fontSize: 13, color: c.ink },
+  link: { fontSize: 12, color: c.secondary, lineHeight: 18 },
+  msg: { borderRadius: r.md, padding: s.sm, gap: 2 },
+  msgStudio: { backgroundColor: c.cardDeep, alignSelf: 'flex-end', maxWidth: '88%' },
+  msgCustomer: { backgroundColor: c.bg, alignSelf: 'flex-start', maxWidth: '88%' },
+  msgMeta: { fontSize: 10, color: c.muted },
+  msgBody: { fontSize: 13, color: c.ink, lineHeight: 19 },
+})

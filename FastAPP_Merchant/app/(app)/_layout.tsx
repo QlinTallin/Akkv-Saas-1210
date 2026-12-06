@@ -1,34 +1,38 @@
-import { Tabs } from 'expo-router'
+import { ActivityIndicator, StyleSheet, View } from 'react-native'
+import { Redirect, Stack } from 'expo-router'
+import { useAuth } from '@/auth/AuthProvider'
 import { c } from '@/theme/tokens'
-import { Icon, type IconName } from '@/components/ui/Icon'
 import { useAccent } from '@/theme/ThemeProvider'
 
-function tabIcon(name: IconName) {
-  // 用 expo-router 传下来的 color 上色：focused/inactive 由 tabBarActiveTintColor 决定，
-  // 主题色切换时只需要改 tintColor，图标自动跟着变。
-  return ({ color }: { color: string }) => <Icon name={name} size={22} color={color} />
-}
-
-export default function AppTabs() {
+/**
+ * 与原版一致：(app) 只有一层 Stack，Tab 在 (app)/(tabs)/_layout.tsx 里，
+ * 订单/交付/客片/券/我的子页都是 (app) 下的同级 Stack 路由。
+ */
+export default function AppLayout() {
+  const { ready, user, isStaff } = useAuth()
   const a = useAccent()
+
+  if (!ready) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={a.primary} />
+      </View>
+    )
+  }
+  if (!user || !isStaff) return <Redirect href="/" />
+
   return (
-    <Tabs
-      screenOptions={{
-        headerStyle: { backgroundColor: c.bg },
-        headerShadowVisible: false,
-        headerTitleStyle: { fontSize: 16, fontWeight: '700', color: c.ink },
-        tabBarStyle: { backgroundColor: '#f2f4f8', borderTopColor: c.border, height: 58 },
-        tabBarActiveTintColor: a.primary,
-        tabBarInactiveTintColor: c.muted,
-        tabBarLabelStyle: { fontSize: 11, marginBottom: 6 },
-      }}
-    >
-      <Tabs.Screen name="workbench" options={{ title: '工作台', tabBarIcon: tabIcon('workbench') }} />
-      <Tabs.Screen name="orders" options={{ title: '订单', tabBarIcon: tabIcon('orders') }} />
-      <Tabs.Screen name="schedule" options={{ title: '排期', tabBarIcon: tabIcon('schedule') }} />
-      <Tabs.Screen name="photos" options={{ title: '客片', tabBarIcon: tabIcon('photos') }} />
-      <Tabs.Screen name="trip" options={{ href: null, title: '今日出行' }} />
-      <Tabs.Screen name="me" options={{ title: '我的', tabBarIcon: tabIcon('me') }} />
-    </Tabs>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="orders" />
+      <Stack.Screen name="delivery" />
+      <Stack.Screen name="samples" />
+      <Stack.Screen name="coupons" />
+      <Stack.Screen name="profile" />
+    </Stack>
   )
 }
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg },
+})
