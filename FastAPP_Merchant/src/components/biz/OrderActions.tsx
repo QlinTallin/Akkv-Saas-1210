@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Alert, StyleSheet, View } from 'react-native'
 import { Button } from '@/components/ui/Button'
+import type { IconName } from '@/components/ui/Icon'
+import { CopySheet } from './CopySheet'
 import { RetouchSheet } from './RetouchSheet'
 import { DeliverySheet } from './DeliverySheet'
 import { RescheduleSheet } from './RescheduleSheet'
@@ -9,12 +11,22 @@ import { useMutation } from '@/hooks/useQuery'
 import { ACTION, actionsFor, type MerchantAction } from '@/lib/order-status'
 import type { Order } from '@/api/types'
 
+/** 按钮上的图标：只给「主要动作」配，避免每个按钮都挂一个图标显得吵 */
+const ICON_OF: Partial<Record<MerchantAction, IconName>> = {
+  mark_shot: 'camera',
+  copy_done: 'photos',
+  open_select: 'photos',
+  upload_retouch: 'upload',
+  send_delivery: 'arrow',
+  reschedule: 'schedule',
+}
+
 /**
  * 订单上能做什么，全部由状态决定（actionsFor）。
  * 页面不再写 if (status === ...) 的按钮，就不会出现「状态变了按钮还在」。
  */
 export function OrderActions({ order, onDone }: { order: Order; onDone: () => void }) {
-  const [sheet, setSheet] = useState<'retouch' | 'delivery' | 'reschedule' | null>(null)
+  const [sheet, setSheet] = useState<'retouch' | 'delivery' | 'reschedule' | 'copy' | null>(null)
 
   const mut = useMutation(
     (action: MerchantAction, payload?: Record<string, unknown>) => api.orderAction(order.id, action, payload),
@@ -27,17 +39,18 @@ export function OrderActions({ order, onDone }: { order: Order; onDone: () => vo
 
   const actions = actionsFor(order.status, order.paidAmount, order.totalAmount)
 
-  /** 线下收款要知道收的是定金还是尾款 */
+  /** 线下收款要知道收的是定金还是尾款（和后端 stage 语义一致） */
   function stageOf(): 'deposit' | 'balance' {
-    if (order.status === 'pending_deposit') return 'deposit'
-    if (order.paidAmount > 0 && order.paidAmount < order.totalAmount) return 'balance'
-    return 'deposit'
+    // 只有 pending_deposit 是收定金；pending_balance / retouch_review 都是收尾款
+    return order.status === 'pending_deposit' ? 'deposit' : 'balance'
   }
 
   function press(action: MerchantAction) {
     if (action === 'upload_retouch') return setSheet('retouch')
     if (action === 'send_delivery') return setSheet('delivery')
     if (action === 'reschedule') return setSheet('reschedule')
+    // copy_done 必须带 folder，手机端弹层手填
+    if (action === 'copy_done') return setSheet('copy')
 
     const meta = ACTION[action]
     const payload = action === 'confirm_offline_payment' ? { stage: stageOf() } : undefined
@@ -65,6 +78,7 @@ export function OrderActions({ order, onDone }: { order: Order; onDone: () => vo
         <Button
           key={a}
           title={ACTION[a].label}
+          icon={ICON_OF[a]}
           variant={ACTION[a].tone === 'primary' ? 'primary' : ACTION[a].tone}
           size="lg"
           block
@@ -73,11 +87,19 @@ export function OrderActions({ order, onDone }: { order: Order; onDone: () => vo
         />
       ))}
 
+      <CopySheet
+        open={sheet === 'copy'}
+        onClose={() => setSheet(null)}
+        onSubmit={async (folder) => {
+          const ok = await mut.run('copy_done', { folder })
+          if (ok) setSheet(null)
+        }}
+      />
       <RetouchSheet
         open={sheet === 'retouch'}
         onClose={() => setSheet(null)}
         onSubmit={async (urls) => {
-          const ok = await mut.run('upload_retouch', { retouchImages: urls })
+          const ok = await mut.run('upload_retouch', { images: urls })
           if (ok) setSheet(null)
         }}
       />
@@ -96,7 +118,7 @@ export function OrderActions({ order, onDone }: { order: Order; onDone: () => vo
         photographer={order.photographer}
         currentDate={order.scheduledDate}
         onSubmit={async (date, slotStart, slotEnd) => {
-          const ok = await mut.run('reschedule', { scheduledDate: date, slotStart, slotEnd })
+          const ok = await mut.run('reschedule', { date, slotStart, slotEnd })
           if (ok) setSheet(null)
         }}
       />

@@ -1,9 +1,12 @@
+import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { Badge } from '@/components/ui/Badge'
 import { Card } from '@/components/ui/Card'
 import type { Order } from '@/api/types'
-import { STATUS } from '@/lib/order-status'
+import { statusMeta } from '@/lib/order-status'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
+import { useAccent } from '@/theme/ThemeProvider'
+import type { Accent } from '@/theme/accent'
 import { c, s } from '@/theme/tokens'
 
 const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
@@ -18,7 +21,10 @@ export function OrderCard({
   onPress?: () => void
   showContact?: boolean
 }) {
-  const meta = STATUS[order.status]
+  const a = useAccent()
+  const styles = useMemo(() => makeStyles(a), [a])
+  // 唯一安全读法：未知状态回退成灰色角标，不会 undefined.tone
+  const meta = statusMeta(order.status)
   return (
     <Pressable onPress={onPress}>
       <Card style={styles.card}>
@@ -57,17 +63,18 @@ export function OrderCard({
   )
 }
 
-const styles = StyleSheet.create({
-  card: { gap: 6 },
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  no: { fontSize: 11, color: c.muted, letterSpacing: 0.4 },
-  titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: s.sm },
-  title: { fontSize: 16, fontWeight: '700', color: c.ink, flexShrink: 1 },
-  amount: { fontSize: 15, fontWeight: '700', color: c.primary },
-  line: { fontSize: 13, color: c.ink2 },
-  lineDim: { fontSize: 12, color: c.muted },
-  contact: { flexDirection: 'row', gap: s.sm, marginTop: 2 },
-  contactName: { fontSize: 12, color: c.ink2, fontWeight: '600' },
-  contactPhone: { fontSize: 12, color: c.secondary },
-  unpaid: { fontSize: 12, color: c.warning, fontWeight: '600' },
-})
+const makeStyles = (a: Accent) =>
+  StyleSheet.create({
+    card: { gap: 6 },
+    top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    no: { fontSize: 11, color: c.muted, letterSpacing: 0.4 },
+    titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: s.sm },
+    title: { fontSize: 16, fontWeight: '700', color: c.ink, flexShrink: 1 },
+    amount: { fontSize: 15, fontWeight: '700', color: a.primary },
+    line: { fontSize: 13, color: c.ink2 },
+    lineDim: { fontSize: 12, color: c.muted },
+    contact: { flexDirection: 'row', gap: s.sm, marginTop: 2 },
+    contactName: { fontSize: 12, color: c.ink2, fontWeight: '600' },
+    contactPhone: { fontSize: 12, color: c.secondary },
+    unpaid: { fontSize: 12, color: c.warning, fontWeight: '600' },
+  })

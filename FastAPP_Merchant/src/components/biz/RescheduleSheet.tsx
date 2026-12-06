@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { Button } from '@/components/ui/Button'
 import { Sheet } from '@/components/ui/Sheet'
@@ -7,6 +7,8 @@ import { api } from '@/api'
 import { useQuery } from '@/hooks/useQuery'
 import { addMonths, hhmm } from '@/lib/format'
 import type { Photographer } from '@/api/types'
+import { useAccent } from '@/theme/ThemeProvider'
+import type { Accent } from '@/theme/accent'
 import { c, r, s } from '@/theme/tokens'
 
 interface Props {
@@ -19,6 +21,8 @@ interface Props {
 
 /** 改签：只有在这个弹层里才需要拉排期，所以查询跟着 open 开关 */
 export function RescheduleSheet({ open, onClose, photographer, currentDate, onSubmit }: Props) {
+  const a = useAccent()
+  const styles = useMemo(() => makeStyles(a), [a])
   const [month, setMonth] = useState(currentDate.slice(0, 7))
   const [date, setDate] = useState(currentDate)
   const [slot, setSlot] = useState<{ start: string; end: string } | null>(null)
@@ -88,20 +92,21 @@ export function RescheduleSheet({ open, onClose, photographer, currentDate, onSu
   )
 }
 
-const styles = StyleSheet.create({
-  slots: { flexDirection: 'row', flexWrap: 'wrap', gap: s.sm },
-  slot: {
-    width: '48%',
-    paddingVertical: 10,
-    paddingHorizontal: s.md,
-    borderRadius: r.md,
-    backgroundColor: c.cardDeep,
-    gap: 2,
-  },
-  slotActive: { backgroundColor: c.primary },
-  slotOff: { opacity: 0.45 },
-  slotText: { fontSize: 14, fontWeight: '600', color: c.ink },
-  slotTextActive: { color: c.white },
-  slotMeta: { fontSize: 11, color: c.muted },
-  hint: { fontSize: 12, color: c.muted },
-})
+const makeStyles = (a: Accent) =>
+  StyleSheet.create({
+    slots: { flexDirection: 'row', flexWrap: 'wrap', gap: s.sm },
+    slot: {
+      width: '48%',
+      paddingVertical: 10,
+      paddingHorizontal: s.md,
+      borderRadius: r.md,
+      backgroundColor: c.cardDeep,
+      gap: 2,
+    },
+    slotActive: { backgroundColor: a.primary },
+    slotOff: { opacity: 0.45 },
+    slotText: { fontSize: 14, fontWeight: '600', color: c.ink },
+    slotTextActive: { color: a.primaryInk },
+    slotMeta: { fontSize: 11, color: c.muted },
+    hint: { fontSize: 12, color: c.muted },
+  })

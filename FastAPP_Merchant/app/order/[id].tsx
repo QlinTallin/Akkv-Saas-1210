@@ -10,14 +10,16 @@ import { ErrorView, Loading } from '@/components/ui/States'
 import { api } from '@/api'
 import { useQuery } from '@/hooks/useQuery'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
-import { STATUS } from '@/lib/order-status'
+import { statusMeta } from '@/lib/order-status'
 import { c, r, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
 
 const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
 const PLACE: Record<string, string> = { outdoor: '外拍', studio: '影棚', comic: '漫展现场' }
 
 export default function OrderDetail() {
   const params = useLocalSearchParams<{ id: string }>()
+  const a = useAccent()
   const id = String(params.id ?? '')
   const q = useQuery(`order:${id}`, () => api.order(id), { enabled: !!id })
   const order = q.data
@@ -25,7 +27,7 @@ export default function OrderDetail() {
   if (q.loading && !order) return <Loading />
   if (!order) return <ErrorView message={q.error ?? '订单不存在'} onRetry={q.reload} />
 
-  const meta = STATUS[order.status]
+  const meta = statusMeta(order.status)
 
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
@@ -54,7 +56,7 @@ export default function OrderDetail() {
         <Text style={styles.h2}>客户</Text>
         <Row label="称呼" value={order.contactName} />
         <Pressable onPress={() => void Linking.openURL(`tel:${order.contactPhone}`)}>
-          <Row label="电话" value={order.contactPhone} highlight />
+          <Row label="电话" value={order.contactPhone} highlight accent={a.primary} />
         </Pressable>
         {order.contactWechat ? <Row label="微信" value={order.contactWechat} /> : null}
       </Card>
@@ -66,7 +68,7 @@ export default function OrderDetail() {
         <Row label="应收" value={yuan(order.totalAmount)} />
         <Row label="定金" value={yuan(order.depositAmount)} />
         <Row label="尾款" value={yuan(order.balanceAmount)} />
-        <Row label="已收" value={yuan(order.paidAmount)} highlight />
+        <Row label="已收" value={yuan(order.paidAmount)} highlight accent={a.primary} />
       </Card>
 
       {order.retouchImages?.length ? (
@@ -95,11 +97,24 @@ export default function OrderDetail() {
   )
 }
 
-function Row({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
+function Row({
+  label,
+  value,
+  highlight,
+  accent,
+}: {
+  label: string
+  value: string
+  highlight?: boolean
+  accent?: string
+}) {
   return (
     <View style={styles.row}>
       <Text style={styles.rowLabel}>{label}</Text>
-      <Text style={[styles.rowValue, highlight && styles.rowHighlight]} numberOfLines={2}>
+      <Text
+        style={[styles.rowValue, highlight && { color: accent, fontWeight: '700' }]}
+        numberOfLines={2}
+      >
         {value}
       </Text>
     </View>
@@ -115,7 +130,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: s.md },
   rowLabel: { fontSize: 13, color: c.muted },
   rowValue: { fontSize: 13, color: c.ink, flexShrink: 1, textAlign: 'right' },
-  rowHighlight: { color: c.primary, fontWeight: '700' },
   thumbs: { flexDirection: 'row', flexWrap: 'wrap', gap: s.sm, paddingTop: s.xs },
   thumb: { width: 72, height: 72, borderRadius: r.sm, backgroundColor: c.cardDeep },
   link: { fontSize: 12, color: c.secondary, lineHeight: 18 },

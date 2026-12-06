@@ -11,6 +11,7 @@ import { useQuery } from '@/hooks/useQuery'
 import { enqueue, groupByOrder, readQueue, removeQueued } from '@/lib/checkQueue'
 import { todayStr, yuan } from '@/lib/format'
 import { c, r, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
 
 interface Trip {
   order: Order
@@ -27,6 +28,7 @@ const CHECK_LABEL: Record<EquipCheck, string> = {
 /** 行程确认：到现场前把这单要带的东西逐件点一遍 */
 export default function Trip() {
   const today = todayStr()
+  const a = useAccent()
   const [local, setLocal] = useState<Record<string, EquipCheck>>({})
   const [pending, setPending] = useState(0)
   const [msg, setMsg] = useState('')
@@ -111,7 +113,7 @@ export default function Trip() {
         </Pressable>
       ) : null}
 
-      {msg ? <Text style={styles.msg}>{msg}</Text> : null}
+      {msg ? <Text style={[styles.msg, { color: a.primary }]}>{msg}</Text> : null}
 
       {q.loading && !q.data ? <Loading /> : null}
       {q.error ? <ErrorView message={q.error} onRetry={q.reload} /> : null}
@@ -182,7 +184,7 @@ export default function Trip() {
         )
       })}
 
-      <Button title="全部重发一次" onPress={() => void flush()} style={{ marginTop: s.sm }} />
+      <Button title="全部重发一次" icon="upload" onPress={() => void flush()} style={{ marginTop: s.sm }} />
     </Screen>
   )
 }
@@ -193,7 +195,7 @@ const styles = StyleSheet.create({
   sub: { fontSize: 13, color: c.muted, marginTop: 4 },
   pending: { backgroundColor: c.warningSoft, borderWidth: 0 },
   pendingText: { fontSize: 12.5, color: c.warning, fontWeight: '600' },
-  msg: { fontSize: 12.5, color: c.primary, marginBottom: s.sm },
+  msg: { fontSize: 12.5, marginBottom: s.sm },
   card: { marginBottom: s.sm },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   pkg: { fontSize: 15, fontWeight: '700', color: c.ink },

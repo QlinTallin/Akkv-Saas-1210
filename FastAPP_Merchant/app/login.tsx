@@ -8,6 +8,7 @@ import { Screen } from '@/components/ui/Screen'
 import { api } from '@/api'
 import { useAuth } from '@/auth/AuthProvider'
 import { c, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
 
 /**
  * 工作室登录：手机号 + 验证码。
@@ -18,6 +19,7 @@ import { c, s } from '@/theme/tokens'
  */
 export default function Login() {
   const { login } = useAuth()
+  const a = useAccent()
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [sent, setSent] = useState(false)
@@ -78,8 +80,8 @@ export default function Login() {
         style={styles.wrap}
       >
         <View style={styles.brand}>
-          <View style={styles.mark}>
-            <Text style={styles.markText}>两</Text>
+          <View style={[styles.mark, { backgroundColor: a.primary }]}>
+            <Text style={[styles.markText, { color: a.primaryInk }]}>两</Text>
           </View>
           <Text style={styles.name}>两小只摄影</Text>
           <Text style={styles.sub}>工作室后台 · 商家端</Text>
@@ -128,11 +130,10 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 14,
-    backgroundColor: c.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  markText: { color: c.white, fontSize: 22, fontWeight: '700' },
+  markText: { fontSize: 22, fontWeight: '700' },
   name: { fontSize: 18, fontWeight: '700', color: c.ink, marginTop: s.sm },
   sub: { fontSize: 12, color: c.muted },
   box: { gap: s.md },

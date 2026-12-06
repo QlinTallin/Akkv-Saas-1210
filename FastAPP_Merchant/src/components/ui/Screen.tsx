@@ -1,5 +1,6 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useAccent } from '@/theme/ThemeProvider'
 import { c, s } from '@/theme/tokens'
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
  */
 export function Screen({ children, footer, refreshing, onRefresh, scroll = true, padded = true }: Props) {
   const insets = useSafeAreaInsets()
+  const a = useAccent()
   const body = padded ? <View style={styles.pad}>{children}</View> : children
   return (
     <View style={styles.root}>
@@ -27,7 +29,7 @@ export function Screen({ children, footer, refreshing, onRefresh, scroll = true,
           keyboardShouldPersistTaps="handled"
           refreshControl={
             onRefresh ? (
-              <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={c.primary} />
+              <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={a.primary} />
             ) : undefined
           }
         >

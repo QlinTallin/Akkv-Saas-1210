@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useRouter } from 'expo-router'
 import { StyleSheet, Text, View } from 'react-native'
 import { OrderCard } from '@/components/biz/OrderCard'
@@ -11,20 +12,24 @@ import { useQuery } from '@/hooks/useQuery'
 import { dateLabel, todayStr, yuan } from '@/lib/format'
 import { priorityOf } from '@/lib/order-status'
 import type { Order } from '@/api/types'
-import { c, r, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
+import type { Accent } from '@/theme/accent'
+import { c, s } from '@/theme/tokens'
 
 export default function Workbench() {
   const router = useRouter()
   const { user } = useAuth()
   const today = todayStr()
   const q = useQuery(`orders:today:${today}`, () => api.adminOrders({ date: today }))
+  const a = useAccent()
+  const styles = useMemo(() => makeStyles(a), [a])
 
   const orders = q.data ?? []
   const todo = orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled')
   const income = orders
     .filter((o) => o.paidAmount > 0)
     .reduce((sum, o) => sum + o.paidAmount, 0)
-  const sorted = [...orders].sort((a, b) => priorityOf(a.status) - priorityOf(b.status))
+  const sorted = [...orders].sort((x, y) => priorityOf(x.status) - priorityOf(y.status))
 
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
@@ -34,18 +39,24 @@ export default function Workbench() {
       </View>
 
       <View style={styles.stats}>
-        <Stat label="今日场次" value={String(orders.length)} />
-        <Stat label="待处理" value={String(todo.length)} />
-        <Stat label="今日已收" value={yuan(income)} />
+        <Stat label="今日场次" value={String(orders.length)} a={a} styles={styles} />
+        <Stat label="待处理" value={String(todo.length)} a={a} styles={styles} />
+        <Stat label="今日已收" value={yuan(income)} a={a} styles={styles} />
       </View>
 
       <View style={styles.quick}>
-        <Button title="券码核销" onPress={() => router.push('/coupons')} style={{ flex: 1 }} />
-        <Button title="全部订单" onPress={() => router.push('/(app)/orders')} style={{ flex: 1 }} />
-        <Button title="排期" onPress={() => router.push('/(app)/schedule')} style={{ flex: 1 }} />
+        <Button title="券码核销" icon="camera" onPress={() => router.push('/coupons')} style={{ flex: 1 }} />
+        <Button title="全部订单" icon="orders" onPress={() => router.push('/(app)/orders')} style={{ flex: 1 }} />
+        <Button title="排期" icon="schedule" onPress={() => router.push('/(app)/schedule')} style={{ flex: 1 }} />
       </View>
       <View style={styles.quick}>
-        <Button title="今日出行 · 设备确认" variant="primary" onPress={() => router.push('/(app)/trip')} style={{ flex: 1 }} />
+        <Button
+          title="今日出行 · 设备确认"
+          icon="arrow"
+          variant="primary"
+          onPress={() => router.push('/(app)/trip')}
+          style={{ flex: 1 }}
+        />
       </View>
 
       <Text style={styles.section}>今天的安排</Text>
@@ -63,24 +74,34 @@ export default function Workbench() {
   )
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  a,
+  styles,
+}: {
+  label: string
+  value: string
+  a: Accent
+  styles: ReturnType<typeof makeStyles>
+}) {
   return (
     <Card style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
+      <Text style={[styles.statValue, { color: a.primary }]}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </Card>
   )
 }
 
-const styles = StyleSheet.create({
-  hello: { paddingTop: s.sm, gap: 4 },
-  helloTitle: { fontSize: 22, fontWeight: '800', color: c.ink },
-  helloSub: { fontSize: 13, color: c.muted },
-  stats: { flexDirection: 'row', gap: s.sm },
-  stat: { flex: 1, paddingVertical: s.md, paddingHorizontal: s.sm, alignItems: 'center', gap: 2 },
-  statValue: { fontSize: 18, fontWeight: '800', color: c.primary },
-  statLabel: { fontSize: 11, color: c.muted },
-  quick: { flexDirection: 'row', gap: s.sm },
-  section: { fontSize: 15, fontWeight: '700', color: c.ink, marginTop: s.xs },
-  card: { borderRadius: r.lg },
-})
+const makeStyles = (_a: Accent) =>
+  StyleSheet.create({
+    hello: { paddingTop: s.sm, gap: 4 },
+    helloTitle: { fontSize: 22, fontWeight: '800', color: c.ink },
+    helloSub: { fontSize: 13, color: c.muted },
+    stats: { flexDirection: 'row', gap: s.sm },
+    stat: { flex: 1, paddingVertical: s.md, paddingHorizontal: s.sm, alignItems: 'center', gap: 2 },
+    statValue: { fontSize: 18, fontWeight: '800' },
+    statLabel: { fontSize: 11, color: c.muted },
+    quick: { flexDirection: 'row', gap: s.sm },
+    section: { fontSize: 15, fontWeight: '700', color: c.ink, marginTop: s.xs },
+  })

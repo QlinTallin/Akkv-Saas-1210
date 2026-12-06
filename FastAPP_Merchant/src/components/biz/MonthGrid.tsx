@@ -1,17 +1,13 @@
+import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { calendarCells, monthTitle, weekdayHeaders } from '@/lib/format'
+import { useAccent } from '@/theme/ThemeProvider'
+import type { Accent } from '@/theme/accent'
 import { c, r, s } from '@/theme/tokens'
 
 export interface Marker {
   text: string
   tone: 'open' | 'full' | 'rest' | 'none'
-}
-
-const MARKER_COLOR: Record<Marker['tone'], string> = {
-  open: c.primary,
-  full: c.muted,
-  rest: '#cfd4dd',
-  none: 'transparent',
 }
 
 interface Props {
@@ -27,11 +23,19 @@ interface Props {
  * 因为「用变量拼样式」在小程序和 RN 里都容易在某台设备上塌掉。
  */
 export function MonthGrid({ month, selected, onSelect, onMonthChange, markerOf }: Props) {
+  const a = useAccent()
+  const styles = useMemo(() => makeStyles(a), [a])
   const cells = calendarCells(month)
   const today = new Date()
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
     today.getDate(),
   ).padStart(2, '0')}`
+  const markerColor: Record<Marker['tone'], string> = {
+    open: a.primary,
+    full: c.muted,
+    rest: '#cfd4dd',
+    none: 'transparent',
+  }
 
   return (
     <View style={styles.wrap}>
@@ -74,7 +78,12 @@ export function MonthGrid({ month, selected, onSelect, onMonthChange, markerOf }
                   {cell.day}
                 </Text>
                 {marker.text ? (
-                  <Text style={[styles.marker, { color: active ? c.white : MARKER_COLOR[marker.tone] }]}>
+                  <Text
+                    style={[
+                      styles.marker,
+                      { color: active ? a.primaryInk : markerColor[marker.tone] },
+                    ]}
+                  >
                     {marker.text}
                   </Text>
                 ) : null}
@@ -87,28 +96,29 @@ export function MonthGrid({ month, selected, onSelect, onMonthChange, markerOf }
   )
 }
 
-const styles = StyleSheet.create({
-  wrap: { gap: s.sm },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: s.sm },
-  nav: { fontSize: 24, color: c.ink2, paddingHorizontal: s.md },
-  title: { fontSize: 15, fontWeight: '700', color: c.ink },
-  row: { flexDirection: 'row' },
-  weekday: { flex: 1, textAlign: 'center', fontSize: 11, color: c.muted },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: { width: '14.2857%', paddingVertical: 2, alignItems: 'center' },
-  box: {
-    width: '100%',
-    maxWidth: 44,
-    height: 46,
-    borderRadius: r.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
-  },
-  boxActive: { backgroundColor: c.primary },
-  day: { fontSize: 14, color: c.ink },
-  dayDim: { color: '#b3b9c4' },
-  dayToday: { color: c.primary, fontWeight: '700' },
-  dayActive: { color: c.white, fontWeight: '700' },
-  marker: { fontSize: 9 },
-})
+const makeStyles = (a: Accent) =>
+  StyleSheet.create({
+    wrap: { gap: s.sm },
+    head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: s.sm },
+    nav: { fontSize: 24, color: c.ink2, paddingHorizontal: s.md },
+    title: { fontSize: 15, fontWeight: '700', color: c.ink },
+    row: { flexDirection: 'row' },
+    weekday: { flex: 1, textAlign: 'center', fontSize: 11, color: c.muted },
+    grid: { flexDirection: 'row', flexWrap: 'wrap' },
+    cell: { width: '14.2857%', paddingVertical: 2, alignItems: 'center' },
+    box: {
+      width: '100%',
+      maxWidth: 44,
+      height: 46,
+      borderRadius: r.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 1,
+    },
+    boxActive: { backgroundColor: a.primary },
+    day: { fontSize: 14, color: c.ink },
+    dayDim: { color: '#b3b9c4' },
+    dayToday: { color: a.primary, fontWeight: '700' },
+    dayActive: { color: a.primaryInk, fontWeight: '700' },
+    marker: { fontSize: 9 },
+  })

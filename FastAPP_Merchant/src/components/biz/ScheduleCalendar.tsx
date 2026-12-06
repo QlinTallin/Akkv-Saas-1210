@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native'
 import { MonthGrid } from './MonthGrid'
 import type { ScheduleDay } from '@/api/types'
+import { useAccent } from '@/theme/ThemeProvider'
 import { c, r, s } from '@/theme/tokens'
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function ScheduleCalendar({ month, days, selected, onSelect, onMonthChange }: Props) {
+  const a = useAccent()
   return (
     <View style={styles.wrap}>
       <MonthGrid
@@ -29,7 +31,7 @@ export function ScheduleCalendar({ month, days, selected, onSelect, onMonthChang
         }}
       />
       <View style={styles.legend}>
-        <LegendItem color={c.primary} label="有档期" />
+        <LegendItem color={a.primary} label="有档期" />
         <LegendItem color={c.muted} label="已满" />
         <LegendItem color="#cfd4dd" label="休息" />
       </View>

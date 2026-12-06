@@ -1,9 +1,15 @@
+import { useMemo } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
-import { FLOW, STATUS, type OrderStatus } from '@/lib/order-status'
+import { FLOW, statusMeta, type OrderStatus } from '@/lib/order-status'
+import { useAccent } from '@/theme/ThemeProvider'
+import type { Accent } from '@/theme/accent'
 import { c, r, s } from '@/theme/tokens'
 
-/** 六态进度条：已取消不进条，只显示一个灰条 */
+/** 八态进度条：已取消不进条，只显示一个灰条 */
 export function StageBar({ status }: { status: OrderStatus }) {
+  const a = useAccent()
+  const styles = useMemo(() => makeStyles(a), [a])
+
   if (status === 'cancelled') {
     return (
       <View style={styles.cancelled}>
@@ -11,7 +17,8 @@ export function StageBar({ status }: { status: OrderStatus }) {
       </View>
     )
   }
-  const current = STATUS[status].step
+  // 走 statusMeta：后端若先上线新状态，这里也只是 step=0，不会 undefined.step
+  const current = statusMeta(status).step
   return (
     <View style={styles.wrap}>
       {FLOW.map((s0, i) => {
@@ -24,7 +31,7 @@ export function StageBar({ status }: { status: OrderStatus }) {
               {i < FLOW.length - 1 ? <View style={[styles.bar, step < current && styles.barOn]} /> : null}
             </View>
             <Text style={[styles.label, done && styles.labelOn]} numberOfLines={1}>
-              {STATUS[s0].label}
+              {statusMeta(s0).label}
             </Text>
           </View>
         )
@@ -33,16 +40,17 @@ export function StageBar({ status }: { status: OrderStatus }) {
   )
 }
 
-const styles = StyleSheet.create({
-  wrap: { flexDirection: 'row', paddingTop: s.sm },
-  item: { flex: 1, alignItems: 'center', gap: 6 },
-  lineRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'center' },
-  dot: { width: 9, height: 9, borderRadius: r.pill, backgroundColor: c.border },
-  dotOn: { backgroundColor: c.primary },
-  bar: { flex: 1, height: 2, backgroundColor: c.border },
-  barOn: { backgroundColor: c.primary },
-  label: { fontSize: 10, color: c.muted, textAlign: 'center' },
-  labelOn: { color: c.primary, fontWeight: '600' },
-  cancelled: { paddingVertical: s.md },
-  cancelledText: { fontSize: 13, color: c.muted },
-})
+const makeStyles = (a: Accent) =>
+  StyleSheet.create({
+    wrap: { flexDirection: 'row', paddingTop: s.sm },
+    item: { flex: 1, alignItems: 'center', gap: 6 },
+    lineRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'center' },
+    dot: { width: 9, height: 9, borderRadius: r.pill, backgroundColor: c.border },
+    dotOn: { backgroundColor: a.primary },
+    bar: { flex: 1, height: 2, backgroundColor: c.border },
+    barOn: { backgroundColor: a.primary },
+    label: { fontSize: 10, color: c.muted, textAlign: 'center' },
+    labelOn: { color: a.primary, fontWeight: '600' },
+    cancelled: { paddingVertical: s.md },
+    cancelledText: { fontSize: 13, color: c.muted },
+  })

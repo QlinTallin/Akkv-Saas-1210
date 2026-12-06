@@ -12,6 +12,7 @@ import { useQuery } from '@/hooks/useQuery'
 import { addMonths, dateLabel, hhmm, todayStr } from '@/lib/format'
 import type { Photographer } from '@/api/types'
 import { c, s } from '@/theme/tokens'
+import { useAccent } from '@/theme/ThemeProvider'
 
 const WHO: { value: Photographer; label: string }[] = [
   { value: 'qinglin', label: '青麟' },
@@ -20,6 +21,7 @@ const WHO: { value: Photographer; label: string }[] = [
 
 export default function Schedule() {
   const router = useRouter()
+  const a = useAccent()
   const [who, setWho] = useState<Photographer>('qinglin')
   const [month, setMonth] = useState(todayStr().slice(0, 7))
   const [date, setDate] = useState(todayStr())
@@ -59,7 +61,7 @@ export default function Schedule() {
                 <Text style={styles.slotTime}>
                   {hhmm(slot.start)}-{hhmm(slot.end)}
                 </Text>
-                <Text style={[styles.slotLeft, left === 0 && styles.full]}>
+                <Text style={[styles.slotLeft, { color: a.primary }, left === 0 && styles.full]}>
                   {left === 0 ? '已满' : `剩 ${left} 位`}
                 </Text>
               </Card>
@@ -85,6 +87,6 @@ const styles = StyleSheet.create({
   slots: { flexDirection: 'row', gap: s.sm },
   slot: { flex: 1, padding: s.md, gap: 2 },
   slotTime: { fontSize: 13, fontWeight: '600', color: c.ink },
-  slotLeft: { fontSize: 11, color: c.primary },
+  slotLeft: { fontSize: 11 },
   full: { color: c.muted },
 })

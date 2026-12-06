@@ -64,7 +64,7 @@ export default function Photos() {
   const photos = q.data ?? []
 
   return (
-    <Screen refreshing={q.loading} onRefresh={q.reload} footer={<Button title="上传客片" variant="primary" size="lg" block loading={uploading} onPress={() => void upload()} />}>
+    <Screen refreshing={q.loading} onRefresh={q.reload} footer={<Button title="上传客片" icon="upload" variant="primary" size="lg" block loading={uploading} onPress={() => void upload()} />}>
       {q.loading && !q.data ? <Loading /> : null}
       {q.error ? <ErrorView message={q.error} onRetry={q.reload} /> : null}
       {!q.loading && !q.error && !photos.length ? (

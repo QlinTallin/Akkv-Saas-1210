@@ -1,11 +1,13 @@
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { Button } from './Button'
+import { useAccent } from '@/theme/ThemeProvider'
 import { c, s } from '@/theme/tokens'
 
 export function Loading({ label = '加载中…' }: { label?: string }) {
+  const a = useAccent()
   return (
     <View style={styles.center}>
-      <ActivityIndicator color={c.primary} />
+      <ActivityIndicator color={a.primary} />
       <Text style={styles.muted}>{label}</Text>
     </View>
   )
