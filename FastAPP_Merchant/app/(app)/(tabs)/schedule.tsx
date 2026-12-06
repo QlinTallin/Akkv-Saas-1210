@@ -79,11 +79,17 @@ export default function ScheduleScreen() {
 
   const save = useMutation(
     async (next: ScheduleWindow[], preset: ServiceType | null) => {
+      // 注意：PUT /windows 只认 {start,end,capacity}；api.adminWindows 已把 GET 的
+      // startTime/endTime 映射成 start/end，这里再 normalize 一次去重排序即可。
       await api.replaceWindows({ date: selected, photographer, windows: normalizeWindows(next) })
       if (preset) await api.setScheduleDayKind(selected, photographer, preset)
       return true
     },
-    { invalidates: 'schedule' },
+    {
+      invalidates: 'schedule',
+      // 以前没有 onError，后端 400 被 useMutation 静默吞掉，点保存像是没反应
+      onError: (m) => Alert.alert('保存排期失败', m),
+    },
   )
 
   function changeMonth(delta: number) {
@@ -153,6 +159,23 @@ export default function ScheduleScreen() {
                 },
               },
             ])
+          }
+        },
+      },
+    ])
+  }
+
+  async function oneKeyOpen() {
+    Alert.alert('设为开放', `把 ${dateLabel(selected)} 重新开放预约？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '设为开放',
+        onPress: async () => {
+          try {
+            await api.setScheduleDay({ date: selected, photographer, status: 'open' })
+            monthQ.reload()
+          } catch (e) {
+            Alert.alert('设置失败', (e as Error).message)
           }
         },
       },
@@ -351,31 +374,22 @@ export default function ScheduleScreen() {
               value={day?.kind ?? 'none'}
               onChange={(v) => void toggleKind(v === 'none' ? null : v)}
             />
-            {day?.location ? (
+            {/* 定位只在「场照日（漫展）」有意义；正片/影棚日不显示，避免用户以为正片也要定位 */}
+            {day?.kind === 'changzhao' && day?.location ? (
               <Inset>
                 <Text style={styles.locationText}>📍 {day.location}</Text>
               </Inset>
             ) : null}
             <View style={styles.actionRow}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Button title="一键当日休息" variant="default" onPress={() => void oneKeyRest()} />
               </View>
-              <View style={{ flex: 1 }}>
-                <Button
-                  title="一键当日已满"
-                  variant="default"
-                  disabled
-                  onPress={() =>
-                    Alert.alert(
-                      '后端暂未提供此接口',
-                      '当前后端只有「开放 / 休息」两个日状态，已满由剩余可约时长自动判定。',
-                    )
-                  }
-                />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Button title="一键当日开放" variant="default" onPress={() => void oneKeyOpen()} />
               </View>
             </View>
             <Hint>
-              已满状态由「营业时长 − 已排订单占用」自动计算；需要整天不可约请用「一键当日休息」。
+              「休息」= 当天不可约；「开放」= 恢复按营业时间自动切分。已满由「营业时长 − 已排订单占用」自动计算。
             </Hint>
             <View style={styles.templateRow}>
               <Pressable
@@ -386,7 +400,7 @@ export default function ScheduleScreen() {
                 onPress={() => seedPreset('zhengpian')}
               >
                 <Text style={styles.templateTitle}>正片模版</Text>
-                <Text style={styles.templateHint}>10:00-18:00 每 2 小时共 4 档</Text>
+                <Text style={styles.templateHint} numberOfLines={2}>10:00-18:00 每 2 小时共 4 档</Text>
               </Pressable>
               <Pressable
                 style={[
@@ -627,10 +641,13 @@ const styles = StyleSheet.create({
   dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   dateText: { fontSize: 15, fontWeight: '600', color: c.ink },
   remainText: { fontSize: 12, color: c.muted },
-  actionRow: { flexDirection: 'row', gap: s.md },
-  templateRow: { flexDirection: 'row', gap: s.md },
+  actionRow: { flexDirection: 'row', gap: s.md, alignItems: 'stretch' },
+  templateRow: { flexDirection: 'row', gap: s.md, alignItems: 'stretch' },
   template: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 84,
+    justifyContent: 'center',
     borderRadius: r.md,
     borderWidth: 1,
     borderColor: c.border,

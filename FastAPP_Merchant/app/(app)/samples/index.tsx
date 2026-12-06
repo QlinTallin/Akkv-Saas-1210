@@ -83,7 +83,7 @@ export default function SamplesScreen() {
         </View>
       )}
       <View style={{ flexDirection: 'row', gap: s.sm, paddingTop: s.sm }}>
-        <Button title="去下发券" icon="ticket" onPress={() => router.push('/(app)/coupons')} />
+        <Button title="去下发券" icon="ticket" onPress={() => router.push('/(app)/(tabs)/marketing')} />
         <Button title="交付管理" icon="upload" onPress={() => router.push('/(app)/delivery')} />
       </View>
     </Screen>

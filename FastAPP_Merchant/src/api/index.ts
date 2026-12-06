@@ -66,16 +66,45 @@ export const api = {
       data: { items },
     }),
 
+  /** 确保该单有一份「工作室方案」（同 kind 已存在时后端复用，不会覆盖设备） */
+  setOrderPlan: (id: string, kind: 'studio_plan' | 'client_brief' = 'studio_plan') =>
+    request<{ id: string }>('PUT', EP.admin.orderPlan(id), { data: { kind } }),
+
+  /**
+   * 覆盖保存「当天要携带的设备」清单（订单详情的编辑设备清单入口用）。
+   * 注意后端 zod：planId 必须 26 字符且属于该订单；items[].equipmentId 必须 26 字符，
+   * 内容库设备 id 是 eq-1 这种短 id，因此短 id 走 customLabel（后端按名字建行）。
+   */
+  setPlanEquipment: (
+    id: string,
+    planId: string,
+    items: Array<{ equipmentId?: string; customLabel?: string; role?: 'must' | 'optional' | 'spare' }>,
+  ) =>
+    request<{ count: number }>('PUT', EP.admin.orderPlanEquipment(id), { data: { planId, items } }),
+
   // ---- 排期 ----
   adminSchedules: (month: string, photographer: Photographer) =>
     request<ScheduleDay[]>('GET', withQuery(EP.admin.schedules, { month, photographer })),
 
   /** 某天的手排时段（空数组 = 回落到「营业时间 + 套系时长」自动切分） */
-  adminWindows: (date: string, photographer: Photographer) =>
-    request<{ date: string; photographer: Photographer; windows: ScheduleWindow[] }>(
-      'GET',
-      withQuery(EP.admin.windows, { date, photographer }),
-    ),
+  adminWindows: async (date: string, photographer: Photographer) => {
+    // 后端 GET 返回的是 windows[].startTime/endTime（数据库列名），PUT 却只认 start/end。
+    // 这里统一映射成客户端的 {start,end}，避免把返回原样回传导致 windows.0.start Required。
+    const res = await request<{
+      date: string
+      photographer: Photographer
+      windows: Array<{ start?: string; end?: string; startTime?: string; endTime?: string; capacity?: number | null }>
+    }>('GET', withQuery(EP.admin.windows, { date, photographer }))
+    return {
+      date: res.date,
+      photographer: res.photographer,
+      windows: (res.windows ?? []).map<ScheduleWindow>((w) => ({
+        start: w.start ?? w.startTime ?? '',
+        end: w.end ?? w.endTime ?? '',
+        capacity: w.capacity ?? undefined,
+      })),
+    }
+  },
 
   /** 覆盖式保存某天的手排时段（删光即回落自动切分） */
   replaceWindows: (input: { date: string; photographer: Photographer; windows: ScheduleWindow[] }) =>
@@ -163,25 +192,26 @@ export const api = {
   // ---- 内容：客片 / 套餐 / 漫展 / 设备台账 ----
   adminContent: () => request<ContentBundle>('GET', EP.admin.content),
 
+  /**
+   * 套餐价格/时长等（后端 zod 只认 camelCase：priceXiaqi/durationMin/bufferMin/retouchCount/perPerson/minGuests；
+   * 曾经传 price_xiaqi 这类 snake_case 会被 zod strip，导致「价格永远改不了」）。
+   */
   updatePackage: (
     id: string,
-    patch: Partial<
-      Pick<
-        ContentPackage,
-        | 'name'
-        | 'description'
-        | 'price'
-        | 'price_xiaqi'
-        | 'duration'
-        | 'duration_min'
-        | 'buffer_min'
-        | 'retouch_count'
-        | 'per_person'
-        | 'min_guests'
-        | 'active'
-        | 'sort'
-      >
-    >,
+    patch: Partial<{
+      name: string
+      description: string
+      price: number
+      priceXiaqi: number | null
+      duration: string
+      durationMin: number
+      bufferMin: number
+      retouchCount: number | null
+      perPerson: boolean
+      minGuests: number
+      active: boolean
+      sort: number
+    }>,
   ) => request<{ ok: boolean }>('PATCH', EP.admin.contentPackage(id), { data: patch }),
 
   createComicCon: (input: {

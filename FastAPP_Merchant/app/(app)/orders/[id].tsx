@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { api } from '@/api'
-import type { EquipCheck, OrderFile } from '@/api/types'
+import type { ContentEquipment, EquipCheck, EquipRole, OrderFile, OrderFull } from '@/api/types'
 import { OrderActions } from '@/components/biz/OrderActions'
 import { StageBar } from '@/components/biz/StageBar'
 import { Badge } from '@/components/ui/Badge'
@@ -12,17 +12,18 @@ import { Card, Inset } from '@/components/ui/Card'
 import { Field } from '@/components/ui/Field'
 import { Icon } from '@/components/ui/Icon'
 import { Hint, SectionTitle } from '@/components/ui/Section'
+import { Sheet } from '@/components/ui/Sheet'
 import { ErrorView, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { invalidate, useQuery } from '@/hooks/useQuery'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
+import { placeLine } from '@/lib/location'
 import { statusMeta } from '@/lib/order-status'
 import { c, r, s } from '@/theme/tokens'
 import { useAccent } from '@/theme/ThemeProvider'
 
 const PHOTOGRAPHER: Record<string, string> = { qinglin: '青麟', xiaqi: '夏七' }
 const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
-const PLACE: Record<string, string> = { outdoor: '外拍', studio: '影棚', comic: '漫展现场' }
 const ROLE: Record<string, string> = { must: '必带', optional: '可选', spare: '备用' }
 const CHECK_STATES: EquipCheck[] = ['none', 'packed', 'on_site', 'missing']
 const CHECK_LABEL: Record<EquipCheck, string> = { none: '未勾选', packed: '已装包', on_site: '已到场', missing: '缺失' }
@@ -45,6 +46,7 @@ export default function OrderDetailScreen() {
   const q = useQuery(`order:${id}`, () => api.orderFull(String(id)), { ttl: 8_000 })
 
   const [draft, setDraft] = useState<Record<string, EquipCheck>>({})
+  const [equipOpen, setEquipOpen] = useState(false)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -68,6 +70,12 @@ export default function OrderDetailScreen() {
   async function saveEquipment() {
     setBusy('equip')
     try {
+      // 真因：后端 CHECK_BODY 要求 items 至少 1 条且 id 必须 26 字符。
+      // 以前没有设备时发 items:[]，后端直接 400「Array must contain at least 1 element(s)」。
+      if (full!.equipment.length === 0) {
+        Alert.alert('还没有计划设备', '先点右上角「编辑清单」把当天要携带的设备加进来，再逐项核对。')
+        return
+      }
       const items = full!.equipment.map((e) => ({
         id: e.id,
         state: draft[e.id] ?? e.check_state,
@@ -208,7 +216,7 @@ export default function OrderDetailScreen() {
         <KV label="时段" value={`${hhmm(order.slotStart)} - ${hhmm(order.slotEnd)}`} />
         <KV label="套系" value={order.packageName} />
         <KV label="类型" value={`${SERVICE[order.serviceType] ?? order.serviceType} · 摄影师 ${PHOTOGRAPHER[order.photographer] ?? order.photographer}`} />
-        <KV label="地点" value={`${PLACE[order.locationType] ?? order.locationType} · ${order.locationDetail}`} />
+        <KV label="地点" value={placeLine(order)} />
         <KV label="人数" value={`${order.guestCount} 人`} />
       </Card>
 
@@ -235,18 +243,25 @@ export default function OrderDetailScreen() {
       <SectionTitle
         title="设备核对"
         action={
-          <Button
-            title={busy === 'equip' ? '保存中…' : '保存核对'}
-            size="md"
-            variant="primary"
-            loading={busy === 'equip'}
-            onPress={saveEquipment}
-          />
+          <View style={{ flexDirection: 'row', gap: s.sm }}>
+            <Button title="编辑清单" size="md" onPress={() => setEquipOpen(true)} />
+            {full.equipment.length ? (
+              <Button
+                title={busy === 'equip' ? '保存中…' : '保存核对'}
+                size="md"
+                variant="primary"
+                loading={busy === 'equip'}
+                onPress={saveEquipment}
+              />
+            ) : null}
+          </View>
         }
       />
       {full.equipment.length === 0 ? (
         <Inset>
-          <Text style={styles.sub}>这个订单没有计划设备。</Text>
+          <Text style={styles.sub}>
+            这个订单还没有计划设备。点右上角「编辑清单」，从设备库多选当天要携带的设备，也可以手写清单外设备。
+          </Text>
         </Inset>
       ) : (
         <Card style={{ gap: s.sm }}>
@@ -278,6 +293,17 @@ export default function OrderDetailScreen() {
           <Hint>点一行循环切换：未勾选 → 已装包 → 已到场 → 缺失。</Hint>
         </Card>
       )}
+
+      <EquipPlanSheet
+        open={equipOpen}
+        full={full}
+        orderId={order.id}
+        onClose={() => setEquipOpen(false)}
+        onSaved={() => {
+          invalidate('order:')
+          void q.reload()
+        }}
+      />
 
       <SectionTitle title={`交付文件（${full.files.length}）`} />
       <Card style={{ gap: s.sm }}>
@@ -389,6 +415,185 @@ export default function OrderDetailScreen() {
   )
 }
 
+/** 订单详情里的「编辑当天携带设备」：从内容库多选 + 自定义 + 角色，覆盖保存到 plan_equipment */
+type EditItem = { key: string; equipmentId?: string; label: string; role: EquipRole }
+
+function EquipPlanSheet({
+  open,
+  full,
+  orderId,
+  onClose,
+  onSaved,
+}: {
+  open: boolean
+  full: OrderFull
+  orderId: string
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [items, setItems] = useState<EditItem[]>([])
+  const [lib, setLib] = useState<ContentEquipment[]>([])
+  const [custom, setCustom] = useState('')
+  const [role, setRole] = useState<EquipRole>('must')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    // 后端 plan_equipment.equipment_id 要求 26 字符（来自内容库真实设备 id）；
+    // 设备库里的 eq-1 是短 id，重存时退回 customLabel（后端按名字建行），否则 400。
+    setItems(
+      full.equipment.map((e) => ({
+        key: e.id,
+        equipmentId: e.equipment_id && e.equipment_id.length === 26 ? e.equipment_id : undefined,
+        label: e.name || e.custom_label || e.equipment_id || '未命名设备',
+        role: e.role,
+      })),
+    )
+    setCustom('')
+    setRole('must')
+    setError(null)
+    api
+      .adminContent()
+      .then((bundle) => setLib(bundle.equipment ?? []))
+      .catch(() => setLib([]))
+  }, [open, full.equipment])
+
+  function addItem(label: string, equipmentId?: string) {
+    const name = label.trim()
+    if (!name) return
+    if (items.some((it) => it.label === name)) {
+      setError(`「${name}」已经在清单里了`)
+      return
+    }
+    setError(null)
+    setItems((prev) => [...prev, { key: `add-${name}-${prev.length}`, equipmentId, label: name, role }])
+    setCustom('')
+  }
+
+  function cycleRole(key: string) {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.key === key
+          ? { ...it, role: it.role === 'must' ? 'optional' : it.role === 'optional' ? 'spare' : 'must' }
+          : it,
+      ),
+    )
+  }
+
+  async function save() {
+    if (items.length === 0) {
+      setError('至少保留一件设备（后端要求 items 至少 1 条）')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      let planId = full.plans.find((p) => p.kind === 'studio_plan')?.id
+      if (!planId) planId = (await api.setOrderPlan(orderId)).id
+      await api.setPlanEquipment(
+        orderId,
+        planId,
+        items.map((it) => ({
+          ...(it.equipmentId ? { equipmentId: it.equipmentId } : { customLabel: it.label }),
+          role: it.role,
+        })),
+      )
+      invalidate('order:')
+      onSaved()
+      onClose()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败，请重试')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const available = lib.filter((eq) => !items.some((it) => it.label === eq.name))
+
+  return (
+    <Sheet
+      open={open}
+      title="编辑当天携带设备"
+      onClose={onClose}
+      footer={
+        <View style={{ flexDirection: 'row', gap: s.md }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Button title="取消" onPress={onClose} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Button
+              title={busy ? '保存中…' : '保存清单'}
+              variant="primary"
+              loading={busy}
+              onPress={() => void save()}
+            />
+          </View>
+        </View>
+      }
+    >
+      <Hint>从设备库多选，或手写清单外设备；保存后回到「设备核对」逐项打勾，桌面端会同步看到。</Hint>
+
+      <Text style={styles.sheetLabel}>当前清单（{items.length}）</Text>
+      {items.length === 0 ? (
+        <Inset>
+          <Text style={styles.sub}>清单为空，先在下面添加。</Text>
+        </Inset>
+      ) : (
+        items.map((it) => (
+          <View key={it.key} style={styles.planRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.equipName}>{it.label}</Text>
+              <Text style={styles.sub}>{it.equipmentId ? '内容库设备' : '自定义设备'}</Text>
+            </View>
+            <Pressable hitSlop={6} onPress={() => cycleRole(it.key)}>
+              <Text style={styles.roleChip}>{ROLE[it.role]}</Text>
+            </Pressable>
+            <Pressable hitSlop={8} onPress={() => setItems((prev) => prev.filter((x) => x.key !== it.key))}>
+              <Icon name="close" size={16} color={c.danger} />
+            </Pressable>
+          </View>
+        ))
+      )}
+
+      <Text style={styles.sheetLabel}>从设备库添加</Text>
+      {available.length === 0 ? (
+        <Text style={styles.sub}>
+          {lib.length ? '设备库里的设备都已加入清单。' : '设备库为空或加载失败，可在下面手动填写。'}
+        </Text>
+      ) : (
+        available.map((eq) => (
+          <Pressable
+            key={eq.id}
+            onPress={() => addItem(eq.name, eq.id.length === 26 ? eq.id : undefined)}
+            style={styles.libRow}
+          >
+            <Icon name="plus" size={16} color={c.primary} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.equipName}>{eq.name}</Text>
+              <Text style={styles.sub}>{[eq.brand, eq.category].filter(Boolean).join(' · ') || '设备库'}</Text>
+            </View>
+            <Text style={styles.addText}>添加</Text>
+          </Pressable>
+        ))
+      )}
+
+      <Text style={styles.sheetLabel}>自定义设备</Text>
+      <Field label="设备名称" value={custom} onChange={setCustom} placeholder="例如：反光板 / 客户的胶卷机" />
+      <View style={styles.rowWrap}>
+        {(['must', 'optional', 'spare'] as const).map((r) => (
+          <Pressable key={r} onPress={() => setRole(r)} style={[styles.roleBtn, role === r && styles.roleBtnOn]}>
+            <Text style={[styles.roleBtnText, role === r && { color: c.white }]}>{ROLE[r]}</Text>
+          </Pressable>
+        ))}
+        <Button title="加入清单" size="md" disabled={!custom.trim()} onPress={() => addItem(custom)} />
+      </View>
+
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </Sheet>
+  )
+}
+
 const ORDER_STAGE_HINT: Record<string, string> = {
   pending_deposit: '等待客户付定金。可点上方按钮确认线下收款。',
   waiting_shoot: '等待拍摄。拍完后点「拍摄完成」，订单进入拷贝阶段。',
@@ -446,4 +651,37 @@ const styles = StyleSheet.create({
   msgCustomer: { backgroundColor: c.bg, alignSelf: 'flex-start', maxWidth: '88%' },
   msgMeta: { fontSize: 10, color: c.muted },
   msgBody: { fontSize: 13, color: c.ink, lineHeight: 19 },
+  sheetLabel: { fontSize: 13, fontWeight: '700', color: c.ink },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s.sm,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.border,
+  },
+  libRow: { flexDirection: 'row', alignItems: 'center', gap: s.sm, paddingVertical: 6 },
+  roleChip: {
+    fontSize: 11,
+    color: c.primary,
+    fontWeight: '700',
+    borderWidth: 1,
+    borderColor: c.primary,
+    borderRadius: r.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    overflow: 'hidden',
+  },
+  addText: { fontSize: 12, color: c.primary, fontWeight: '600' },
+  roleBtn: {
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: r.pill,
+    paddingHorizontal: s.md,
+    paddingVertical: 6,
+    backgroundColor: c.card,
+  },
+  roleBtnOn: { backgroundColor: c.primary, borderColor: c.primary },
+  roleBtnText: { fontSize: 12, color: c.ink2, fontWeight: '600' },
+  errorText: { fontSize: 12, color: c.danger },
 })

@@ -25,6 +25,8 @@ export const EP = {
     orderFile: (id: string, fileId: string) => `/api/admin/orders/${id}/files/${fileId}`,
     orderMessages: (id: string) => `/api/admin/orders/${id}/messages`,
     orderFinalize: (id: string) => `/api/admin/orders/${id}/finalize`,
+    orderPlan: (id: string) => `/api/admin/orders/${id}/plan`,
+    orderPlanEquipment: (id: string) => `/api/admin/orders/${id}/plan/equipment`,
     orderExport: (id: string) => `/api/admin/orders/${id}/export`,
     windows: '/api/admin/windows',
     scheduleDay: '/api/admin/schedule-day',

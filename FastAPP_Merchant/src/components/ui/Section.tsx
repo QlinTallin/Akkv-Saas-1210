@@ -72,10 +72,12 @@ export function MissingApi({ detail }: { detail?: string }) {
 export function Kpi({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
     <View style={styles.kpi}>
-      <Text style={[styles.kpiValue, tone ? { color: tone } : null]} numberOfLines={1}>
+      <Text style={[styles.kpiValue, tone ? { color: tone } : null]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
-      <Text style={styles.kpiLabel}>{label}</Text>
+      <Text style={styles.kpiLabel} numberOfLines={1}>
+        {label}
+      </Text>
     </View>
   )
 }
@@ -172,6 +174,7 @@ const styles = StyleSheet.create({
   missingText: { flex: 1, fontSize: 12, color: c.warning, lineHeight: 18 },
   kpi: {
     flex: 1,
+    minWidth: 0,
     borderRadius: r.lg,
     backgroundColor: c.card,
     borderWidth: StyleSheet.hairlineWidth,

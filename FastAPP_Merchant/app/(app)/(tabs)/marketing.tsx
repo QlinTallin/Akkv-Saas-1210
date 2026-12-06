@@ -17,7 +17,7 @@ import { Sheet } from '@/components/ui/Sheet'
 import { Empty, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { invalidate, useMutation, useQuery } from '@/hooks/useQuery'
-import { yuan } from '@/lib/format'
+import { yuan, yuanPlain } from '@/lib/format'
 import { c, r, s } from '@/theme/tokens'
 import { useAccent } from '@/theme/ThemeProvider'
 
@@ -118,6 +118,7 @@ function CouponsTab({
 }) {
   const [codesFor, setCodesFor] = useState<AdminCoupon | null>(null)
   const [grantFor, setGrantFor] = useState<AdminCoupon | null>(null)
+  const [redeemFor, setRedeemFor] = useState<AdminCoupon | null>(null)
 
   const toggle = useMutation(
     (cp: AdminCoupon) => api.updateCoupon(cp.id, { active: !cp.active }),
@@ -178,6 +179,7 @@ function CouponsTab({
               />
               <Button title="生成券码" size="md" onPress={() => setCodesFor(cp)} />
               <Button title="发放给客户" size="md" onPress={() => setGrantFor(cp)} />
+              <Button title="核销券码" size="md" onPress={() => setRedeemFor(cp)} />
               <Button
                 title="删除"
                 variant="danger"
@@ -197,6 +199,7 @@ function CouponsTab({
 
       <CodesSheet cp={codesFor} onClose={() => setCodesFor(null)} onDone={onChanged} />
       <GrantSheet cp={grantFor} onClose={() => setGrantFor(null)} onDone={onChanged} />
+      <RedeemSheet cp={redeemFor} onClose={() => setRedeemFor(null)} onDone={onChanged} />
     </View>
   )
 }
@@ -285,6 +288,75 @@ function GrantSheet({ cp, onClose, onDone }: { cp: AdminCoupon | null; onClose: 
   )
 }
 
+/** 核销：客户出示券码 → 输进来 → POST /api/coupons/redeem（与发行/生成码同在一张券下，不再分散到独立页） */
+function RedeemSheet({ cp, onClose, onDone }: { cp: AdminCoupon | null; onClose: () => void; onDone: () => void }) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [okCode, setOkCode] = useState<string | null>(null)
+
+  useEffect(() => {
+    setCode('')
+    setError(null)
+    setOkCode(null)
+  }, [cp])
+
+  async function submit() {
+    const normalized = code.trim().toUpperCase()
+    if (normalized.length < 4) {
+      setError('请输入客户出示的券码（至少 4 位）')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await api.redeemCoupon(normalized)
+      setOkCode(normalized)
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '核销失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Sheet
+      open={!!cp}
+      title={`核销券码${cp ? ` · ${cp.name}` : ''}`}
+      onClose={onClose}
+      footer={
+        <Button
+          title={okCode ? '再核销一张' : '确认核销'}
+          variant="primary"
+          size="lg"
+          block
+          loading={busy}
+          onPress={() => (okCode ? setOkCode(null) : void submit())}
+        />
+      }
+    >
+      {okCode ? (
+        <Inset>
+          <Text style={styles.mono}>券码 {okCode} 核销成功</Text>
+          <Text style={styles.cardSub}>已登记到当前账号；客户下单时会自动抵扣，已用数量随之更新。</Text>
+        </Inset>
+      ) : (
+        <>
+          <Field
+            label="券码"
+            value={code}
+            onChange={setCode}
+            placeholder="例如 QZP-XXXX-XXXX"
+            hint="客户在小程序券包里出示的码，大小写不敏感"
+          />
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </>
+      )}
+    </Sheet>
+  )
+}
+
 /* ---------------- 例图精选 ---------------- */
 
 function SamplesTab({
@@ -355,11 +427,34 @@ function SamplesTab({
 
 function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManage: boolean; onChanged: () => void }) {
   const [editing, setEditing] = useState<ComicCon | 'new' | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
   const remove = useMutation((cc: ComicCon) => api.deleteComicCon(cc.id), {
     invalidates: 'admin:content',
     onSuccess: onChanged,
     onError: (m) => Alert.alert('删除失败', m),
   })
+
+  /** 卡片上直接换宣传图：选图 → 上传 → PATCH coverUrl（不用先进编辑弹层） */
+  async function uploadCover(cc: ComicCon) {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (!perm.granted) {
+      Alert.alert('没有相册权限', '去系统设置里允许相册访问')
+      return
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 })
+    if (res.canceled || !res.assets[0]) return
+    setUploading(cc.id)
+    try {
+      const url = await api.upload(res.assets[0].uri)
+      await api.updateComicCon(cc.id, { coverUrl: url })
+      invalidate('admin:content')
+      onChanged()
+    } catch (e) {
+      Alert.alert('上传失败', e instanceof Error ? e.message : '请重试')
+    } finally {
+      setUploading(null)
+    }
+  }
 
   return (
     <View style={{ gap: s.md }}>
@@ -386,6 +481,12 @@ function ComicTab({ items, canManage, onChanged }: { items: ComicCon[]; canManag
             )}
             {canManage ? (
               <View style={styles.rowWrap}>
+                <Button
+                  title={uploading === cc.id ? '上传中…' : '上传宣传图'}
+                  size="md"
+                  loading={uploading === cc.id}
+                  onPress={() => void uploadCover(cc)}
+                />
                 <Button title="编辑" size="md" onPress={() => setEditing(cc)} />
                 <Button
                   title="删除"
@@ -530,11 +631,9 @@ function PricesTab({ packages, onChanged }: { packages: ContentPackage[]; onChan
               <Badge tone="muted" label={String(p.kind ?? '')} />
             </View>
             <Text style={styles.cardSub}>
-              基准价 {yuan(p.price)}
+              基准价（青麟）{yuan(p.price)}
               {' · '}
-              青麟价 {yuan(p.price_xiaqi ?? p.price)}
-              {' · '}
-              夏七价 {yuan(p.price)}
+              夏七价 {yuan(p.price_xiaqi ?? p.price)}
             </Text>
             {p.description ? <Text style={styles.cardSub}>{p.description}</Text> : null}
             <Pressable onPress={() => setEditing(p)}>
@@ -562,21 +661,26 @@ function PackageSheet({ item, onClose, onDone }: { item: ContentPackage | null; 
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    setPrice(item ? String(item.price) : '')
-    setPriceXiaqi(item?.price_xiaqi != null ? String(item.price_xiaqi) : '')
+    // 后端 price 单位是「分」，界面一律按「元」输入/回显
+    setPrice(item ? yuanPlain(item.price) : '')
+    setPriceXiaqi(item?.price_xiaqi != null ? yuanPlain(item.price_xiaqi) : '')
     setError(null)
   }, [item])
 
   async function submit() {
     if (!item) return
     const p = Number(price)
-    if (!Number.isFinite(p) || p < 0) return setError('基准价请填数字（分）')
+    if (!price.trim() || !Number.isFinite(p) || p < 0) return setError('基准价请按元填写，例如 238')
+    const xiaqi = priceXiaqi.trim() ? Number(priceXiaqi) : null
+    if (xiaqi != null && (!Number.isFinite(xiaqi) || xiaqi < 0)) return setError('夏七价请按元填写，例如 178')
     setBusy(true)
     setError(null)
     try {
+      // 真因：后端 PACKAGE_PATCH 只认 camelCase（priceXiaqi），以前传 price_xiaqi 被 zod strip 掉，
+      // 于是「价格改了没反应」。这里同时把元换算成分。
       await api.updatePackage(item.id, {
-        price: p,
-        price_xiaqi: priceXiaqi.trim() ? Number(priceXiaqi) : null,
+        price: Math.round(p * 100),
+        priceXiaqi: xiaqi == null ? null : Math.round(xiaqi * 100),
       })
       onDone()
     } catch (e) {
@@ -594,15 +698,21 @@ function PackageSheet({ item, onClose, onDone }: { item: ContentPackage | null; 
       footer={<Button title="保存" variant="primary" size="lg" block loading={busy} onPress={submit} />}
     >
       <View style={{ gap: s.sm }}>
-        <Field label="基准价格（分）" value={price} onChange={setPrice} keyboardType="number-pad" required />
         <Field
-          label="青麟专属价（分）"
+          label="基准价格（元）"
+          value={price}
+          onChange={setPrice}
+          keyboardType="numeric"
+          required
+          hint="青麟使用基准价；按元录入，保存时自动换算成分"
+        />
+        <Field
+          label="夏七专属价（元）"
           value={priceXiaqi}
           onChange={setPriceXiaqi}
-          keyboardType="number-pad"
+          keyboardType="numeric"
           hint="留空表示与基准价一致"
         />
-        <Text style={styles.cardSub}>夏七专属价沿用基准价（后端未提供单独字段）。</Text>
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
     </Sheet>

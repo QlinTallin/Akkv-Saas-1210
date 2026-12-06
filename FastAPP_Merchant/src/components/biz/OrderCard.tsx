@@ -5,12 +5,12 @@ import { Card } from '@/components/ui/Card'
 import type { Order } from '@/api/types'
 import { statusMeta } from '@/lib/order-status'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
+import { placeLine } from '@/lib/location'
 import { useAccent } from '@/theme/ThemeProvider'
 import type { Accent } from '@/theme/accent'
 import { c, s } from '@/theme/tokens'
 
 const SERVICE: Record<string, string> = { zhengpian: '正片', changzhao: '场照' }
-const PLACE: Record<string, string> = { outdoor: '外拍', studio: '影棚', comic: '漫展现场' }
 
 export function OrderCard({
   order,
@@ -43,7 +43,7 @@ export function OrderCard({
           {order.photographer === 'qinglin' ? '青麟' : '夏七'} · {SERVICE[order.serviceType] ?? ''}
         </Text>
         <Text style={styles.lineDim} numberOfLines={1}>
-          {PLACE[order.locationType] ?? ''} · {order.locationDetail}
+          {placeLine(order)}
         </Text>
 
         {showContact ? (

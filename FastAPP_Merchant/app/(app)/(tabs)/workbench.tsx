@@ -8,11 +8,12 @@ import { OrderActions } from '@/components/biz/OrderActions'
 import { OrderCard } from '@/components/biz/OrderCard'
 import { Button } from '@/components/ui/Button'
 import { Card, Inset } from '@/components/ui/Card'
-import { Icon, type IconName } from '@/components/ui/Icon'
+import { Icon } from '@/components/ui/Icon'
 import { PageHeader, SectionTitle, Hint, Kpi } from '@/components/ui/Section'
 import { Empty, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { useQuery } from '@/hooks/useQuery'
+import { placeLine } from '@/lib/location'
 import { dateLabel, hhmm, todayStr, yuan } from '@/lib/format'
 import { statusMeta } from '@/lib/order-status'
 import { c, r, s } from '@/theme/tokens'
@@ -75,13 +76,6 @@ export default function WorkbenchScreen() {
           <Kpi label="今日已收" value={yuan(paidToday)} tone={c.success} />
         </View>
       </Card>
-
-      <View style={styles.quickRow}>
-        <Quick icon="camera" label="券码核销" onPress={() => router.push('/(app)/coupons')} />
-        <Quick icon="star" label="客片精选" onPress={() => router.push('/(app)/samples')} />
-        <Quick icon="hard-drive" label="我的设备" onPress={() => router.push('/(app)/profile/equipment')} />
-        <Quick icon="megaphone" label="营销管理" onPress={() => router.push('/(app)/(tabs)/marketing')} />
-      </View>
 
       <SectionTitle title="现场拍摄" action={<Text style={styles.sectionHint}>实时正计时 · 拍完直接推进阶段</Text>} />
 
@@ -162,7 +156,7 @@ function ShootingCard({ order, now, onOpen }: { order: Order; now: number; onOpe
             {order.contactName} · {order.packageName}
           </Text>
           <Text style={styles.shootSub}>
-            {hhmm(order.slotStart)}-{hhmm(order.slotEnd)} · {order.locationDetail}
+            {hhmm(order.slotStart)}-{hhmm(order.slotEnd)} · {placeLine(order)}
           </Text>
         </View>
         <Pressable onPress={onOpen} hitSlop={8}>
@@ -182,46 +176,17 @@ function ShootingCard({ order, now, onOpen }: { order: Order; now: number; onOpe
         </View>
       </Inset>
 
-      <View style={{ flexDirection: 'row', gap: s.sm }}>
-        <View style={{ flex: 1 }}>
-          <Button title="设备整理清单" icon="hard-drive" onPress={onOpen} />
-        </View>
-      </View>
+      <Button title="设备整理清单" icon="hard-drive" block onPress={onOpen} />
 
       <OrderActions order={order} onDone={onOpen} />
     </Card>
   )
 }
 
-function Quick({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
-  const a = useAccent()
-  return (
-    <Pressable onPress={onPress} style={styles.quick}>
-      <View style={[styles.quickIcon, { backgroundColor: a.primarySoft }]}>
-        <Icon name={icon} size={20} color={a.primary} />
-      </View>
-      <Text style={styles.quickLabel}>{label}</Text>
-    </Pressable>
-  )
-}
-
 const styles = StyleSheet.create({
   hello: { fontSize: 20, fontWeight: '700', color: c.ink },
   helloSub: { fontSize: 12, color: c.muted },
-  kpiRow: { flexDirection: 'row', gap: s.sm },
-  quickRow: { flexDirection: 'row', gap: s.sm },
-  quick: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: s.md,
-    borderRadius: r.lg,
-    backgroundColor: c.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
-  quickIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  quickLabel: { fontSize: 11, color: c.ink2, fontWeight: '600' },
+  kpiRow: { flexDirection: 'row', gap: s.sm, alignItems: 'stretch' },
   sectionHint: { fontSize: 11, color: c.muted },
   hint: { fontSize: 12, color: c.muted },
   shootTop: { flexDirection: 'row', alignItems: 'center', gap: s.sm },

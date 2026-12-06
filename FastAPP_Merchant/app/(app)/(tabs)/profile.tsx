@@ -84,7 +84,7 @@ export default function ProfileScreen() {
 
       <SectionTitle title="业务入口" />
       <Card style={styles.menuCard}>
-        <InfoRow icon="camera" label="券码核销" hint="客户出示券码，一次核销" onPress={() => router.push('/(app)/coupons')} />
+        <InfoRow icon="ticket" label="优惠券" hint="发券 / 生成券码 / 核销都在营销管理" onPress={() => router.push('/(app)/(tabs)/marketing')} />
         <InfoRow icon="photos" label="客片精选" hint="上传、置顶与删除客片" onPress={() => router.push('/(app)/samples')} />
         <InfoRow icon="upload" label="订单交付" hint="试修图、成片与交付链接" onPress={() => router.push('/(app)/delivery')} />
       </Card>
