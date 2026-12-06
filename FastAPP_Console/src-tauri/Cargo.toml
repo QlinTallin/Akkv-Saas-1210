@@ -1,6 +1,6 @@
 [package]
 name = "qtna-workbench"
-version = "0.6.10"
+version = "0.7.0"
 description = "QTNA 工作台"
 edition = "2021"
 
