@@ -14,6 +14,7 @@ import { Hint, SectionTitle } from '@/components/ui/Section'
 import { ErrorView, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { invalidate, useQuery } from '@/hooks/useQuery'
+import { uploadErrorText } from '@/lib/errors'
 import { statusMeta } from '@/lib/order-status'
 import { c, s } from '@/theme/tokens'
 
@@ -58,7 +59,9 @@ export default function DeliveryDetailScreen() {
       invalidate('order:')
       await q.reload()
     } catch (e) {
-      Alert.alert('上传失败', e instanceof Error ? e.message : '请重试')
+      // 交付上传失败：把后端的 UPLOAD_TOO_LARGE / BAD_FILE_TYPE 之类 code 显示出来，
+      // 不再只有一句笼统的「上传失败」
+      Alert.alert('上传失败', uploadErrorText(e))
     } finally {
       setBusy(null)
     }

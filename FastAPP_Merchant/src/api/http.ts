@@ -100,15 +100,33 @@ export async function uploadImage(uri: string): Promise<string> {
   } as unknown as Blob)
 
   const token = await getToken()
-  const res = await fetch(getApiBase() + '/api/upload', {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}`, [CLIENT_HEADER]: CLIENT_VALUE } : { [CLIENT_HEADER]: CLIENT_VALUE },
-    body: form,
-  })
-  const body = safeJson(await res.text())
-  if (!res.ok) {
-    const message = (body as { message?: string } | null)?.message ?? '上传失败'
-    throw new ApiError(res.status, message, 'UPLOAD_FAILED')
+  let res: Response
+  try {
+    res = await fetch(getApiBase() + '/api/upload', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}`, [CLIENT_HEADER]: CLIENT_VALUE } : { [CLIENT_HEADER]: CLIENT_VALUE },
+      body: form,
+    })
+  } catch {
+    throw new ApiError(
+      0,
+      `上传时连不上后端（${getApiBase()}）。检查手机和服务器是否在同一网络、防火墙是否放行。`,
+      'NETWORK',
+    )
   }
-  return (body as { data: string }).data
+  const text = await res.text()
+  const body = text ? safeJson(text) : null
+  if (!res.ok) {
+    // 以前这里把后端 code 丢了、固定塞 UPLOAD_FAILED，上传页只能 toast 一句通用文案。
+    // 现在原样保留后端 code（UPLOAD_TOO_LARGE / BAD_FILE_TYPE / NO_FILE / BAD_FILE_CONTENT…），
+    // 由 lib/errors.ts 的 uploadErrorText 拼成「原因（CODE）」给用户和日志看。
+    const message =
+      (body as { message?: string } | null)?.message ?? `上传失败（HTTP ${res.status}）`
+    const code =
+      (body as { code?: string } | null)?.code ?? (res.status === 413 ? 'UPLOAD_TOO_LARGE' : 'UPLOAD_FAILED')
+    throw new ApiError(res.status, message, code)
+  }
+  const url = (body as { data?: string } | null)?.data
+  if (!url) throw new ApiError(res.status, '上传成功但后端没返回文件地址', 'BAD_RESPONSE')
+  return url
 }

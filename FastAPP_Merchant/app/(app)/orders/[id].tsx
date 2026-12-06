@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { api } from '@/api'
+import { ApiError } from '@/api/http'
 import type { ContentEquipment, EquipCheck, EquipRole, Order, OrderFile, OrderFull } from '@/api/types'
 import { OrderActions } from '@/components/biz/OrderActions'
 import { StageBar } from '@/components/biz/StageBar'
@@ -16,6 +17,7 @@ import { Sheet } from '@/components/ui/Sheet'
 import { ErrorView, Loading } from '@/components/ui/States'
 import { Screen } from '@/components/ui/Screen'
 import { invalidate, useQuery } from '@/hooks/useQuery'
+import { apiErrorText, uploadErrorText } from '@/lib/errors'
 import { dateLabel, hhmm, yuan } from '@/lib/format'
 import { placeLine } from '@/lib/location'
 import { deadlineMeta, fmtMd, fmtWhen, isYmd, overdueDays } from '@/lib/deadline'
@@ -174,7 +176,8 @@ export default function OrderDetailScreen() {
       invalidate('order:')
       await q.reload()
     } catch (e) {
-      Alert.alert('上传失败', e instanceof Error ? e.message : '请重试')
+      // 上传失败要说清是哪种：文件太大 / 格式不收 / 网络不通（后端 code 见 lib/errors.ts）
+      Alert.alert('上传失败', uploadErrorText(e))
     } finally {
       setBusy(null)
     }
@@ -295,7 +298,7 @@ export default function OrderDetailScreen() {
           <ShootTimerCard
             order={order}
             markShotAt={markShotAt}
-            onStarted={() => {
+            onChanged={() => {
               invalidate('orders')
               invalidate('order:')
               void q.reload()
@@ -554,18 +557,23 @@ const PHOTO_DONE = new Set(['copying', 'copied', 'selecting', 'retouch_review', 
 /**
  * 「拍摄计时」卡（2026-12-06 从工作台挪到订单详情）：
  * - 未打卡（startedAt 为空）：显示「未到场」+ 打卡按钮（action=start_shoot，后端写 started_at）
- * - 已打卡：每秒刷新「已拍摄 01:12:34」，下面小字「到场 10:42」
- * - 拷卡完成（copying / copied）后显示最终时长：startedAt → copiedAt，没有 copiedAt 时退回 mark_shot 日志时间
+ * - 已打卡、没结束：每秒刷新「已拍摄 01:12:34」，按钮变「结束拍摄」（action=end_shoot）
+ * - 已结束（shootEndedAt 有值）：停表，显示「拍摄 48 分钟」+ 小字「不含路程」；
+ *   分钟数优先用后端 shootMinutes（结束那一刻按净时长收口），老数据才用起止时间差算
+ * - 拷卡完成（copying/copied…）后还没 end_shoot 的老订单：仍按 startedAt → copiedAt 收口显示最终时长
+ *
+ * 为什么要有「结束拍摄」：摄影师从到场到收工中间可能有换场地、吃饭、开车的路程时间，
+ * 那些不该算进拍摄时长。拷卡（mark_shot）往往在回工作室之后才点，所以不能等拷卡才停表。
  * 计时对摄影师和店长都显示，不做角色判断；工作台那侧不再展示计时，避免两处不一致。
  */
 function ShootTimerCard({
   order,
   markShotAt,
-  onStarted,
+  onChanged,
 }: {
   order: Order
   markShotAt?: string
-  onStarted: () => void
+  onChanged: () => void
 }) {
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
@@ -574,24 +582,30 @@ function ShootTimerCard({
   const startedMs = startedIso ? Date.parse(startedIso) : NaN
   const started = Number.isFinite(startedMs)
 
+  // 结束拍摄：后端写 shoot_ended_at（+ shoot_minutes），此后不再计时
+  const endedIso = order.shootEndedAt
+  const endedMs = endedIso ? Date.parse(endedIso) : NaN
+  const ended = Number.isFinite(endedMs)
+
   // 拍完之后的所有阶段时长都应固定，不再每秒跳动：
   // 拷卡中就有 mark_shot 时间（后端 mark_shot 不写时间戳，只能取日志），拷卡完成后后端写 copied_at。
   const finished = PHOTO_DONE.has(order.status)
-  const endIso = order.copiedAt ?? (finished ? markShotAt : undefined)
+  const stopped = ended || finished
+  const endIso = endedIso ?? order.copiedAt ?? (finished ? markShotAt : undefined)
   const endMs = endIso ? Date.parse(endIso) : NaN
   const endValid = Number.isFinite(endMs) && endMs >= startedMs
 
   useEffect(() => {
-    if (!started || finished) return
+    if (!started || stopped) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [started, finished])
+  }, [started, stopped])
 
   async function checkIn() {
     setBusy(true)
     try {
       await api.orderAction(order.id, 'start_shoot')
-      onStarted()
+      onChanged()
     } catch (e) {
       Alert.alert('打卡没成功', e instanceof Error ? e.message : '请重试')
     } finally {
@@ -606,14 +620,65 @@ function ShootTimerCard({
     ])
   }
 
-  const elapsed = started ? Math.max(0, (finished && endValid ? endMs : now) - startedMs) : 0
-  const tone = finished ? 'success' : started ? 'primary' : 'warning'
+  /** 结束拍摄：三种失败各有各的说法，别一律「请重试」 */
+  async function endShoot() {
+    setBusy(true)
+    try {
+      await api.orderAction(order.id, 'end_shoot')
+      onChanged()
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 409 && e.code === 'NOT_STARTED') {
+          Alert.alert('还没开始拍摄', '这次拍摄还没打卡。先点「我已到场，开始计时」，再来结束拍摄。')
+          return
+        }
+        if (e.status === 409 && e.code === 'ALREADY_ENDED') {
+          Alert.alert('已经结束过了', '这次拍摄已经收口，刷新一下就能看到最终时长。')
+          return
+        }
+        // 后端还没上线这个动作时：未知 action 是 ZodError → 400 BAD_REQUEST；
+        // 整个路由不认识就是 404。两种都只提示、不崩，先按 iOS 老流程推进。
+        const unknownAction =
+          e.status === 404 || (e.status === 400 && (e.code === 'BAD_REQUEST' || /action/i.test(e.message)))
+        if (unknownAction) {
+          Alert.alert(
+            '后端待更新',
+            '后端还没上线「结束拍摄」这个动作，先按 iOS 流程推进：点下面的「拍摄完成」进入拷贝，时长会按拷卡时间收口。',
+          )
+          return
+        }
+      }
+      Alert.alert('结束拍摄失败', apiErrorText(e, '请重试'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function confirmEndShoot() {
+    Alert.alert(ACTION.end_shoot.label, ACTION.end_shoot.confirm, [
+      { text: '再拍一会', style: 'cancel' },
+      { text: '结束拍摄', onPress: () => void endShoot() },
+    ])
+  }
+
+  const elapsed = started ? Math.max(0, (stopped && endValid ? endMs : now) - startedMs) : 0
+  // 结束态的净拍摄分钟数：优先后端算好的值（扣除路程），没有就按起止时间取整
+  const netMinutes = ended
+    ? typeof order.shootMinutes === 'number'
+      ? order.shootMinutes
+      : endValid
+        ? Math.max(0, Math.round((endMs - startedMs) / 60000))
+        : 0
+    : 0
+  const tone = stopped ? 'success' : started ? 'primary' : 'warning'
 
   return (
     <Card style={styles.timerCard}>
       <View style={styles.timerTop}>
         <View style={{ flex: 1, gap: 2 }}>
-          {started ? (
+          {ended ? (
+            <Text style={styles.timerValue}>拍摄 {netMinutes} 分钟</Text>
+          ) : started ? (
             <Text style={styles.timerValue}>
               {finished && endValid ? '最终时长 ' : '已拍摄 '}
               {formatElapsed(elapsed)}
@@ -622,18 +687,20 @@ function ShootTimerCard({
             <Text style={styles.timerIdle}>未到场</Text>
           )}
           <Text style={styles.sub}>
-            {started
-              ? `到场 ${clockOf(startedIso ?? '')}${
-                  endValid
-                    ? ` · 结束 ${clockOf(endIso ?? '')}`
-                    : finished
-                      ? ' · 结束时间未记录'
-                      : ''
-                }`
-              : '到现场后点下面的按钮打卡，客户也能看到到场时间'}
+            {ended
+              ? `不含路程${endValid ? ` · 到场 ${clockOf(startedIso ?? '')} · 结束 ${clockOf(endIso ?? '')}` : ''}`
+              : started
+                ? `到场 ${clockOf(startedIso ?? '')}${
+                    endValid
+                      ? ` · 结束 ${clockOf(endIso ?? '')}`
+                      : finished
+                        ? ' · 结束时间未记录'
+                        : ''
+                  }`
+                : '到现场后点下面的按钮打卡，客户也能看到到场时间'}
           </Text>
         </View>
-        <Badge tone={tone} label={finished ? '已结束' : started ? '计时中' : '未到场'} />
+        <Badge tone={tone} label={stopped ? '已结束' : started ? '计时中' : '未到场'} />
       </View>
       {!started ? (
         <Button
@@ -645,7 +712,17 @@ function ShootTimerCard({
           loading={busy}
           onPress={confirmCheckIn}
         />
-      ) : null}
+      ) : stopped ? null : (
+        <Button
+          title={ACTION.end_shoot.label}
+          icon="check"
+          variant="default"
+          size="lg"
+          block
+          loading={busy}
+          onPress={confirmEndShoot}
+        />
+      )}
     </Card>
   )
 }

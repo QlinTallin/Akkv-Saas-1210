@@ -35,6 +35,10 @@ export interface Order {
   startedAt?: string
   /** 拷卡完成时间（action=copy_done 时后端写入；没拷卡就没有这个字段，订单详情用它算最终拍摄时长） */
   copiedAt?: string
+  /** 结束拍摄时间（action=end_shoot 时后端写入；结束态不再计时，路程时间不计入） */
+  shootEndedAt?: string
+  /** 后端算好的净拍摄分钟数（end_shoot 时收口，已经扣掉路程；老订单可能没有） */
+  shootMinutes?: number
   /** 交期：选图截止 / 交付截止（下单时按「套餐值 ?? 工作室默认」自动算） */
   selectDeadline?: string | null
   deliverDeadline?: string | null

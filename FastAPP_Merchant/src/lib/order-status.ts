@@ -22,6 +22,7 @@ export type OrderStatus =
 
 export type MerchantAction =
   | 'start_shoot'
+  | 'end_shoot'
   | 'mark_shot'
   | 'copy_done'
   | 'open_select'
@@ -97,6 +98,14 @@ export const ACTION: Record<MerchantAction, ActionMeta> = {
     tone: 'primary',
     confirm: '确认已经到现场？打卡后开始计时，客户也能看到到场时间。',
   },
+  // 结束拍摄（2026-12-06）：只收口「净拍摄时长」，不推进订单状态。
+  // 摄影师在路上、收工后开车的时间都要扣掉，所以结束的那一刻就该收口，
+  // 不能等 mark_shot（拍摄完成 → 待拷贝）才停表。结束态详情页显示「拍摄 N 分钟 · 不含路程」。
+  end_shoot: {
+    label: '结束拍摄',
+    tone: 'default',
+    confirm: '结束后不再计时，路程时间不计入。',
+  },
   mark_shot: { label: '拍摄完成，进入拷贝', tone: 'primary' },
   copy_done: { label: '绑定文件夹，标记拷贝完成', tone: 'primary' },
   open_select: {
@@ -125,6 +134,8 @@ export const ACTION: Record<MerchantAction, ActionMeta> = {
  *   两态在手机上会变成"没有按钮可点"的死路，只能回桌面端。
  * - `waiting_shoot` 不再放 confirm_offline_payment：此时定金已收，再确认一次
  *   后端会报 SAME_STATUS（已付定金 → 已付定金）。
+ * - `end_shoot`（结束拍摄）故意不在这里的按钮列表里：它属于计时卡自己的动作，
+ *   由订单详情 ShootTimerCard 按 startedAt/shootEndedAt 决定显不显示，避免两个按钮重复。
  */
 export function actionsFor(status: OrderStatus, paidAmount = 0, totalAmount = 0): MerchantAction[] {
   switch (status) {

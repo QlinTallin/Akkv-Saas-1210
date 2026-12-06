@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { Button } from '@/components/ui/Button'
 import { Sheet } from '@/components/ui/Sheet'
 import { api } from '@/api'
+import { uploadErrorText } from '@/lib/errors'
 import { c, r, s } from '@/theme/tokens'
 
 interface Props {
@@ -41,7 +42,8 @@ export function RetouchSheet({ open, onClose, onSubmit }: Props) {
       }
       setUrls((prev) => [...prev, ...uploaded])
     } catch (e) {
-      setError(e instanceof Error ? e.message : '上传失败')
+      // 试修图上传失败：显示后端 code + message（UPLOAD_TOO_LARGE / BAD_FILE_TYPE…）
+      setError(uploadErrorText(e))
     } finally {
       setUploading(false)
     }
