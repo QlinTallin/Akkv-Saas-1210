@@ -56,7 +56,7 @@ export default function EquipmentScreen() {
     <Screen onRefresh={q.reload} refreshing={q.loading}>
       <PageHeader
         icon="hard-drive"
-        title="我的设备"
+        title="设备与资产"
         subtitle={q.data ? `设备库 ${q.data.equipment.length} 件` : '设备库'}
         right={<Button title="新增" icon="plus" variant="primary" onPress={() => setAdding(true)} />}
       />

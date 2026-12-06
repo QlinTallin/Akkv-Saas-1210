@@ -89,7 +89,8 @@ export default function ProfileScreen() {
 
       <SectionTitle title="账号与资料" />
       <Card style={styles.menuCard}>
-        <InfoRow icon="hard-drive" label="我的设备" hint="公共设备库与我的器材" onPress={() => router.push('/(app)/profile/equipment')} />
+        {/* 设备库入口：工作台第三格已换成「当日订单」，设备统一从「我的 › 设备与资产」进 */}
+        <InfoRow icon="hard-drive" label="设备与资产" hint="公共设备库与我的器材" onPress={() => router.push('/(app)/profile/equipment')} />
         <InfoRow icon="key" label="账号安全" hint="修改用户名 / 修改密码" onPress={() => router.push('/(app)/profile/security')} />
         <InfoRow
           icon="mail"

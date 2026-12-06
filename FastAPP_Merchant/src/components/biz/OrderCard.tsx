@@ -23,12 +23,18 @@ import { c, s } from '@/theme/tokens'
 export function OrderCard({
   order,
   nameTail,
+  marker,
   onPress,
   showContact,
 }: {
   order: Order
   /** 同名客户时由列表统一算好的「· 3797」后缀，没有就传 undefined */
   nameTail?: string
+  /**
+   * 「今天」视图的作业标记，显示在卡片右上角：
+   * shoot = 今天要拍，deliver = 今天要交付。null/undefined 不显示。
+   */
+  marker?: 'shoot' | 'deliver' | null
   onPress?: () => void
   showContact?: boolean
 }) {
@@ -42,7 +48,12 @@ export function OrderCard({
       <Card style={styles.card}>
         <View style={styles.top}>
           <Text style={styles.no}>{order.orderNo}</Text>
-          <Badge tone={meta.tone} label={meta.label} />
+          <View style={styles.badges}>
+            {marker ? (
+              <Badge tone={marker === 'shoot' ? 'warning' : 'primary'} label={marker === 'shoot' ? '要拍' : '要交付'} />
+            ) : null}
+            <Badge tone={meta.tone} label={meta.label} />
+          </View>
         </View>
 
         <View style={styles.titleRow}>
@@ -90,7 +101,8 @@ export function nameTails(orders: Array<Pick<Order, 'id' | 'contactName' | 'cont
 const makeStyles = (a: Accent) =>
   StyleSheet.create({
     card: { gap: 6 },
-    top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: s.sm },
+    badges: { flexDirection: 'row', alignItems: 'center', gap: s.xs },
     no: { fontSize: 11, color: c.muted, letterSpacing: 0.4 },
     titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: s.sm },
     customer: { fontSize: 16, fontWeight: '700', color: c.ink, flexShrink: 1 },
