@@ -1,6 +1,6 @@
 import Taro from '@tarojs/taro'
 import { STORAGE_KEYS } from '@/shared/constants'
-import { ApiError, toApiError } from './errors'
+import { ApiError } from './errors'
 import { mockRequest } from './mock'
 
 /**
@@ -106,7 +106,7 @@ export async function request<T>(method: HttpMethod, path: string, options: Requ
   throw new ApiError(message, statusCode, code)
 }
 
-/** 上传文件（客片/试修图），返回可访问 URL */
+/** 上传文件（客片/参考图），返回可访问 URL */
 export async function uploadFile(filePath: string, field = 'file'): Promise<string> {
   if (USE_MOCK) {
     // mock 模式直接用本地临时路径，方便在没有后端时跑通交互
@@ -119,11 +119,28 @@ export async function uploadFile(filePath: string, field = 'file'): Promise<stri
     name: field,
     header: token ? { Authorization: `Bearer ${token}` } : {},
   })
-  try {
-    const body = JSON.parse(res.data) as Envelope<{ url: string }> & { message?: string }
-    if (!body.data?.url) throw new Error(body.message ?? '上传失败')
-    return body.data.url
-  } catch (e) {
-    throw toApiError(e)
+  const body = (() => {
+    try {
+      return JSON.parse(res.data) as (Partial<Envelope<{ url: string } | string>> & { message?: string }) | null
+    } catch {
+      return null
+    }
+  })()
+
+  if (res.statusCode >= 200 && res.statusCode < 300) {
+    // 后端历史实现返回 { data: "https://..." }（字符串），也有版本包成 { data: { url } }，
+    // 两种都认，避免"上传成功却提示上传失败"。
+    const data = body?.data
+    const url = typeof data === 'string' ? data : data?.url
+    if (!url) throw new ApiError(body?.message ?? '上传失败', res.statusCode, 'UPLOAD_FAILED')
+    return url
   }
+
+  const message = body?.message ?? `上传失败（${res.statusCode}）`
+  if (res.statusCode === 401) {
+    clearToken()
+    Taro.eventCenter.trigger('auth:expired')
+    throw new ApiError('登录已过期，请重新登录', 401, 'UNAUTHORIZED')
+  }
+  throw new ApiError(message, res.statusCode, 'UPLOAD_FAILED')
 }

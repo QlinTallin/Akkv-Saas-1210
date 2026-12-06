@@ -5,7 +5,10 @@ import type {
   CreateOrderInput,
   DayDetail,
   Order,
+  OrderFile,
   OrderMessage,
+  OrderReference,
+  OrderSelection,
   OrderStatus,
   PayParams,
   Photo,
@@ -77,6 +80,28 @@ export const api = {
   /** 客户给工作室留言（小程序「与工作室沟通」），后端按订单当前状态自动归 stage */
   sendOrderMessage: (id: string, body: string) =>
     request<OrderMessage>('POST', EP.orderMessages(id), { data: { body } }),
+
+  /** 选图页：待选图（kind=preview）+ 已提交的选择结果 */
+  orderSelections: (id: string) =>
+    request<{ files: OrderFile[]; selections: OrderSelection[] }>('GET', EP.orderSelections(id)),
+
+  /** 提交选图：picked = 选中的 fileName（与 LrC 本地文件名一致）；不推进订单状态 */
+  submitSelections: (id: string, picked: string[]) =>
+    request<{ files: OrderFile[]; selections: OrderSelection[]; submitted: number }>('POST', EP.orderSelect(id), {
+      data: { picked },
+    }),
+
+  /** 拍摄参考列表（后端并行开发中；404 说明还没上线，调用方要兜住） */
+  // 后端契约（并行开发中）：GET 返回 { files: [{ id, url, createdAt, by }], notes: [...] }；
+  // 这里不写死形状，OrderReferences.normalizeReferences 做容错，接口字段微调不用改这里。
+  orderReferences: (id: string) =>
+    request<{ files?: unknown; notes?: unknown; references?: OrderReference[] }>('GET', EP.orderReferences(id)),
+
+  /** 客户提交拍摄参考：先 uploadFile 拿到 url，再一次性提交多图 + 一句想法 */
+  addOrderReferences: (id: string, input: { urls: string[]; note?: string }) =>
+    request<{ files?: unknown; notes?: unknown; references?: OrderReference[] }>('POST', EP.orderReferences(id), {
+      data: input,
+    }),
 
   bindPhone: (phone: string) => request<User>('POST', EP.bindPhone, { data: { phone } }),
 

@@ -25,7 +25,12 @@ export async function runOrderAction(action: OrderAction, order: Order): Promise
     case 'confirm_retouch':
       return api.confirmRetouch(order.id)
     case 'copy_delivery':
-      copyText(order.downloadUrl ?? '', '链接已复制')
+      // 空链接不当作"已连接"：没拿到链接就明说，别让用户以为复制成功
+      if (!order.downloadUrl) {
+        toast.error('工作室还没给出下载链接，出片后会更新到这张订单')
+        return order
+      }
+      copyText(order.downloadUrl, '链接已复制')
       return order
     case 'cancel':
       if (

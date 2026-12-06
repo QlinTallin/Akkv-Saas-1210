@@ -1,10 +1,11 @@
-import { View } from '@tarojs/components'
-import Taro, { useRouter } from '@tarojs/taro'
-import { useEffect, useState } from 'react'
+import { Image, View } from '@tarojs/components'
+import Taro, { useDidShow, useRouter } from '@tarojs/taro'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api'
 import { USE_MOCK } from '@/api/http'
 import { PageShell } from '@/components/layout/PageShell'
 import { EmptyState } from '@/components/common/States'
+import { OrderReferences } from '@/components/biz/OrderReferences'
 import { OrderStagePanel } from '@/components/biz/OrderStagePanel'
 import { OrderStatusCard } from '@/components/biz/OrderStatusCard'
 import { PriceSummary } from '@/components/biz/PriceSummary'
@@ -40,9 +41,38 @@ export default function OrderPayPage() {
   const router = useRouter()
   const id = router.params.id ?? router.params.order_id ?? ''
   const { user, ready } = useAuth()
-  // 未登录不拉数据：否则缓存里上一账号的订单会先闪一下
+  // 未登录不拉数据：否则缓存里上一账号的订单会先闪一下。
+  // ttl: 0 —— 订单状态变化很快（商家刚点完"已交付"，小程序还停在"待付尾款"就是这个坑），
+  // 详情页每次挂载都找后端要一份新的，不吃 30 秒内存缓存。
   const { data: order, loading, error, errorCode, reload } = useQuery(`order:${id}`, () => api.order(id), {
     enabled: Boolean(id) && ready && Boolean(user),
+    ttl: 0,
+  })
+
+  // 选图数据：只在"可以选图了"时拉，给详情页的大按钮显示进度
+  const {
+    data: selectionData,
+    reload: reloadSelections,
+  } = useQuery(`order-selections:${id}`, () => api.orderSelections(id), {
+    enabled: Boolean(id) && ready && Boolean(user) && order?.status === 'selecting',
+    ttl: 0,
+  })
+
+  const previewFiles = (selectionData?.files ?? []).filter((file) => Boolean(file.url))
+  const previewCount = previewFiles.length
+  const pickedCount = (selectionData?.selections ?? []).filter((item) => item.picked).length
+
+  // 从选图页 / 大图 / 后台切回来：强制刷新订单（useDidShow 第一次与 mount 重复，跳过）
+  const firstShow = useRef(true)
+  useDidShow(() => {
+    if (firstShow.current) {
+      firstShow.current = false
+      return
+    }
+    if (!id || !ready || !user) return
+    void reload()
+    // 选图进度也要重拉：刚从选图页回来时本地这份是旧的
+    void reloadSelections()
   })
 
   const needBindLogin = Boolean(user) && (!user!.phone || user!.isGuest)
@@ -109,7 +139,10 @@ export default function OrderPayPage() {
     await changePromise.run()
   }
 
-  const actions = order ? actionsFor(order.status, 'customer') : []
+  // 没拿到成品链接时，"复制链接"这个动作整个去掉 —— 空链接不能装作"已连接"
+  const actions = order
+    ? actionsFor(order.status, 'customer').filter((action) => action !== 'copy_delivery' || Boolean(order.downloadUrl))
+    : []
   const primary = actions.find((a) => ACTION_META[a].primary)
   const secondary = actions.filter((a) => a !== primary)
   const messages = order?.messages ?? []
@@ -184,6 +217,37 @@ export default function OrderPayPage() {
             <OrderStagePanel order={order} />
           </View>
 
+          {/* 选片：只有"可以选图了"且工作室传了 preview 图才出现，其它阶段不显示 */}
+          {order.status === 'selecting' ? (
+            <FormSection
+              title="选片"
+              subtitle="看缩略图点选想要精修的图，提交后工作室开始试修"
+              extra={previewCount > 0 ? <Badge tone="muted">{pickedCount} / {previewCount}</Badge> : null}
+            >
+              {previewCount > 0 ? (
+                <View className="flex flex-col gap-2">
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    block
+                    onClick={() => void go(routes.selectPhotos(order.id))}
+                  >
+                    {pickedCount > 0
+                      ? `继续选片（已选 ${pickedCount} / ${previewCount} 张）`
+                      : `开始选片（共 ${previewCount} 张）`}
+                  </Button>
+                  <View className="text-center text-[11px] leading-relaxed text-muted-foreground">
+                    点一下选中，长按看大图；提交后会出现在商家端的选片结果里
+                  </View>
+                </View>
+              ) : (
+                <View className="rounded-xl bg-background/60 px-3 py-3 text-center text-[12px] leading-relaxed text-muted-foreground">
+                  工作室还在上传待选图，上传好这里会出现「开始选片」按钮
+                </View>
+              )}
+            </FormSection>
+          ) : null}
+
           <FormSection title="预约信息" extra={<View className="text-[12px] text-muted-foreground">{order.orderNo}</View>}>
             <InfoRow label="套餐" value={order.packageName} />
             <InfoRow label="日期" value={`${formatDate(order.scheduledDate)} ${order.slotStart}-${order.slotEnd}`} />
@@ -245,6 +309,9 @@ export default function OrderPayPage() {
             </View>
           </FormSection>
 
+          {/* 拍摄参考：客户传参考图 + 想拍的东西，工作室也能回；后端未上线时降级提示 */}
+          <OrderReferences orderId={order.id} />
+
           {/* 交期承诺：工作室确认日期 → 客户点确认；双方都点了才算"说好" */}
           <FormSection
             title="交期承诺"
@@ -305,9 +372,11 @@ export default function OrderPayPage() {
                 {order.retouchImages.map((url) => (
                   <View
                     key={url}
-                    className="h-20 w-20 shrink-0 rounded-xl bg-border/40"
+                    className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-border/40"
                     onClick={() => Taro.previewImage({ current: url, urls: order.retouchImages ?? [] })}
-                  />
+                  >
+                    <Image className="h-full w-full" src={url} mode="aspectFill" lazyLoad />
+                  </View>
                 ))}
               </View>
             </FormSection>

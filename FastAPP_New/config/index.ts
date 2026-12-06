@@ -17,7 +17,8 @@ export default defineConfig<'vite'>({
     828: 1.81 / 2,
   },
   sourceRoot: 'src',
-  outputRoot: 'dist',
+  // 允许用 TARO_OUTPUT_ROOT 覆盖（微信开发者工具会占用 dist 目录，导致删不掉）
+  outputRoot: process.env.TARO_OUTPUT_ROOT || 'dist',
   plugins: [],
   alias: {
     '@': path.resolve(__dirname, '../src'),

@@ -9,6 +9,8 @@ export const routes = {
   contact: '/pages/contact/index',
   equipment: '/pages/equipment/index',
   orderPay: (id: string) => `/pages/order-pay/index?id=${id}`,
+  /** 选图页：3 列缩略图点选，提交给工作室出试修 */
+  selectPhotos: (id: string) => `/pages/select-photos/index?id=${id}`,
   comicCon: (id: string) => `/pages/comic/index?id=${encodeURIComponent(id)}`,
   orders: '/pages/orders/index',
   coupons: '/pages/coupons/index',

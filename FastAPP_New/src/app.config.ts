@@ -6,6 +6,7 @@ const pages = [
   'pages/contact/index',
   'pages/equipment/index',
   'pages/order-pay/index',
+  'pages/select-photos/index',
   'pages/orders/index',
   'pages/coupons/index',
   'pages/login/index',

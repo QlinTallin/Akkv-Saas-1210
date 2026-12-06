@@ -26,6 +26,12 @@ export const EP = {
   orderRequestChange: (id: string) => `/api/orders/${id}/request-change`,
   /** 客户给工作室留言（小程序「与工作室沟通」）：body { body }，1–1000 字 */
   orderMessages: (id: string) => `/api/orders/${id}/messages`,
+  /** 选图页数据：GET 返回 { files: 待选图, selections: 已提交的选择 } */
+  orderSelections: (id: string) => `/api/orders/${id}/selections`,
+  /** 提交选图（只写 order_selections，不推进订单状态）：body { picked: fileName[] } */
+  orderSelect: (id: string) => `/api/orders/${id}/select`,
+  /** 拍摄参考：GET 列表 / POST { urls, note }（后端并行开发中，404 时前端降级提示） */
+  orderReferences: (id: string) => `/api/orders/${id}/references`,
   bindPhone: '/api/bind-phone',
   feedback: '/api/feedback',
   admin: {

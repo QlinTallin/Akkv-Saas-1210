@@ -230,6 +230,46 @@ export interface OrderMessage {
   createdAt: string
 }
 
+/**
+ * 订单文件（后端 `order_files`）。
+ * 业务口径：原图不上云，只有待选（preview）/ 试修（retouch/final）/ 计划图（plan）会出现在这里。
+ */
+export interface OrderFile {
+  id: string
+  kind: 'preview' | 'retouch' | 'final' | 'plan' | 'raw' | 'other' | string
+  /** 展示名（上传时的原始文件名） */
+  name: string
+  /**
+   * 与 LrC 本地文件比对用的文件名（后端取 fs_name，老数据回退 url basename）。
+   * 选图提交时传给后端的就是它 —— 摄影师电脑里按这个文件名找图。
+   */
+  fileName: string
+  url: string
+  size?: number
+  note?: string
+  createdAt?: string
+}
+
+/** 客户选图结果（后端 `order_selections`）：file_name 与 OrderFile.fileName 对应 */
+export interface OrderSelection {
+  fileName: string
+  picked: boolean
+  createdAt?: string
+}
+
+/**
+ * 拍摄参考 —— 客户上传的参考图 + 一句想法，工作室也会回图。
+ * 后端接口在并行开发中，小程序按 `{ references: [...] }` 读取，404 时降级成"后端待更新"。
+ */
+export interface OrderReference {
+  id: string
+  url: string
+  note?: string
+  /** customer = 客户传的（自己这侧有底色）；studio = 工作室传的 */
+  sender: 'customer' | 'studio'
+  createdAt: string
+}
+
 export interface Order {
   id: string
   orderNo: string
@@ -288,6 +328,12 @@ export interface Order {
    * 列表用来算"有 N 条新回复"红点，详情页用来渲染聊天记录。
    */
   messages?: OrderMessage[]
+  /** 待选图（kind=preview）—— 目前由 `GET /api/orders/:id/selections` 单独返回，详情接口不带 */
+  files?: OrderFile[]
+  /** 已提交的选图结果 —— 同上，单独接口返回 */
+  selections?: OrderSelection[]
+  /** 拍摄参考（客户/工作室各侧的参考图 + 想法）—— 单独接口返回，后端未上线时为空 */
+  references?: OrderReference[]
 }
 
 export interface OrderDelivery {
