@@ -1,11 +1,12 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth, requirePhoneBound } from '../auth'
-import { exec, one, query, tx } from '../db'
+import { exec, one, query, tx, txQuery } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
 import { mapOrder, type OrderRow } from '../lib/mappers'
 import { computeDeadlines, withDeadline } from '../lib/deadline'
+import { pluginFsName } from '../lib/plugin'
 import { readPolicies, type ReadPolicies } from '../lib/policies'
 import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
@@ -620,3 +621,159 @@ ordersRouter.post(
     ok(res, mapOrder(updated!))
   }),
 )
+
+// ------------------------------------------------------------
+// 选图（客户在小程序里挑 preview 图，提交给工作室进 LrC）
+//
+// 表 order_selections 由 017 迁移建好，商家端 GET /api/admin/orders/:id/full
+// 与 LrC 插件都按 file_name 读它；本次只补客户侧"读待选图 / 写选择"两条接口，
+// 不动订单状态机（选完图仍由商家推进到试修）。
+// ------------------------------------------------------------
+interface PreviewFileRow {
+  id: string
+  kind: string
+  name: string | null
+  fs_name: string | null
+  url: string | null
+  created_at: string
+}
+
+interface SelectionRow {
+  file_name: string
+  picked: number
+  created_at: string
+}
+
+const selectSchema = z.object({
+  // 传的是与 LrC 本地文件比对用的 fileName（后端 pluginFsName），不是展示名
+  picked: z.array(z.string().trim().min(1).max(255)).max(500),
+})
+
+/** 待选图 = kind='preview' 的 order_files；fileName 与桌面/插件用同一套规则 */
+async function previewFilesOfOrder(orderId: string) {
+  const rows = await query<PreviewFileRow>(
+    `SELECT id, kind, name, fs_name, url, created_at FROM order_files
+     WHERE order_id = ? AND kind = 'preview' ORDER BY created_at ASC, id ASC`,
+    [orderId],
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    name: row.name ?? '',
+    fileName: pluginFsName(row),
+    url: row.url ?? '',
+    createdAt: row.created_at,
+  }))
+}
+
+function serializeSelections(rows: SelectionRow[]) {
+  return rows.map((row) => ({
+    fileName: row.file_name,
+    picked: row.picked === 1,
+    createdAt: row.created_at,
+  }))
+}
+
+async function selectionsOfOrder(orderId: string) {
+  const rows = await query<SelectionRow>(
+    'SELECT file_name, picked, created_at FROM order_selections WHERE order_id = ? ORDER BY created_at ASC, file_name ASC',
+    [orderId],
+  )
+  return serializeSelections(rows)
+}
+
+// ------------------------------------------------------------
+// GET /api/orders/:id/selections —— 小程序选图页数据
+// ------------------------------------------------------------
+ordersRouter.get(
+  '/:id/selections',
+  requireAuth,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
+      throw ApiError.forbidden('只能查看自己的订单', 'NOT_ORDER_OWNER')
+    }
+    const [files, selections] = await Promise.all([previewFilesOfOrder(id), selectionsOfOrder(id)])
+    ok(res, { files, selections, order: { id: order.id, status: order.status } })
+  }),
+)
+
+// ------------------------------------------------------------
+// POST /api/orders/:id/select —— 提交选图（只写 order_selections，不推进状态）
+// ------------------------------------------------------------
+ordersRouter.post(
+  '/:id/select',
+  requireAuth,
+  requirePhoneBound,
+  h(async (req, res) => {
+    const id = req.params.id as string
+    const body = selectSchema.parse(req.body ?? {})
+    const order = await loadOrder(id)
+    if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+    if (order.user_id !== req.user!.id) throw ApiError.forbidden('只能提交自己的订单选图', 'NOT_ORDER_OWNER')
+    if (order.status !== 'selecting') {
+      throw ApiError.conflict(
+        order.status === 'retouch_review' ? '已经提交过选图，正在出试修' : '现在还不是选图阶段',
+        'NOT_SELECTING',
+      )
+    }
+
+    const picked = Array.from(new Set(body.picked))
+
+    const submitted = await tx(async (conn) => {
+      const rows = await txQuery<PreviewFileRow>(
+        conn,
+        `SELECT id, kind, name, fs_name, url, created_at FROM order_files
+         WHERE order_id = ? AND kind = 'preview' ORDER BY created_at ASC, id ASC`,
+        [id],
+      )
+      if (!rows.length) throw ApiError.conflict('工作室还没上传待选图', 'NO_PREVIEW_FILES')
+
+      // 同一订单里两张图可能重名（比如都叫 DSC0001.JPG）：按 fileName 去重后
+      // 一个名字只允许一行，否则商家端会多算张数。这里保留第一张。
+      const available = new Set<string>()
+      for (const row of rows) {
+        const fileName = pluginFsName(row)
+        if (fileName) available.add(fileName)
+      }
+      const unknown = picked.filter((fileName) => !available.has(fileName))
+      if (unknown.length) {
+        throw ApiError.badRequest(
+          `有 ${unknown.length} 张图不在待选列表里，刷新页面后重选`,
+          'BAD_SELECTION',
+        )
+      }
+
+      const pickedSet = new Set(picked)
+      for (const fileName of available) {
+        await txQuery(
+          conn,
+          `INSERT INTO order_selections (id, order_id, file_name, picked) VALUES (?,?,?,?)
+           ON DUPLICATE KEY UPDATE picked = VALUES(picked)`,
+          [newId(), id, fileName, pickedSet.has(fileName) ? 1 : 0],
+        )
+      }
+
+      // 换过一批 preview 图时清掉旧名字，避免商家端总张数越选越多
+      const keep = Array.from(available)
+      await txQuery(
+        conn,
+        `DELETE FROM order_selections WHERE order_id = ? AND file_name NOT IN (${keep.map(() => '?').join(',')})`,
+        [id, ...keep],
+      )
+
+      await txQuery(
+        conn,
+        'INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)',
+        [newId(), id, 'customer_select', req.user!.id, JSON.stringify({ picked, total: keep.length })],
+      )
+      return picked.length
+    })
+
+    const [files, selections] = await Promise.all([previewFilesOfOrder(id), selectionsOfOrder(id)])
+    ok(res, { files, selections, submitted })
+  }),
+)
+
