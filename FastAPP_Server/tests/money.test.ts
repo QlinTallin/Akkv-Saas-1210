@@ -35,11 +35,13 @@ test('优惠：立减不超过小计，折扣按百分比', () => {
   assert.equal(couponDiscount({ type: 'amount', value: 3000, minAmount: 30000 }, 23800), 0)
 })
 
-test('定金：30% 取整到元，且不低于下限', () => {
+test('定金：30% 取整到元，不设下限（下限 0，由店长比例决定）', () => {
   // 238 元 × 30% = 71.4 → 71 元
   assert.deepEqual(calcAmounts(23800), { total: 23800, discount: 0, deposit: 7100, balance: 16700 })
-  // 小额订单：30% 只有 15 元，低于 50 元下限 → 按下限收
-  assert.equal(calcAmounts(5000).deposit, 5000)
+  // 小额订单：50 元 × 30% = 15 元，就收 15 元（2026-12-06 决定去掉 50 元下限）
+  assert.equal(calcAmounts(5000).deposit, 1500)
+  // 比例 100% 时定金 = 全款（特惠单常见）
+  assert.equal(calcAmounts(5000, 0, { rate: 1, minDepositCents: 0 }).deposit, 5000)
   // 先优惠再算定金
   const withCoupon = calcAmounts(23800, 3000)
   assert.equal(withCoupon.total, 20800)
