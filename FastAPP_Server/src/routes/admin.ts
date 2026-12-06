@@ -7,6 +7,7 @@ import { newId, newOrderNo } from '../lib/id'
 import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
 import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
 import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
+import { canUploadRetouchFrom, COPY_DONE_NEXT_STATUS } from '../lib/orderFlow'
 import { PLAN_EQ_BODY, clampQty, STUDIO_PLAN_KIND } from '../lib/planEquipment'
 import {
   buildPluginBundle,
@@ -214,17 +215,21 @@ adminRouter.patch(
       await log(id, 'mark_shot', actorId)
     }
 
-    // 拷贝完成：绑定摄影电脑上的那个文件夹。服务器只记路径，不搬原图。
+    // 拷贝完成：绑定摄影电脑上的那个文件夹，并**直接打开客户选片**。
+    // 2026-12-06 用户要求：不再要商家再点一次「开放选图」——中间停一步，
+    // 客户和商家都以为可以传成品图了，最后把试修图传进了「待选」。
     if (body.action === 'copy_done') {
-      assertTransition(from, 'copied', 'merchant')
+      if (from === 'copied' || from === 'selecting') {
+        throw ApiError.conflict('这一单已经拷贝完成、选图入口也已打开', 'ALREADY_COPIED')
+      }
+      assertTransition(from, COPY_DONE_NEXT_STATUS, 'merchant')
       const folder = (body.folder ?? '').trim()
       if (!folder) throw ApiError.badRequest('请先填拷贝目录（摄影电脑上的路径）', 'NO_FOLDER')
-      await exec('UPDATE orders SET status = ?, copy_folder = ?, copied_at = NOW(3) WHERE id = ?', [
-        'copied',
-        folder,
-        id,
-      ])
-      await log(id, 'copy_done', actorId, { folder })
+      await exec(
+        'UPDATE orders SET status = ?, copy_folder = ?, copied_at = NOW(3), select_opened_at = NOW(3) WHERE id = ?',
+        [COPY_DONE_NEXT_STATUS, folder, id],
+      )
+      await log(id, 'copy_done', actorId, { folder, autoOpenSelect: true })
     }
 
     // 开放选图：客户在小程序里看图、选图（带水印、禁止保存）
@@ -241,20 +246,23 @@ adminRouter.patch(
       await log(id, 'close_select', actorId)
     }
 
+    // 上传试修图 = 一次动作完成「传图 + 推进状态 + 通知客户」（2026-12-06 用户要求）。
+    // 允许的前置状态：copied / selecting（跳过/还没选完）→ 推进 retouch_review；
+    // retouch_review（客户选完片已自动进来）→ 补传/换图，幂等，不再要求商家点「通知」。
     if (body.action === 'upload_retouch') {
-      if (from === 'copied' || from === 'selecting') {
-        assertTransition(from, 'retouch_review', 'merchant')
-      } else {
-        assertTransition(from, 'retouch_review', 'merchant')
+      if (!canUploadRetouchFrom(from)) {
+        throw ApiError.conflict('现在不是可以上传试修图的阶段（先拷贝完成，或等客户选片）', 'STAGE_LOCKED')
       }
-      const images = body.images ?? []
+      const images = (body.images ?? []).map((u) => u.trim()).filter(Boolean)
       if (!images.length) throw ApiError.badRequest('请先上传试修图', 'NO_IMAGES')
+      for (const url of images) assertStoredFileUrl(url)
+      if (from !== 'retouch_review') assertTransition(from, 'retouch_review', 'merchant')
       await exec('UPDATE orders SET status = ?, retouch_images = ? WHERE id = ?', [
         'retouch_review',
         JSON.stringify(images),
         id,
       ])
-      await log(id, 'upload_retouch', actorId, { count: images.length })
+      await log(id, 'upload_retouch', actorId, { count: images.length, from })
     }
 
     if (body.action === 'confirm_offline_payment') {

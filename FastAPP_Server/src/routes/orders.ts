@@ -10,6 +10,7 @@ import { pluginFsName } from '../lib/plugin'
 import { readPolicies, type ReadPolicies } from '../lib/policies'
 import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
+import { selectSubmitNextStatus } from '../lib/orderFlow'
 import { addReferences, canAddReferences, listReferences, referenceBodySchema } from '../lib/references'
 import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
 import { bookSlot, releaseSlot } from '../services/schedule'
@@ -753,7 +754,8 @@ ordersRouter.get(
 )
 
 // ------------------------------------------------------------
-// POST /api/orders/:id/select —— 提交选图（只写 order_selections，不推进状态）
+// POST /api/orders/:id/select —— 提交选图（写 order_selections；
+// 选中数 > 0 时同一事务里自动推进到 retouch_review，日志 select_submitted）
 // ------------------------------------------------------------
 ordersRouter.post(
   '/:id/select',
@@ -774,7 +776,7 @@ ordersRouter.post(
 
     const picked = Array.from(new Set(body.picked))
 
-    const submitted = await tx(async (conn) => {
+    const result = await tx(async (conn) => {
       const rows = await txQuery<PreviewFileRow>(
         conn,
         `SELECT id, kind, name, fs_name, url, created_at FROM order_files
@@ -816,16 +818,43 @@ ordersRouter.post(
         [id, ...keep],
       )
 
+      // 2026-12-06 用户要求：客户点完「提交选片」就直接进试修待确认，
+      // 不要再等商家点一次「通知」——中间停着的那段时间，商家会把试修图传成待选。
+      // 条件更新兜住并发：商家刚好点了「关闭选图」时不要把状态抢回来。
+      let advanced = false
+      const nextStatus = selectSubmitNextStatus(order.status as OrderStatus, picked.length)
+      if (nextStatus) {
+        const [upd] = await conn.query('UPDATE orders SET status = ? WHERE id = ? AND status = ?', [
+          nextStatus,
+          id,
+          'selecting',
+        ])
+        advanced = Number((upd as { affectedRows?: number }).affectedRows ?? 0) > 0
+      }
+
       await txQuery(
         conn,
         'INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)',
-        [newId(), id, 'customer_select', req.user!.id, JSON.stringify({ picked, total: keep.length })],
+        [
+          newId(),
+          id,
+          'select_submitted',
+          req.user!.id,
+          JSON.stringify({ picked: picked.length, total: keep.length, advanced }),
+        ],
       )
-      return picked.length
+      return { picked: picked.length, total: keep.length, advanced, nextStatus }
     })
 
     const [files, selections] = await Promise.all([previewFilesOfOrder(id), selectionsOfOrder(id)])
-    ok(res, { files, selections, submitted })
+    ok(res, {
+      files,
+      selections,
+      submitted: result.picked,
+      picked: result.picked,
+      total: result.total,
+      status: result.advanced && result.nextStatus ? result.nextStatus : order.status,
+    })
   }),
 )
 

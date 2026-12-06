@@ -28,7 +28,9 @@ export type Actor = 'customer' | 'merchant' | 'system'
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending_deposit: ['waiting_shoot', 'cancelled'],
   waiting_shoot: ['copying', 'cancelled'],
-  copying: ['copied', 'cancelled'],
+  // 拷贝完成直接开客户选片（copy_done → selecting，2026-12-06 用户要求），
+  // copied 保留给「关闭选图」/老流程回落，两条都是合法方向。
+  copying: ['selecting', 'copied', 'cancelled'],
   copied: ['selecting', 'retouch_review', 'cancelled'],
   // 选图可以撤回（客户选错/想重新选），也可以直接进试修
   selecting: ['retouch_review', 'copied', 'cancelled'],
