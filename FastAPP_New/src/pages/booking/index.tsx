@@ -1,6 +1,7 @@
 import { View } from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import { api } from '@/api'
+import { useAuth } from '@/auth/AuthProvider'
 import { PageShell } from '@/components/layout/PageShell'
 import { BookingNotice } from '@/components/biz/BookingNotice'
 import { MonthCalendar } from '@/components/biz/MonthCalendar'
@@ -11,10 +12,13 @@ import { Button } from '@/components/ui/Button'
 import { Chip } from '@/components/ui/Chip'
 import { Field } from '@/components/ui/Field'
 import { FormSection } from '@/components/ui/FormSection'
+import { Sheet } from '@/components/ui/Sheet'
 import { FillRow } from '@/components/common/FillRow'
 import { useBookingDraft } from '@/hooks/useBookingDraft'
 import { useForm } from '@/hooks/useForm'
 import { invalidate, useMutation } from '@/hooks/useQuery'
+import { useSheet } from '@/hooks/useSheet'
+import { clearBookingDraft, saveBookingDraft } from '@/lib/booking-draft'
 import { toast } from '@/lib/feedback'
 import { routes } from '@/lib/navigate'
 import { SERVICE_TYPE_LABEL } from '@/shared/constants'
@@ -25,8 +29,15 @@ const PHONE_RE = /^1[3-9]\d{9}$/
 /** 预约：选摄影师 → 选日期 → 选时段 → 选套餐 → 填联系方式 */
 export default function BookingPage() {
   const draft = useBookingDraft()
+  const { user } = useAuth()
+  const guide = useSheet()
   const form = useForm({
-    initial: { name: '', phone: '', wechat: '', note: '' },
+    initial: {
+      name: draft.restoredContact?.name ?? '',
+      phone: draft.restoredContact?.phone ?? '',
+      wechat: draft.restoredContact?.wechat ?? '',
+      note: draft.restoredContact?.note ?? '',
+    },
     validate: (v) => {
       const errors: Record<string, string> = {}
       if (!v.name.trim()) errors.name = '请填写称呼'
@@ -35,13 +46,56 @@ export default function BookingPage() {
     },
   })
 
+  /**
+   * 从绑手机页返回时预约页如果还在栈里，内存状态没丢，storage 里那份副本就没用了；
+   * 如果页面被重建（H5 / 小程序重启），草稿在渲染时已经被 useBookingDraft 取走并恢复。
+   */
+  Taro.useDidShow(() => clearBookingDraft())
+
+  /** 游客（后端标记 isGuest）才需要提示"只能浏览" */
+  const isGuest = Boolean(user?.isGuest)
+
+  /** 把当前选择写进 storage：去绑手机号会离开本页，回来/重建时靠它恢复 */
+  const persistDraft = () => {
+    if (!draft.date) return
+    saveBookingDraft({
+      photographer: draft.photographer,
+      date: draft.date,
+      packageId: draft.packageId,
+      slotStart: draft.slot?.start,
+      guestCount: draft.guestCount,
+      locationType: draft.locationType,
+      contactName: form.values.name,
+      contactPhone: form.values.phone,
+      contactWechat: form.values.wechat,
+      note: form.values.note,
+      savedAt: Date.now(),
+    })
+  }
+
+  const goBindPhone = () => {
+    guide.hide()
+    persistDraft()
+    void Taro.navigateTo({ url: routes.loginBind })
+  }
+
   const create = useMutation((input: CreateOrderInput) => api.createOrder(input), {
     onSuccess: (order) => {
+      clearBookingDraft()
       invalidate('orders')
       toast.success('预约成功，请支付定金')
       void Taro.redirectTo({ url: routes.orderPay(order.id) })
     },
-    onError: (message) => toast.error(message),
+    onError: (message, error) => {
+      // 后端对未绑手机号的账号返回 403 LOGIN_REQUIRED：这里不弹 toast，弹引导弹层
+      const needBindPhone =
+        error.code === 'LOGIN_REQUIRED' || message.includes('绑定手机号') || error.isUnauthorized
+      if (needBindPhone) {
+        guide.show()
+        return
+      }
+      toast.error(message)
+    },
   })
 
   const ready = Boolean(draft.date && draft.slot && draft.packageId && draft.pkg)
@@ -75,6 +129,20 @@ export default function BookingPage() {
   return (
     <PageShell loading={draft.loading} error={draft.error} onRetry={draft.reload} padded={false}>
       <View className="flex flex-col gap-4 px-5 pb-28 pt-3">
+        {isGuest ? (
+          <View
+            className="flex items-center gap-2 rounded-2xl bg-primary/10 px-4 py-3"
+            hoverClass="neu-btn-active"
+            onClick={goBindPhone}
+          >
+            <View className="i-mdi-account-alert-outline h-5 w-5 shrink-0 text-primary" />
+            <View className="min-w-0 flex-1 text-[12px] leading-relaxed text-primary">
+              当前是游客模式，只能浏览；点这里绑定手机号后即可预约
+            </View>
+            <View className="i-mdi-chevron-right h-4 w-4 shrink-0 text-primary" />
+          </View>
+        ) : null}
+
         <FormSection title="摄影师" subtitle="两位风格不同，档期独立">
           <FillRow min={110} gap={8}>
             {draft.photographers.map((p) => (
@@ -211,6 +279,26 @@ export default function BookingPage() {
           </Button>
         </View>
       </View>
+
+      {/* 403 LOGIN_REQUIRED 的引导：告诉用户"去哪绑、绑了干什么用"，而不是只 toast 一句 */}
+      <Sheet
+        open={guide.open}
+        title="预约需要先绑定手机号"
+        subtitle="用于接收档期通知，只用在预约沟通上"
+        onClose={guide.hide}
+      >
+        <View className="flex flex-col gap-3 pb-4 pt-2">
+          <View className="text-[13px] leading-relaxed text-muted-foreground">
+            绑定手机号后，档期确认、改期和交付通知都会发到这个号码；我们不会把它用于其它用途。你刚选好的套系、日期和时段会保留。
+          </View>
+          <Button variant="primary" size="lg" block onClick={goBindPhone}>
+            去绑定
+          </Button>
+          <Button variant="ghost" size="md" block onClick={guide.hide}>
+            再想想
+          </Button>
+        </View>
+      </Sheet>
     </PageShell>
   )
 }

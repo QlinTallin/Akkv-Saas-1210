@@ -125,5 +125,7 @@ export const STORAGE_KEYS = {
   preselectDate: 'fastapp_preselect_date',
   preselectPackage: 'fastapp_preselect_package',
   preselectCategory: 'fastapp_preselect_category',
+  /** 游客去绑手机号前暂存的预约草稿（见 lib/booking-draft.ts） */
+  bookingDraft: 'fastapp_booking_draft',
   privacyAccepted: 'fastapp_privacy_accepted',
 } as const

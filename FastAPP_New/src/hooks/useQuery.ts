@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { toApiError } from '@/api/errors'
+import { toApiError, type ApiError } from '@/api/errors'
 
 /**
  * 取数 hook —— 替代"每个页面自己写 useEffect + useState + 三个 loading 变量"。
@@ -87,7 +87,11 @@ export function useQuery<T>(
 /** 写操作 hook：统一 submitting / error，避免每个页面重复写 try-catch */
 export function useMutation<TArgs extends unknown[], TResult>(
   fn: (...args: TArgs) => Promise<TResult>,
-  options: { onSuccess?: (result: TResult) => void; onError?: (message: string) => void } = {},
+  options: {
+    onSuccess?: (result: TResult) => void
+    /** 第二个参数带原始错误码：页面可以据此区分 403 LOGIN_REQUIRED 之类的业务分支 */
+    onError?: (message: string, error: ApiError) => void
+  } = {},
 ) {
   const [submitting, setSubmitting] = useState(false)
   const fnRef = useRef(fn)
@@ -102,7 +106,8 @@ export function useMutation<TArgs extends unknown[], TResult>(
       optsRef.current.onSuccess?.(result)
       return result
     } catch (e) {
-      optsRef.current.onError?.(toApiError(e).message)
+      const error = toApiError(e)
+      optsRef.current.onError?.(error.message, error)
       return undefined
     } finally {
       setSubmitting(false)

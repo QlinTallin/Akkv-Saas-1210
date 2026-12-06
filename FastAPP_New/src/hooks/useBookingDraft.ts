@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/api'
 import { useQuery } from './useQuery'
+import { takeBookingDraft } from '@/lib/booking-draft'
 import { takeBookingPreset } from '@/lib/navigate'
 import { monthOf, todayStr } from '@/shared/format'
 import { DEFAULT_CONFIG } from '@/shared/constants'
@@ -19,13 +20,35 @@ import type { LocationType, Photographer, SlotOption } from '@/shared/types'
  */
 export function useBookingDraft() {
   const preset = useMemo(() => takeBookingPreset(), [])
-  const [photographer, setPhotographer] = useState<Photographer>('qinglin')
-  const [month, setMonth] = useState(() => monthOf(preset.date ?? todayStr()))
-  const [date, setDate] = useState(preset.date ?? '')
-  const [packageId, setPackageId] = useState(preset.packageId ?? '')
+  /**
+   * 游客去绑手机号前暂存的草稿（lib/booking-draft.ts）。
+   * 只在挂载时取一次；带 preset 从别处跳进来时以 preset 为准（那是用户刚点的选择）。
+   */
+  const restored = useMemo(() => takeBookingDraft(), [])
+  const initialDate = preset.date ?? restored?.date ?? ''
+  const initialPackageId = preset.packageId ?? restored?.packageId ?? ''
+  /**
+   * 只有"日期+套系"跟草稿一致时才恢复时段：
+   * 否则会把 A 套系的时段安到 B 上，提交时的时长就对不上了。
+   */
+  const restoredSlotStart = useMemo(() => {
+    if (!restored?.slotStart) return undefined
+    if (preset.date && preset.date !== restored.date) return undefined
+    if (preset.packageId && preset.packageId !== restored.packageId) return undefined
+    return restored.slotStart
+  }, [preset, restored])
+
+  const [photographer, setPhotographer] = useState<Photographer>(restored?.photographer ?? 'qinglin')
+  const [month, setMonth] = useState(() => monthOf(initialDate || todayStr()))
+  const [date, setDate] = useState(initialDate)
+  const [packageId, setPackageId] = useState(initialPackageId)
   const [slot, setSlot] = useState<SlotOption | undefined>()
-  const [guestCount, setGuestCount] = useState(1)
-  const [locationType, setLocationType] = useState<LocationType>('outdoor')
+  /** 草稿里的时段是否已处理过（恢复或放弃），避免 dayDetail 刷新时反复匹配 */
+  const [slotRestored, setSlotRestored] = useState(!restoredSlotStart)
+  const [guestCount, setGuestCount] = useState(
+    () => (restored?.guestCount && restored.guestCount > 0 ? restored.guestCount : 1),
+  )
+  const [locationType, setLocationType] = useState<LocationType>(restored?.locationType ?? 'outdoor')
 
   const schedules = useQuery(`schedules:${month}:${photographer}`, () => api.schedules(month, photographer))
   const site = useQuery('site', () => api.site())
@@ -34,6 +57,24 @@ export function useBookingDraft() {
     () => api.schedulesDay(date, photographer, packageId),
     { enabled: Boolean(date && packageId) },
   )
+
+  /**
+   * 恢复草稿里的时段：/api/schedules/day 得等 date+packageId 都定下来才请求，
+   * 所以拿不到 SlotOption 的初始值 —— 只能等 slots 回来后按 start 重新匹配。
+   */
+  useEffect(() => {
+    if (slotRestored || !restoredSlotStart) return
+    // 用户在时段加载出来之前就改了日期/套系：草稿作废，不拿旧时段往新选择上套
+    if (date !== restored?.date || packageId !== restored?.packageId) {
+      setSlotRestored(true)
+      return
+    }
+    if (!dayDetail.data) return
+    setSlotRestored(true)
+    const found = dayDetail.data.slots.find((s) => s.start === restoredSlotStart && s.available)
+    if (found) setSlot(found)
+    else toast.info('原来的时段不可约了，请重新选一个')
+  }, [slotRestored, restoredSlotStart, dayDetail.data, date, packageId, restored])
 
   /** 运营配置：摄影师名单、定金规则、营业时间都由后端下发，前端只兜底 */
   const config = site.data?.config ?? DEFAULT_CONFIG
@@ -69,6 +110,15 @@ export function useBookingDraft() {
 
   return {
     preset,
+    /** 草稿里的联系方式（页面用它给 useForm 做初始值）；没有草稿时为 undefined */
+    restoredContact: restored
+      ? {
+          name: restored.contactName ?? '',
+          phone: restored.contactPhone ?? '',
+          wechat: restored.contactWechat ?? '',
+          note: restored.note ?? '',
+        }
+      : undefined,
     config,
     photographers,
     photographer,

@@ -13,6 +13,8 @@ export const routes = {
   orders: '/pages/orders/index',
   coupons: '/pages/coupons/index',
   login: '/pages/login/index',
+  /** 只绑手机号模式：标题/按钮变成"绑定手机号"，完成后退回预约页 */
+  loginBind: '/pages/login/index?bind=1',
   feedback: '/pages/feedback/index',
   notice: '/pages/notice/index',
   privacy: '/pages/privacy/index',
