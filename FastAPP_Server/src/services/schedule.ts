@@ -371,13 +371,27 @@ export async function bookSlot(
   )
 }
 
-/** 取消订单时释放时段 */
-export async function releaseSlot(date: string, photographer: string, slotStart: string): Promise<void> {
-  await exec(
+/**
+ * 取消订单时释放时段。
+ *
+ * conn 传入时在调用方事务里执行 —— 取消订单要「改状态 + 退券 + 释放排期」原子完成，
+ * 释放排期若走连接池另开连接，事务回滚时就可能出现「订单没取消、档期却放出去了」。
+ */
+export async function releaseSlot(
+  date: string,
+  photographer: string,
+  slotStart: string,
+  conn?: { query: (sql: string, params: unknown[]) => Promise<unknown> },
+): Promise<void> {
+  const run = async (sql: string, params: unknown[]): Promise<void> => {
+    if (conn) await conn.query(sql, params)
+    else await exec(sql, params)
+  }
+  await run(
     'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ? AND tenant_id = ?',
     [date, photographer, slotStart, tenantId()],
   )
-  await exec('UPDATE schedule_days SET status = ? WHERE date = ? AND photographer = ? AND status = ? AND tenant_id = ?', [
+  await run('UPDATE schedule_days SET status = ? WHERE date = ? AND photographer = ? AND status = ? AND tenant_id = ?', [
     'open',
     date,
     photographer,

@@ -1,16 +1,20 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth, requirePhoneBound } from '../auth'
-import { exec, one, query, tx, txQuery } from '../db'
+import { exec, one, query, tx, txExec, txQuery } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
 import { mapOrder, type OrderRow } from '../lib/mappers'
 import { computeDeadlines, withDeadline } from '../lib/deadline'
 import { pluginFsName } from '../lib/plugin'
 import { readPolicies, type ReadPolicies } from '../lib/policies'
-import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
+import { calcAmounts, subtotalOf } from '../lib/money'
+import { loadDepositRule } from '../lib/paymentSettings'
+import { loadOrderCoupon, refundOrderCoupons } from '../lib/couponOrder'
+import { assertStateChanged } from '../lib/orderGuards'
 import { assertOrderAccess } from '../lib/ownership'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
+import { viewUrlForOrderFile } from '../lib/fileViews'
 import { selectSubmitNextStatus } from '../lib/orderFlow'
 import { addReferences, canAddReferences, listReferences, referenceBodySchema } from '../lib/references'
 import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
@@ -82,17 +86,6 @@ async function messagesOfOrders(orderIds: string[]): Promise<Map<string, Custome
 async function loadPolicies(): Promise<ReadPolicies> {
   const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['policies'])
   return readPolicies(row?.v)
-}
-
-async function loadDepositRule(): Promise<DepositRule> {
-  const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
-  if (!row) return { rate: 0.3, minDepositCents: 0 }
-  const raw = typeof row.v === 'string' ? JSON.parse(row.v) : row.v
-  const o = (raw ?? {}) as { depositRate?: number; minDepositCents?: number }
-  return {
-    rate: typeof o.depositRate === 'number' ? o.depositRate : 0.3,
-    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 0,
-  }
 }
 
 // ------------------------------------------------------------
@@ -285,32 +278,20 @@ ordersRouter.post(
       input.guestCount,
     )
 
-    // 优惠券：必须是本人未用、未过期、且适用于本单
+    // 优惠券：本人未用 + 未停用 + 未开始/未过期 + 适用本套餐 + 满足门槛，
+    // 统一由 lib/couponOrder.ts 校验；任何一条不满足都返回 400 COUPON_INVALID
     let discount = 0
     let usedCouponId: string | null = null
     if (input.couponId) {
-      const uc = await one<
-        { id: string; status: string; coupon_id: string }
-      >('SELECT id, status, coupon_id FROM user_coupons WHERE user_id = ? AND coupon_id = ? LIMIT 1', [
-        req.user!.id,
-        input.couponId,
-      ])
-      if (!uc) throw ApiError.badRequest('优惠券不存在', 'COUPON_NOT_FOUND')
-      if (uc.status === 'used') throw ApiError.conflict('这张券已经用过了', 'COUPON_USED')
-      const coupon = await one<
-        { id: string; type: 'amount' | 'percent'; value: number; min_amount: number; target_type: string; valid_to: string }
-      >('SELECT id, type, value, min_amount, target_type, valid_to FROM coupons WHERE id = ? LIMIT 1', [input.couponId])
-      if (!coupon) throw ApiError.badRequest('优惠券不存在', 'COUPON_NOT_FOUND')
-      if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
-      if (coupon.target_type !== 'all' && coupon.target_type !== input.serviceType) {
-        throw ApiError.badRequest('这张券不适用于当前套餐', 'COUPON_NOT_APPLICABLE')
-      }
-      discount = couponDiscount(
-        { id: coupon.id, type: coupon.type, value: coupon.value, minAmount: coupon.min_amount },
+      const checked = await loadOrderCoupon({
+        couponId: input.couponId,
+        userId: req.user!.id,
         subtotal,
-      )
-      if (discount <= 0) throw ApiError.badRequest('未满足用券门槛', 'COUPON_THRESHOLD')
-      usedCouponId = coupon.id
+        packageServiceType: input.serviceType,
+        packageId: pkg.id,
+      })
+      discount = checked.discount
+      usedCouponId = checked.id
     }
 
     const amounts = calcAmounts(subtotal, discount, await loadDepositRule())
@@ -440,14 +421,33 @@ ordersRouter.patch(
         ])
       }
       await tx(async (conn) => {
-        await conn.query('UPDATE orders SET status = ? WHERE id = ?', ['cancelled', id])
-        // 券退回、时段释放：这两件事任何一件漏了都会产生"占着不用的档期"
-        await conn.query(
-          'UPDATE user_coupons SET status = ?, used_at = NULL, order_id = NULL WHERE order_id = ? AND status = ?',
-          ['unused', id, 'used'],
-        )
+        // 已成功支付的订单不能由客户直接取消：必须让商家走退款流程，
+        // 否则会出现「订单取消了、钱退了/没退」无法对账的窟窿。
+        const [paidRows] = (await conn.query(
+          "SELECT id FROM payments WHERE order_id = ? AND status = 'paid' LIMIT 1 FOR UPDATE",
+          [id],
+        )) as unknown as [Array<{ id: string }>]
+        if (paidRows?.[0]) {
+          throw new ApiError(
+            409,
+            '这一单已经收到款项，不能直接取消。请联系商家走退款：商家核对支付流水后发起退款或线下退还，退款完成后再取消订单；' +
+              '如果只是想换个拍摄时间，请让商家用「改签」处理，不要取消重下。直接取消会造成「钱没收回来但订单已经结束」或者' +
+              '「客户没拿到退款但系统显示已取消」的对账问题，也会影响商家的退款统计。',
+            'PAID_CANNOT_CANCEL',
+          )
+        }
+        // 乐观锁：只有订单仍处于刚才读到的状态才更新；被别处改过就整体回滚并提示刷新
+        const upd = await txExec(conn, 'UPDATE orders SET status = ? WHERE id = ? AND tenant_id = ? AND status = ?', [
+          'cancelled',
+          id,
+          tenantId(),
+          from,
+        ])
+        assertStateChanged(upd.affectedRows)
+        // 退券与释放排期都在同一事务：任一失败整体回滚，不会出现「券退了档期还占着」
+        await refundOrderCoupons(conn, id)
+        await releaseSlot(order.scheduled_date, order.photographer, order.slot_start, conn)
       })
-      await releaseSlot(order.scheduled_date, order.photographer, order.slot_start)
       await exec('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
         newId(),
         id,
@@ -661,7 +661,14 @@ ordersRouter.post(
 
     assertTransition(order.status as OrderStatus, 'pending_balance', 'customer')
     await tx(async (conn) => {
-      await conn.query('UPDATE orders SET status = ?, paid_amount = paid_amount WHERE id = ?', ['pending_balance', id])
+      // 状态变更走乐观锁：商家刚好在后台推进状态时，不静默覆盖
+      const upd = await txExec(conn, 'UPDATE orders SET status = ? WHERE id = ? AND tenant_id = ? AND status = ?', [
+        'pending_balance',
+        id,
+        tenantId(),
+        order.status,
+      ])
+      assertStateChanged(upd.affectedRows)
       await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id) VALUES (?,?,?,?)', [
         newId(),
         id,
@@ -713,7 +720,8 @@ async function previewFilesOfOrder(orderId: string) {
     kind: row.kind,
     name: row.name ?? '',
     fileName: pluginFsName(row),
-    url: row.url ?? '',
+    // 待选图返回服务端水印地址：原图直链已关闭，前端 <img> 无需鉴权即可显示
+    url: viewUrlForOrderFile(row),
     createdAt: row.created_at,
   }))
 }
