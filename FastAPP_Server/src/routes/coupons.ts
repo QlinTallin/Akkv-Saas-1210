@@ -77,6 +77,10 @@ couponsRouter.post(
         throw ApiError.conflict('这张券已经领完了', 'COUPON_SOLD_OUT')
       }
       if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
+      // 开始日期：还没到 valid_from 的券不能提前领（否则会被先囤着，活动没开始就领空）
+      if (coupon.valid_from && coupon.valid_from > todayStr()) {
+        throw ApiError.conflict(`优惠券还没到开始领取时间（${coupon.valid_from} 起可领）`, 'COUPON_NOT_STARTED')
+      }
 
       const [mine] = (await conn.query(
         'SELECT id FROM user_coupons WHERE user_id = ? AND coupon_id = ? LIMIT 1 FOR UPDATE',
@@ -157,6 +161,10 @@ couponsRouter.post(
       const coupon = couponRows[0]
       if (!coupon) throw ApiError.conflict('券码对应的优惠券已下架', 'COUPON_INACTIVE')
       if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
+      // 券码同理：未到开始日期不能核销，避免活动开始前券码被兑换走
+      if (coupon.valid_from && coupon.valid_from > todayStr()) {
+        throw ApiError.conflict(`优惠券还没到开始领取时间（${coupon.valid_from} 起可领）`, 'COUPON_NOT_STARTED')
+      }
       if (coupon.stock > 0 && coupon.claimed >= coupon.stock) {
         throw ApiError.conflict('这张券已经兑完了', 'COUPON_SOLD_OUT')
       }
