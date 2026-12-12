@@ -129,6 +129,20 @@ async function request<T>(
   return (payload.data ?? (payload as unknown)) as T
 }
 
+// ---------- H5 预览：一次性预览码 ----------
+
+/**
+ * 用后台登录态换一次性预览码（服务端 TTL 5 分钟）。
+ *
+ * 为什么不在 iframe URL 里直接拼 getToken()：那是 30 天有效的后台 JWT，
+ * 会留在浏览器历史、代理日志、Referer 里；一次性的 code 用完即废，
+ * 且只能换一张预览页面（服务端 /api/preview/page 消费后作废）。
+ */
+export async function issuePreviewCode(): Promise<string> {
+  const out = await request<{ code?: string; expiresIn?: number }>('POST', '/api/preview/session')
+  return String(out?.code ?? '')
+}
+
 // ---------- 类型（只列后台用到的字段，其余透传） ----------
 
 export type OrderStatus =

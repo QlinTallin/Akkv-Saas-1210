@@ -13,7 +13,7 @@ import {
   CONTENT_CHANGED,
 } from '../api'
 import { Badge, Button, Card, Empty, Field, yuan } from '../ui'
-import { getToken, PREVIEW_BASE, setContentDraftMode } from '../api'
+import { issuePreviewCode, PREVIEW_BASE, setContentDraftMode } from '../api'
 import Studio from './Studio'
 
 type Tab = 'packages' | 'comics' | 'notices' | 'partners' | 'studio' | 'rules'
@@ -97,6 +97,8 @@ export default function Content() {
   // 对"一个人就是运营"的工作室，草稿→发布两步其实多余；但团队里多人改内容时又必须留闸门。
   const [autoPub, setAutoPub] = useState(() => localStorage.getItem('fastapp.autopublish') === '1')
   const [previewKey, setPreviewKey] = useState(0)
+  // 一次性预览码（5 分钟、只能消费一次）；iframe 用它换页面，URL 里不放长期 JWT
+  const [previewCode, setPreviewCode] = useState('')
   const [previewReady, setPreviewReady] = useState<boolean | null>(null)
 
   // H5 包是否已经部署到服务端（没部署时 iframe 会显示一段 JSON 404，不如直接给提示）
@@ -113,7 +115,28 @@ export default function Content() {
 
   // 真 H5 预览：服务端把 H5 包吐出来时注入一段脚本，给页面里的请求加 x-preview-token 头；
   // /api/site 看到这个头就把草稿覆盖上去 —— 所以"改哪看哪"，不用先发版。
-  const previewUrl = `${PREVIEW_BASE}/api/preview/page?token=${encodeURIComponent(getToken())}&k=${previewKey}`
+  //
+  // URL 里只放「一次性预览码」：先 POST /api/preview/session 用登录态换码（TTL 5 分钟，
+  // 只能消费一次），因此每次刷新（previewKey 变化）都重新换一个。
+  // 30 天有效的后台 JWT 不再出现在 iframe src / 浏览器历史 / 代理日志里。
+  useEffect(() => {
+    if (!previewReady) return
+    let alive = true
+    void issuePreviewCode()
+      .then((code) => {
+        if (alive) setPreviewCode(code)
+      })
+      .catch(() => {
+        if (alive) setPreviewCode('')
+      })
+    return () => {
+      alive = false
+    }
+  }, [previewReady, previewKey])
+
+  const previewUrl = previewCode
+    ? `${PREVIEW_BASE}/api/preview/page?code=${encodeURIComponent(previewCode)}&k=${previewKey}`
+    : ''
 
   // 任何内容改动（文案、套餐、漫展、公告、发版、回滚）都会广播一次，
   // 这里防抖 500ms 后自动刷 iframe —— 否则"改完还得手动点刷新"，预览就没意义了。
@@ -344,7 +367,7 @@ export default function Content() {
                 <iframe
                   className="phone-frame"
                   key={previewKey}
-                  src={previewUrl}
+                  src={previewUrl || 'about:blank'}
                   title="小程序预览"
                 />
               </div>

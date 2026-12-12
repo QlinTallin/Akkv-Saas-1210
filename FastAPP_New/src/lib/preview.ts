@@ -1,83 +1,28 @@
 /**
- * H5 预览（桌面后台右栏那个手机框）用的"草稿覆盖"。
+ * H5 预览的"草稿覆盖"——现在完全由服务端完成，前端不再碰后台 JWT。
  *
- * 背景：后台编辑的是草稿，客户看到的仍是已发布内容。预览要显示**草稿的样子**，
- * 否则改完文案看不到效果，等于没有预览。
+ * 背景：后台编辑的是草稿，客户看到的仍是已发布内容。预览要显示**草稿的样子**。
+ * 演进过程：
+ *   老做法：iframe 地址带 ?pt=<后台登录 token>，前端拿这个 30 天有效期的 JWT
+ *           去请求 /api/admin/content/draft，再把草稿叠到已发布数据上。
+ *           问题：长期令牌进了 URL / 浏览器历史 / 日志，泄露面太大。
+ *   现做法：后台先 POST /api/preview/session 换一次性短效码（TTL 5 分钟），
+ *           iframe 打开 /api/preview/page?code=...；服务端消费 code 后注入
+ *           短效会话码（x-preview-token 头），/api/site 看到这个头就把草稿
+ *           合并进响应。URL 里不再出现长期 JWT。
  *
- * 做法：H5 页面由后台 iframe 打开，地址上带 ?pt=<后台登录 token>。
- *  - 有 pt → 额外请求一次 /api/admin/content/draft，把草稿里的可编辑面覆盖到已发布数据上；
- *  - 没有 pt（正常用户访问）→ 什么都不做，直接返回已发布数据。
+ * 所以这里只是兼容壳：`?pt=` 入口的**前端使用已删除**（不再读 URL 里的 token），
+ * 保留函数名是为了不动调用点，业务上它不再需要做任何事。
  *
- * 只在内存里缓存一次，避免预览里每翻一个页面都打一次接口。
+ * TODO(backend): FastAPP_Server/src/routes/preview.ts 里 /api/preview/page?token=
+ * 的兼容分支仍认 JWT，确认没有老客户端后再删。
  */
-import type { SiteContent, SiteConfig } from '@/shared/types'
-import { API_BASE } from '@/api/http'
+import type { SiteContent } from '@/shared/types'
 
-interface DraftPayload {
-  studio?: Partial<SiteContent['studio']>
-  settings?: {
-    businessHours?: SiteConfig['businessHours']
-    payment?: SiteConfig['payment']
-    policies?: Record<string, string>
-  }
-  texts?: Record<string, string>
-  packages?: SiteContent['packages']
-  partners?: SiteContent['partners']
-  notices?: SiteContent['notices']
-  comicCons?: SiteContent['comicCons']
-}
-
-function previewToken(): string {
-  if (typeof window === 'undefined') return ''
-  try {
-    return new URLSearchParams(window.location.search).get('pt') ?? ''
-  } catch {
-    return ''
-  }
-}
-
-let cache: { token: string; payload: DraftPayload | null } | null = null
-
-async function loadDraft(token: string): Promise<DraftPayload | null> {
-  if (cache && cache.token === token) return cache.payload
-  try {
-    const res = await fetch(`${API_BASE}/api/admin/content/draft`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (!res.ok) {
-      cache = { token, payload: null }
-      return null
-    }
-    const body = (await res.json()) as { data?: { draft?: { payload?: DraftPayload } | null } }
-    const payload = body?.data?.draft?.payload ?? null
-    cache = { token, payload }
-    return payload
-  } catch {
-    cache = { token, payload: null }
-    return null
-  }
-}
-
-/** 把草稿叠到已发布数据上；没有 pt 或没有草稿时原样返回。 */
+/**
+ * @deprecated 草稿覆盖已在服务端 /api/site + x-preview-token 完成；
+ * 前端不再读取、也不再使用 `?pt=` 里的长期 JWT。
+ */
 export async function withPreviewDraft(site: SiteContent): Promise<SiteContent> {
-  const token = previewToken()
-  if (!token) return site
-  const draft = await loadDraft(token)
-  if (!draft) return site
-
-  const cfg: SiteConfig = { ...site.config, ...(draft.settings ?? {}) }
-  if (draft.settings?.policies) {
-    cfg.policies = { ...(site.config.policies ?? {}), ...draft.settings.policies }
-  }
-
-  return {
-    ...site,
-    studio: { ...site.studio, ...(draft.studio ?? {}) },
-    texts: { ...(site.texts ?? {}), ...(draft.texts ?? {}) },
-    config: cfg,
-    packages: draft.packages ?? site.packages,
-    partners: draft.partners ?? site.partners,
-    notices: draft.notices ?? site.notices,
-    comicCons: draft.comicCons ?? site.comicCons,
-  }
+  return site
 }

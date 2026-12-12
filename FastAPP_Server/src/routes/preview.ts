@@ -53,7 +53,9 @@ previewRouter.get('/page', (req, res) => {
   // 新流程：一次性 code 换令牌，用后即焚
   const code = String(req.query.code ?? '')
   let token = code ? consumePreviewCode(code) : null
-  // 兼容老 console：仍然接受 ?token=<JWT>（deprecated，等 console 改完就删）
+  // 兼容老 console：仍然接受 ?token=<JWT>。
+  // TODO(remove-legacy-preview-token)：后台 console 已改成先换一次性 code（Content.tsx），
+  // 确认线上没有老版本后再删掉下面这个分支，只保留 ?code= 一种入口。
   if (!token) {
     const legacy = String(req.query.token ?? '')
     if (legacy && merchantTokenOk(legacy)) token = legacy
