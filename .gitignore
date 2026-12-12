@@ -16,9 +16,11 @@ uploads/
 logs/
 
 # 密钥与环境变量
+# 除 *.example 模板外，任何 .env / .env.local / .env.production 都不得进库
 .env
 .env.*
 !.env.example
+!.env*.example
 secrets.json
 
 # 打包产物（每次部署生成的 tgz 不进库）

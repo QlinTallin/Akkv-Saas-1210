@@ -1,6 +1,11 @@
 node_modules/
 dist/
 dist-weapp/
+# 环境变量：只允许模板进库
+.env
+.env.*
+!.env.example
+!.env*.example
 .DS_Store
 *.log
 .temp/
