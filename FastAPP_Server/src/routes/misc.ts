@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import multer from 'multer'
+import path from 'node:path'
 import { z } from 'zod'
 import { requireAuth, requirePhoneBound } from '../auth'
 import { config } from '../config'
@@ -9,6 +10,15 @@ import { tenantId } from '../lib/tenant'
 import { newId } from '../lib/id'
 import { assertOwnOrder } from '../lib/ownership'
 import { extForFileType, mimeForFileType, sniffFileType, type AllowedFileType } from '../lib/fileType'
+import {
+  checkUploadTotalSize,
+  cleanupUploadFiles,
+  createAdaptiveUploadStorage,
+  createUploadSemaphore,
+  fileBodyForStorage,
+  formatUploadLog,
+  readFileHead,
+} from '../lib/uploadAdaptive'
 import { buildKey, extOf, storage } from '../storage'
 import type { StorageKind } from '../storage'
 
@@ -65,8 +75,15 @@ function parseOrderFileKind(raw: unknown): OrderFileKind {
 // 一次最多 20 张（桌面端"全选导入"一屏的量；更多请分批，multer 会回 TOO_MANY_FILES）
 const MAX_UPLOAD_FILES = 20
 
+/** uploads 根目录（与 index.ts / 本地存储驱动保持一致） */
+export const uploadsRootDir = path.isAbsolute(config.upload.dir) ? config.upload.dir : path.join(process.cwd(), config.upload.dir)
+
+// 自适应存储：小文件进内存，大文件（> UPLOAD_STREAM_THRESHOLD_MB）边收边写临时文件
+const adaptive = createAdaptiveUploadStorage({ uploadsRoot: uploadsRootDir })
+export const uploadStorageStats = adaptive.stats
+
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: adaptive.engine,
   // 超限由 http.ts 的 translateMulterError 翻译成 413 FILE_TOO_LARGE：
   // 以前这个错误没人接，客户端只看到 500「服务器内部错误」。
   limits: { fileSize: config.upload.maxMb * 1024 * 1024, files: MAX_UPLOAD_FILES },
@@ -74,12 +91,38 @@ const upload = multer({
   // 类型在路由里逐张判定（sniffFileType 只认文件头），单张失败带自己的 code。
 })
 
+/**
+ * 上传并发闸：进程内最多同时 3 个请求进入上传/落盘阶段，多出来的排队；
+ * 排队超过 30s 回 503 TOO_BUSY。放在 multer 之前，避免并发请求先各吃几百 MB 内存。
+ */
+export const uploadSemaphore = createUploadSemaphore()
+
+const uploadGate: import('express').RequestHandler = (req, res, next) => {
+  uploadSemaphore
+    .acquire()
+    .then((release) => {
+      let released = false
+      const done = (): void => {
+        if (released) return
+        released = true
+        release()
+      }
+      res.on('finish', done)
+      res.on('close', done)
+      next()
+    })
+    .catch(next)
+}
+
 // field 'file'：老客户端（桌面 0.7.1 / 安卓 / 小程序）单张上传的字段名，保持兼容；
 // field 'files'：多图一次传，最多 20 张。两条路径都走同一套落盘逻辑。
 export const uploadFields = upload.fields([
   { name: 'file', maxCount: 1 },
   { name: 'files', maxCount: MAX_UPLOAD_FILES },
 ])
+
+/** 并发闸 + multer 的组合中间件（路由挂这个；uploadFields 单独导出给老测试用） */
+export const uploadMiddleware: import('express').RequestHandler[] = [uploadGate, uploadFields]
 
 /** 声明类型过滤：客户端把 type 写错（如 text/plain）要在落盘前拒掉；generic 交给文件头判定 */
 const DECLARED_OK = /^(image\/(jpe?g|png|webp|gif)|application\/(pdf|zip|x-zip-compressed))$/i
@@ -103,12 +146,14 @@ interface StoredUpload {
  * 单张图落盘 —— 单张失败只影响这一张（多图接口会把它收进 errors 数组）。
  * 只信任文件头，不信任客户端声明的 Content-Type / 扩展名。
  */
-export function checkUploadFileType(file: { mimetype?: string; buffer: Buffer }): AllowedFileType {
+export function checkUploadFileType(file: { mimetype?: string; buffer?: Buffer; tempPath?: string }): AllowedFileType {
   const declared = (file.mimetype ?? '').toLowerCase()
   if (!DECLARED_GENERIC.has(declared) && !DECLARED_OK.test(declared)) {
     throw new ApiError(400, `不支持的文件类型：${file.mimetype || '未知'}（只支持 jpg / png / webp / gif / pdf / zip）`, 'BAD_FILE_TYPE')
   }
-  const type = sniffFileType(file.buffer)
+  // 大文件走临时文件时只读文件头 64 字节判定格式，不把 30MB 原图读回内存
+  const head = file.buffer ?? readFileHead(file)
+  const type = sniffFileType(head)
   if (!type) {
     throw new ApiError(
       400,
@@ -122,7 +167,8 @@ export function checkUploadFileType(file: { mimetype?: string; buffer: Buffer })
 async function persistOneUpload(file: Express.Multer.File, ctx: UploadContext): Promise<StoredUpload> {
   const type = checkUploadFileType(file)
   const key = buildKey(ctx.storageKind, extForFileType(type))
-  await storage().put({ key, body: file.buffer, contentType: mimeForFileType(type) })
+  // 小文件给 Buffer，大文件给临时文件的读流：大图不会整块进内存
+  await storage().put({ key, body: fileBodyForStorage(file), contentType: mimeForFileType(type) })
   const url = await storage().url(key)
   await exec('INSERT INTO uploads (id, user_id, path, url, size) VALUES (?,?,?,?,?)', [
     newId(),
@@ -159,67 +205,77 @@ miscRouter.post(
   requireAuth,
   // 游客只能浏览：上传（包括往订单里传文件）必须先绑手机号
   requirePhoneBound,
-  uploadFields,
+  // 并发闸必须包住 multer：否则 10 个并发请求会先各自把文件收进内存/临时盘再排队
+  ...uploadMiddleware,
   h(async (req, res) => {
     const byField = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>
     const single = byField.file ?? []
     const many = byField.files ?? []
     const all = [...single, ...many]
-    if (!all.length) {
-      throw ApiError.badRequest('没有收到文件（字段名用 file 或 files）', 'NO_FILE')
-    }
-    // 'file' 单张 → 保持老契约（data 直接是 URL 字符串）；
-    // 'files' 多图 → 返回逐张结果（前端 uploadMany 可据此显示"成功 N 张 / 失败 M 张"）。
-    const multiMode = many.length > 0
-
-    // orderId 只解析/鉴权一次，避免 20 张图查 20 次订单
-    const orderIdRaw = String(req.body?.orderId ?? '').trim()
-    let orderId: string | null = null
-    if (orderIdRaw) {
-      if (orderIdRaw.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
-      const row = await one<{ id: string; user_id: string; photographer: string }>(
-        'SELECT id, user_id, photographer FROM orders WHERE id = ? LIMIT 1',
-        [orderIdRaw],
-      )
-      if (!row) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-      const isMerchant = req.user!.role === 'admin' || req.user!.role === 'photographer'
-      if (isMerchant) {
-        // 摄影师只能往自己负责的订单里传；以前这里商家直接放行，等于跨摄影师可写
-        assertOwnOrder(row, req.user!)
-      } else if (row.user_id !== req.user!.id) {
-        throw ApiError.forbidden('不能往别人的订单里传文件', 'FORBIDDEN')
+    try {
+      if (!all.length) {
+        throw ApiError.badRequest('没有收到文件（字段名用 file 或 files）', 'NO_FILE')
       }
-      orderId = row.id
-    }
+      // 单文件超限由 multer 的 fileSize 拦（413 FILE_TOO_LARGE，见 http.ts）；
+      // 这里再卡一道"单次请求合计"，防止 20×30MB 把内存/带宽打满
+      checkUploadTotalSize(all)
+      // 'file' 单张 → 保持老契约（data 直接是 URL 字符串）；
+      // 'files' 多图 → 返回逐张结果（前端 uploadMany 可据此显示"成功 N 张 / 失败 M 张"）。
+      const multiMode = many.length > 0
 
-    const ctx: UploadContext = {
-      userId: req.user!.id,
-      storageKind: parseKind(req.body?.kind),
-      orderFileKind: parseOrderFileKind(req.body?.fileKind),
-      orderId,
-    }
-
-    if (!multiMode) {
-      const stored = await persistOneUpload(all[0], ctx)
-      ok(res, stored.url)
-      return
-    }
-
-    // 逐张落库：一张失败不影响其它张，errors 里带上每张自己的 code + message
-    const files: StoredUpload[] = []
-    const errors: { name: string; code: string; message: string }[] = []
-    for (const file of all) {
-      try {
-        files.push(await persistOneUpload(file, ctx))
-      } catch (err) {
-        const e = err as { code?: string; message?: string }
-        errors.push({ name: file.originalname, code: e.code ?? 'UPLOAD_FAILED', message: e.message ?? '上传失败' })
+      // orderId 只解析/鉴权一次，避免 20 张图查 20 次订单
+      const orderIdRaw = String(req.body?.orderId ?? '').trim()
+      let orderId: string | null = null
+      if (orderIdRaw) {
+        if (orderIdRaw.length !== 26) throw ApiError.badRequest('orderId 格式不对', 'BAD_ORDER_ID')
+        const row = await one<{ id: string; user_id: string; photographer: string }>(
+          'SELECT id, user_id, photographer FROM orders WHERE id = ? LIMIT 1',
+          [orderIdRaw],
+        )
+        if (!row) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+        const isMerchant = req.user!.role === 'admin' || req.user!.role === 'photographer'
+        if (isMerchant) {
+          // 摄影师只能往自己负责的订单里传；以前这里商家直接放行，等于跨摄影师可写
+          assertOwnOrder(row, req.user!)
+        } else if (row.user_id !== req.user!.id) {
+          throw ApiError.forbidden('不能往别人的订单里传文件', 'FORBIDDEN')
+        }
+        orderId = row.id
       }
+
+      const ctx: UploadContext = {
+        userId: req.user!.id,
+        storageKind: parseKind(req.body?.kind),
+        orderFileKind: parseOrderFileKind(req.body?.fileKind),
+        orderId,
+      }
+
+      if (!multiMode) {
+        const stored = await persistOneUpload(all[0], ctx)
+        ok(res, stored.url)
+        return
+      }
+
+      // 逐张落库：一张失败不影响其它张，errors 里带上每张自己的 code + message
+      const files: StoredUpload[] = []
+      const errors: { name: string; code: string; message: string }[] = []
+      for (const file of all) {
+        try {
+          files.push(await persistOneUpload(file, ctx))
+        } catch (err) {
+          const e = err as { code?: string; message?: string }
+          errors.push({ name: file.originalname, code: e.code ?? 'UPLOAD_FAILED', message: e.message ?? '上传失败' })
+        }
+      }
+      if (!files.length) {
+        throw new ApiError(400, errors[0]?.message ?? '全部文件上传失败', errors[0]?.code ?? 'UPLOAD_FAILED')
+      }
+      ok(res, { files, errors })
+    } finally {
+      // 无论成功、部分失败还是抛错，都要清掉大文件留下的临时文件
+      cleanupUploadFiles(all)
+      if (all.length) console.log(formatUploadLog(all))
     }
-    if (!files.length) {
-      throw new ApiError(400, errors[0]?.message ?? '全部文件上传失败', errors[0]?.code ?? 'UPLOAD_FAILED')
-    }
-    ok(res, { files, errors })
   }),
 )
 

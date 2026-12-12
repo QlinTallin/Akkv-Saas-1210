@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream'
+
 /**
  * 存储驱动契约。
  *
@@ -12,7 +14,11 @@ export type StorageKind = 'photos' | 'retouch' | 'delivery' | 'avatars' | 'misc'
 
 export interface PutInput {
   key: string
-  body: Buffer
+  /**
+   * 大文件上传时给 Readable（边收边转存，服务端内存只占块大小），
+   * 小文件给 Buffer。驱动内部两者都要支持。
+   */
+  body: Buffer | Readable
   contentType: string
   /** 默认一年：图片内容不变，改图会换 key，所以可以长时间缓存 */
   cacheControl?: string

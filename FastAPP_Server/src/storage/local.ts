@@ -1,4 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { Readable } from 'node:stream'
 import path from 'node:path'
 import { config } from '../config'
 import type { PutInput, StorageDriver, UrlOptions } from './types'
@@ -32,7 +35,12 @@ export function createLocalDriver(): StorageDriver {
     async put({ key, body }: PutInput): Promise<void> {
       const abs = absOf(key)
       mkdirSync(path.dirname(abs), { recursive: true })
-      writeFileSync(abs, body)
+      if (Buffer.isBuffer(body)) {
+        writeFileSync(abs, body)
+      } else {
+        // 大文件流式落盘：内存占用只是 64KB 块，不会把 30MB 原图整块读进堆
+        await pipeline(body as Readable, createWriteStream(abs))
+      }
     },
 
     async remove(key: string): Promise<void> {
