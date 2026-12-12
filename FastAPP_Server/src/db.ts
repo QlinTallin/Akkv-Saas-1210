@@ -75,6 +75,16 @@ export async function txQuery<T = Record<string, unknown>>(
   return rows as unknown as T[]
 }
 
+/** 事务内写操作：拿 ResultSetHeader 判断 affectedRows（乐观锁状态更新用） */
+export async function txExec(
+  conn: PoolConnection,
+  sql: string,
+  params: unknown[] = [],
+): Promise<ResultSetHeader> {
+  const [result] = await conn.query<ResultSetHeader>(sql, params)
+  return result
+}
+
 /** 下划线 → 小驼峰，用于把整行直接转成 API 形状 */
 export function camelize<T extends Record<string, unknown>>(row: T): Record<string, unknown> {
   const out: Record<string, unknown> = {}
