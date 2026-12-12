@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireAdmin, requireAuth, requireMerchant } from '../auth'
 import { exec, one, query } from '../db'
 import { ApiError, h, ok } from '../http'
+import { tenantId } from '../lib/tenant'
 import { newId } from '../lib/id'
 import { isDate, todayStr } from '../lib/time'
 import {
@@ -65,12 +66,12 @@ adminContentRouter.get(
       settings,
       comicMedia,
     ] = await Promise.all([
-      query('SELECT * FROM packages ORDER BY sort, id'),
-      query('SELECT * FROM comic_cons ORDER BY start_date DESC, sort'),
-      query('SELECT * FROM notices ORDER BY pinned DESC, published_at DESC'),
-      query('SELECT * FROM equipment ORDER BY category, sort, id'),
-      query('SELECT * FROM partners ORDER BY sort, id'),
-      query('SELECT * FROM photos ORDER BY sort, id'),
+      query('SELECT * FROM packages WHERE tenant_id = ? ORDER BY sort, id', [tenantId()]),
+      query('SELECT * FROM comic_cons WHERE tenant_id = ? ORDER BY start_date DESC, sort', [tenantId()]),
+      query('SELECT * FROM notices WHERE tenant_id = ? ORDER BY pinned DESC, published_at DESC', [tenantId()]),
+      query('SELECT * FROM equipment WHERE tenant_id = ? ORDER BY category, sort, id', [tenantId()]),
+      query('SELECT * FROM partners WHERE tenant_id = ? ORDER BY sort, id', [tenantId()]),
+      query('SELECT * FROM photos WHERE tenant_id = ? ORDER BY sort, id', [tenantId()]),
       query<{ k: string; v: string }>('SELECT k, v FROM texts ORDER BY k'),
       query<{ k: string; v: unknown }>('SELECT k, v FROM settings ORDER BY k'),
       query<ComicMediaRow>('SELECT id, con_id, url, kind, sort, created_at FROM comic_media ORDER BY con_id, sort, id'),
@@ -1033,7 +1034,7 @@ adminContentRouter.get(
         ORDER BY o.scheduled_date DESC`,
       params,
     )
-    const equipment = await query<Record<string, unknown>>('SELECT * FROM equipment ORDER BY category, sort, id')
+    const equipment = await query<Record<string, unknown>>('SELECT * FROM equipment WHERE tenant_id = ? ORDER BY category, sort, id', [tenantId()])
     ok(res, {
       equipment: equipment.map((row) => mapEquipment(row)),
       usage: rows.map((r) => ({

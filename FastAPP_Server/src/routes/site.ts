@@ -6,6 +6,7 @@ import { h, ok } from '../http'
 import { mapPackage, mapPhoto, type PackageRow, type PhotoRow } from '../lib/mappers'
 import { DEFAULT_HOURS, loadBusinessHours } from '../services/schedule'
 import { readPolicies } from '../lib/policies'
+import { tenantId } from '../lib/tenant'
 
 export const siteRouter = Router()
 
@@ -61,8 +62,9 @@ siteRouter.get(
       photographers,
       comicMedia,
     ] = await Promise.all([
-        query<PackageRow>('SELECT * FROM packages WHERE active = 1 ORDER BY sort, id'),
-        query<PhotoRow>('SELECT id, url, title, category, brand_id, featured, hero, ratio FROM photos ORDER BY sort, id'),
+        query<PackageRow>('SELECT * FROM packages WHERE active = 1 AND tenant_id = ? ORDER BY sort, id', [tenantId()]),
+        query<PhotoRow>('SELECT id, url, title, category, brand_id, featured, hero, ratio FROM photos WHERE tenant_id = ? ORDER BY sort, id',
+          [tenantId()]),
         query<{
           id: string
           name: string
@@ -71,20 +73,25 @@ siteRouter.get(
           end_date: string
           location: string
           description: string | null
-        }>('SELECT id, name, cover_url, start_date, end_date, location, description FROM comic_cons ORDER BY sort, start_date'),
+        }>('SELECT id, name, cover_url, start_date, end_date, location, description FROM comic_cons WHERE tenant_id = ? ORDER BY sort, start_date',
+          [tenantId()]),
         query<{ id: string; name: string; category: string; brand: string; icon: string | null }>(
-          'SELECT id, name, category, brand, icon FROM equipment ORDER BY sort, id',
+          'SELECT id, name, category, brand, icon FROM equipment WHERE tenant_id = ? ORDER BY sort, id',
+          [tenantId()],
         ),
         query<{ id: string; name: string; category: string; logo_url: string | null; icon: string | null }>(
-          'SELECT id, name, category, logo_url, icon FROM partners ORDER BY sort, id',
+          'SELECT id, name, category, logo_url, icon FROM partners WHERE tenant_id = ? ORDER BY sort, id',
+          [tenantId()],
         ),
         query<{ id: string; title: string; content: string; published_at: string; pinned: number }>(
-          'SELECT id, title, content, published_at, pinned FROM notices ORDER BY pinned DESC, published_at DESC LIMIT 20',
+          'SELECT id, title, content, published_at, pinned FROM notices WHERE tenant_id = ? ORDER BY pinned DESC, published_at DESC LIMIT 20',
+          [tenantId()],
         ),
         query<KVRow>('SELECT k, v FROM texts'),
         query<SettingRow>('SELECT k, v FROM settings'),
         query<{ value: string; label: string; intro: string | null; avatar_url: string | null; active: number }>(
-          'SELECT value, label, intro, avatar_url, active FROM photographers ORDER BY sort',
+          'SELECT value, label, intro, avatar_url, active FROM photographers WHERE tenant_id = ? ORDER BY sort',
+          [tenantId()],
         ),
         // 漫展宣传图（021 迁移）。表不在时这里会 500，属预期：迁移没跑就该暴露出来。
         query<ComicMediaRow>('SELECT id, con_id, url, kind, sort FROM comic_media ORDER BY con_id, sort, id'),

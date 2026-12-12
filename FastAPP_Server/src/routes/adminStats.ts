@@ -2,8 +2,9 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth, requireMerchant } from '../auth'
 import { query } from '../db'
-import { h, ok } from '../http'
+import { ApiError, h, ok } from '../http'
 import { requirePermission } from '../lib/permGuard'
+import { tenantId } from '../lib/tenant'
 import { addDays, todayStr } from '../lib/time'
 
 export const adminStatsRouter = Router()
@@ -33,8 +34,18 @@ adminStatsRouter.get(
     const to = q.to ?? todayStr()
     const from = q.from ?? addDays(to, -29)
 
-    const base = 'WHERE scheduled_date BETWEEN ? AND ?'
-    const params = [from, to]
+    // 数据范围：店长看全店；摄影师（即使被授予了 finance:read）只看自己的单。
+    // 不按摄影师收窄的话，摄影师能从这个接口读到别人的营收。
+    const scopePhotographer = statsPhotographer(req.user!)
+    const where: string[] = ['scheduled_date BETWEEN ? AND ?']
+    const params: unknown[] = [from, to]
+    where.push('tenant_id = ?')
+    params.push(tenantId())
+    if (scopePhotographer) {
+      where.push('photographer = ?')
+      params.push(scopePhotographer)
+    }
+    const base = `WHERE ${where.join(' AND ')}`
 
     const [totals, byDay, byPhotographer, byPackage, byStatus] = await Promise.all([
       query<{
@@ -92,7 +103,10 @@ adminStatsRouter.get(
         WHERE status = 'delivered'
           AND delivered_at IS NOT NULL
           AND deliver_deadline IS NOT NULL
-          AND delivered_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)`,
+          AND delivered_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)
+          AND tenant_id = ?
+          ${scopePhotographer ? 'AND photographer = ?' : ''}`,
+      scopePhotographer ? [tenantId(), scopePhotographer] : [tenantId()],
     )
     const ontimeTotal = Number(ontimeRows[0]?.delivered ?? 0)
     const ontimeCount = Number(ontimeRows[0]?.ontime ?? 0)
@@ -139,6 +153,14 @@ adminStatsRouter.get(
     })
   }),
 )
+
+/** 统计接口的数据范围：admin → 全店；photographer → 只能自己的单（没绑定摄影师直接拒绝，绝不放大成全店） */
+export function statsPhotographer(user: { role: string; photographer?: string | null }): string | null {
+  if (user.role === 'admin') return null
+  const photographer = String(user.photographer ?? '').trim()
+  if (!photographer) throw ApiError.forbidden('账号没有绑定摄影师，看不了营业数据', 'NO_PHOTOGRAPHER')
+  return photographer
+}
 
 function daysBetween(a: string, b: string): number {
   const ms = new Date(`${b}T00:00:00+08:00`).getTime() - new Date(`${a}T00:00:00+08:00`).getTime()
