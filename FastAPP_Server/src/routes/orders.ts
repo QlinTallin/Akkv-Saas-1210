@@ -9,6 +9,7 @@ import { computeDeadlines, withDeadline } from '../lib/deadline'
 import { pluginFsName } from '../lib/plugin'
 import { readPolicies, type ReadPolicies } from '../lib/policies'
 import { calcAmounts, couponDiscount, subtotalOf, type DepositRule } from '../lib/money'
+import { assertOrderAccess } from '../lib/ownership'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
 import { selectSubmitNextStatus } from '../lib/orderFlow'
 import { addReferences, canAddReferences, listReferences, referenceBodySchema } from '../lib/references'
@@ -16,6 +17,7 @@ import { diffDays, isDate, minutesOf, todayStr } from '../lib/time'
 import { bookSlot, releaseSlot } from '../services/schedule'
 import { buildPayParams, createJsapiPrepay, isWxpayConfigured } from '../lib/wxpay'
 import { sendOrderCreatedMail } from '../lib/mail'
+import { tenantId } from '../lib/tenant'
 import {
   assertCustomerOwnsOrder,
   customerMessageSchema,
@@ -35,7 +37,10 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
-  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? AND tenant_id = ? LIMIT 1`, [
+    id,
+    tenantId(),
+  ])
 }
 
 /**
@@ -90,10 +95,6 @@ async function loadDepositRule(): Promise<DepositRule> {
   }
 }
 
-function isMerchant(role: string): boolean {
-  return role === 'admin' || role === 'photographer'
-}
-
 // ------------------------------------------------------------
 // GET /api/orders?status=xxx —— 我的订单
 // ------------------------------------------------------------
@@ -104,8 +105,8 @@ ordersRouter.get(
   requirePhoneBound,
   h(async (req, res) => {
     const status = String(req.query.status ?? '').trim()
-    const params: unknown[] = [req.user!.id]
-    let sql = `SELECT ${ORDER_FIELDS} FROM orders WHERE user_id = ?`
+    const params: unknown[] = [req.user!.id, tenantId()]
+    let sql = `SELECT ${ORDER_FIELDS} FROM orders WHERE user_id = ? AND tenant_id = ?`
     if (status) {
       sql += ' AND status = ?'
       params.push(status)
@@ -133,9 +134,8 @@ ordersRouter.get(
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
-      throw ApiError.forbidden('无权查看这个订单', 'NOT_ORDER_OWNER')
-    }
+    // 商户端详情读接口也走这里（admin 不限，摄影师只能看自己的单，客户按 user_id/手机号）
+    assertOrderAccess(req.user!, order)
     ok(res, { ...withDeadline(customerOrderView(order)), messages: await messagesOfOrder(order.id) })
   }),
 )
@@ -194,9 +194,7 @@ ordersRouter.get(
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
-      throw ApiError.forbidden('无权查看这个订单的参考资料', 'NOT_ORDER_OWNER')
-    }
+    assertOrderAccess(req.user!, order)
     ok(res, await listReferences(order.id))
   }),
 )
@@ -343,8 +341,8 @@ ordersRouter.post(
           id, order_no, user_id, photographer, status, service_type, package_id, package_name, package_price,
           guest_count, total_amount, deposit_amount, balance_amount, discount_amount, paid_amount,
           scheduled_date, slot_start, slot_end, duration_min, buffer_min, location_type, location_detail,
-          contact_name, contact_phone, contact_wechat, coupon_id, note, select_deadline, deliver_deadline
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          contact_name, contact_phone, contact_wechat, coupon_id, note, select_deadline, deliver_deadline, tenant_id
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           orderId,
           orderNo,
@@ -375,6 +373,7 @@ ordersRouter.post(
           input.note ?? null,
           deadlines.selectDeadline,
           deadlines.deliverDeadline,
+          tenantId(),
         ],
       )
 
@@ -745,9 +744,7 @@ ordersRouter.get(
     const id = req.params.id as string
     const order = await loadOrder(id)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    if (order.user_id !== req.user!.id && !isMerchant(req.user!.role)) {
-      throw ApiError.forbidden('只能查看自己的订单', 'NOT_ORDER_OWNER')
-    }
+    assertOrderAccess(req.user!, order)
     const [files, selections] = await Promise.all([previewFilesOfOrder(id), selectionsOfOrder(id)])
     ok(res, { files, selections, order: { id: order.id, status: order.status } })
   }),

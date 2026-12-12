@@ -27,6 +27,41 @@ export function assertOwnOrder(row: OrderOwnable, actor: Actor): void {
   }
 }
 
+/** 订单归属判断用的 actor：比 Actor 多 id / phone，客户也能判 */
+export interface OrderViewer extends Actor {
+  id: string
+  /** 客户账号绑定的手机号；补录单/老数据没有 user_id 时按手机号认领 */
+  phone?: string | null
+}
+
+export interface OrderAccessRow extends OrderOwnable {
+  user_id?: string | null
+  contact_phone?: string | null
+}
+
+/**
+ * 读订单（详情/参考资料/选图）的归属判断：
+ *   - admin 不限；
+ *   - photographer 只能看自己负责的单（含未绑定摄影师的账号一律拒绝）；
+ *   - customer 按 user_id 判；历史补录单 user_id 可能为空/占位，再按手机号兜底。
+ *
+ * 写接口仍用 assertOwnOrder（403）：读接口用 404，避免通过状态码探测订单是否存在。
+ */
+export function canAccessOrder(viewer: OrderViewer, order: OrderAccessRow): boolean {
+  if (viewer.role === 'admin') return true
+  if (viewer.role === 'photographer') {
+    return !!viewer.photographer && order.photographer === viewer.photographer
+  }
+  if (order.user_id && order.user_id === viewer.id) return true
+  return !!viewer.phone && !!order.contact_phone && order.contact_phone === viewer.phone
+}
+
+/** 读订单接口统一走这里：越权一律 404（不区分'不存在'和'不是你的'，避免探测） */
+export function assertOrderAccess(viewer: OrderViewer, order: OrderAccessRow): void {
+  if (canAccessOrder(viewer, order)) return
+  throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
+}
+
 /** 摄影师只能给自己排期 / 建单；店长不限 */
 export function assertPhotographerScope(actor: Actor, photographer: string): void {
   if (actor.role === 'admin') return
