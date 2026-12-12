@@ -5,9 +5,10 @@ import { requireAuth, requirePhoneBound } from '../auth'
 import { config } from '../config'
 import { exec, one, query } from '../db'
 import { ApiError, h, ok } from '../http'
+import { tenantId } from '../lib/tenant'
 import { newId } from '../lib/id'
 import { assertOwnOrder } from '../lib/ownership'
-import { extForFileType, mimeForFileType, sniffFileType } from '../lib/fileType'
+import { extForFileType, mimeForFileType, sniffFileType, type AllowedFileType } from '../lib/fileType'
 import { buildKey, extOf, storage } from '../storage'
 import type { StorageKind } from '../storage'
 
@@ -75,7 +76,7 @@ const upload = multer({
 
 // field 'file'：老客户端（桌面 0.7.1 / 安卓 / 小程序）单张上传的字段名，保持兼容；
 // field 'files'：多图一次传，最多 20 张。两条路径都走同一套落盘逻辑。
-const uploadFields = upload.fields([
+export const uploadFields = upload.fields([
   { name: 'file', maxCount: 1 },
   { name: 'files', maxCount: MAX_UPLOAD_FILES },
 ])
@@ -102,7 +103,7 @@ interface StoredUpload {
  * 单张图落盘 —— 单张失败只影响这一张（多图接口会把它收进 errors 数组）。
  * 只信任文件头，不信任客户端声明的 Content-Type / 扩展名。
  */
-async function persistOneUpload(file: Express.Multer.File, ctx: UploadContext): Promise<StoredUpload> {
+export function checkUploadFileType(file: { mimetype?: string; buffer: Buffer }): AllowedFileType {
   const declared = (file.mimetype ?? '').toLowerCase()
   if (!DECLARED_GENERIC.has(declared) && !DECLARED_OK.test(declared)) {
     throw new ApiError(400, `不支持的文件类型：${file.mimetype || '未知'}（只支持 jpg / png / webp / gif / pdf / zip）`, 'BAD_FILE_TYPE')
@@ -115,6 +116,11 @@ async function persistOneUpload(file: Express.Multer.File, ctx: UploadContext): 
       'BAD_FILE_CONTENT',
     )
   }
+  return type
+}
+
+async function persistOneUpload(file: Express.Multer.File, ctx: UploadContext): Promise<StoredUpload> {
+  const type = checkUploadFileType(file)
   const key = buildKey(ctx.storageKind, extForFileType(type))
   await storage().put({ key, body: file.buffer, contentType: mimeForFileType(type) })
   const url = await storage().url(key)
@@ -262,7 +268,7 @@ miscRouter.get(
       content: string
       published_at: string
       pinned: number
-    }>('SELECT id, title, content, published_at, pinned FROM notices ORDER BY pinned DESC, published_at DESC')
+    }>('SELECT id, title, content, published_at, pinned FROM notices WHERE tenant_id = ? ORDER BY pinned DESC, published_at DESC', [tenantId()])
     ok(
       res,
       rows.map((n) => ({
@@ -288,7 +294,7 @@ miscRouter.get(
       category: string
       brand: string
       icon: string | null
-    }>('SELECT id, name, category, brand, icon FROM equipment ORDER BY category, sort')
+    }>('SELECT id, name, category, brand, icon FROM equipment WHERE tenant_id = ? ORDER BY category, sort', [tenantId()])
     ok(
       res,
       list.map((e) => ({
