@@ -1,11 +1,21 @@
 import { Router } from 'express'
-import { exec, one, tx } from '../db'
+import { tx } from '../db'
 import { ApiError, h } from '../http'
 import { decryptNotifyResource, verifyNotifySignature } from '../lib/wxpay'
 import { assertTransition, type OrderStatus } from '../lib/order-status'
 import { newId } from '../lib/id'
 
 export const payRouter = Router()
+
+/**
+ * 商户单号 → (订单号, 阶段)。下单时 out_trade_no = order_no + 'D' | 'B'。
+ * 纯函数，单测直接覆盖：'...D' 是定金，'...B' 是尾款，其它后缀按定金兼容老单。
+ */
+export function parseOutTradeNo(outTradeNo: string): { orderNo: string; stage: 'deposit' | 'balance' } {
+  const suffix = outTradeNo.slice(-1)
+  const stage: 'deposit' | 'balance' = suffix === 'B' ? 'balance' : 'deposit'
+  return { orderNo: outTradeNo.slice(0, -1), stage }
+}
 
 /**
  * POST /api/pay/notify —— 微信支付回调
@@ -39,47 +49,50 @@ payRouter.post(
     if (!outTradeNo) throw ApiError.badRequest('回调缺少 out_trade_no', 'PAY_BAD_BODY')
 
     // 下单时 out_trade_no = order_no + 'D' | 'B'
-    const suffix = outTradeNo.slice(-1)
-    const stage: 'deposit' | 'balance' = suffix === 'B' ? 'balance' : 'deposit'
-    const orderNo = outTradeNo.slice(0, -1)
+    const { orderNo, stage } = parseOutTradeNo(outTradeNo)
 
-    const order = await one<
-      {
-        id: string
-        status: string
-        deposit_amount: number
-        balance_amount: number
-        total_amount: number
+    // 幂等 + 并发安全：订单行、支付单行都在同一个事务里先锁后判。
+    // 微信重复回调 / 同一笔支付的两个并发回调，只有一个能把 paid_amount 加上去。
+    const reply = await tx(async (conn) => {
+      const [orderRows] = (await conn.query(
+        'SELECT id, status, deposit_amount, balance_amount, total_amount FROM orders WHERE order_no = ? LIMIT 1 FOR UPDATE',
+        [orderNo],
+      )) as unknown as [
+        Array<{ id: string; status: string; deposit_amount: number; balance_amount: number; total_amount: number }>,
+      ]
+      const order = orderRows[0]
+      if (!order) {
+        console.error('[pay] 回调找不到订单', outTradeNo)
+        throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
       }
-    >('SELECT id, status, deposit_amount, balance_amount, total_amount FROM orders WHERE order_no = ? LIMIT 1', [orderNo])
-    if (!order) {
-      console.error('[pay] 回调找不到订单', outTradeNo)
-      throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    }
 
-    if (data.trade_state !== 'SUCCESS') {
-      await exec('UPDATE payments SET status = ? WHERE order_id = ? AND stage = ?', ['failed', order.id, stage])
-      res.status(200).json({ code: 'SUCCESS', message: 'ignored non-success state' })
-      return
-    }
+      if (data.trade_state !== 'SUCCESS') {
+        // 不把已经 paid 的单改回 failed
+        await conn.query('UPDATE payments SET status = ? WHERE order_id = ? AND stage = ? AND status <> ?', [
+          'failed',
+          order.id,
+          stage,
+          'paid',
+        ])
+        return { code: 'SUCCESS', message: 'ignored non-success state' }
+      }
 
-    const expected = stage === 'deposit' ? order.deposit_amount : order.balance_amount
-    if (paidCents !== expected) {
-      // 金额不符：不落库，留日志给人工处理
-      console.error(`[pay] 金额不符 order=${order.id} stage=${stage} 期望=${expected} 实际=${paidCents}`)
-      throw ApiError.badRequest('支付金额与订单不符', 'PAY_AMOUNT_MISMATCH')
-    }
+      const expected = stage === 'deposit' ? order.deposit_amount : order.balance_amount
+      if (paidCents !== expected) {
+        // 金额不符：不落库，留日志给人工处理
+        console.error(`[pay] 金额不符 order=${order.id} stage=${stage} 期望=${expected} 实际=${paidCents}`)
+        throw ApiError.badRequest('支付金额与订单不符', 'PAY_AMOUNT_MISMATCH')
+      }
 
-    const existing = await one<{ status: string }>('SELECT status FROM payments WHERE order_id = ? AND stage = ? LIMIT 1', [
-      order.id,
-      stage,
-    ])
-    if (existing?.status === 'paid') {
-      res.status(200).json({ code: 'SUCCESS', message: 'already paid' })
-      return
-    }
+      const [payRows] = (await conn.query('SELECT status FROM payments WHERE order_id = ? AND stage = ? LIMIT 1 FOR UPDATE', [
+        order.id,
+        stage,
+      ])) as unknown as [Array<{ status: string }>]
+      if (payRows[0]?.status === 'paid') {
+        // 已经处理过：直接返回成功（微信要求 200，否则会一直重试）
+        return { code: 'SUCCESS', message: 'already paid' }
+      }
 
-    await tx(async (conn) => {
       await conn.query(
         `INSERT INTO payments (id, order_id, stage, amount, provider, status, transaction_id, paid_at)
          VALUES (?,?,?,?,?,?,?,NOW())
@@ -89,6 +102,7 @@ payRouter.post(
 
       if (stage === 'deposit' && order.status === 'pending_deposit') {
         assertTransition(order.status as OrderStatus, 'waiting_shoot', 'system')
+        // 只有本次事务里从 pending_deposit 走到这里才会加金额，重复回调在上面已经 return
         await conn.query('UPDATE orders SET status = ?, paid_amount = paid_amount + ? WHERE id = ?', [
           'waiting_shoot',
           paidCents,
@@ -109,8 +123,9 @@ payRouter.post(
         null,
         JSON.stringify({ amount: paidCents, transactionId: data.transaction_id }),
       ])
+      return { code: 'SUCCESS', message: 'ok' }
     })
 
-    res.status(200).json({ code: 'SUCCESS', message: 'ok' })
+    res.status(200).json(reply)
   }),
 )
