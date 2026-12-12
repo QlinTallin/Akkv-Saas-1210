@@ -7,6 +7,8 @@ import { newId, newOrderNo } from '../lib/id'
 import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
 import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
 import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
+import { assertBookable, countInWindow, overlapsRange } from '../lib/booking'
+import { tenantId } from '../lib/tenant'
 import { canUploadRetouchFrom, COPY_DONE_NEXT_STATUS } from '../lib/orderFlow'
 import { PLAN_EQ_BODY, clampQty, STUDIO_PLAN_KIND } from '../lib/planEquipment'
 import {
@@ -21,14 +23,14 @@ import {
   type PluginPlanRowLike,
 } from '../lib/plugin'
 import { assertQuota } from '../lib/quota'
-import { bookSlot, getMonthSchedule, listWindows, replaceWindows } from '../services/schedule'
+import { bookSlot, getMonthSchedule, listWindows, loadBusinessHours, replaceWindows } from '../services/schedule'
 import { addMinutes, isDate, isMonth, todayStr } from '../lib/time'
 import { acceptedAtAfterPromiseChange, withDeadline, type Deadlines } from '../lib/deadline'
 import { buildZip } from '../lib/zip'
 import { keyFromUrl, buildKey, storage } from '../storage'
 import { deliveryChoiceOf } from '../lib/deliveryTarget'
 import { buildDeliveryZip } from '../lib/orderPackage'
-import { assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
+import { assertOrderAccess, assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { isAdminForce, isMobileMerchant, MOBILE_ONLY_MESSAGE } from '../lib/clientSource'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
 import { addReferences, listReferences, referenceBodySchema } from '../lib/references'
@@ -59,7 +61,7 @@ const ORDER_FIELDS = `id, order_no, user_id, photographer, status, service_type,
   select_deadline, deliver_deadline, promised_at, accepted_at, promise_change_at, created_at, updated_at`
 
 async function loadOrder(id: string): Promise<OrderRow | null> {
-  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [id])
+  return one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? AND tenant_id = ? LIMIT 1`, [id, tenantId()])
 }
 
 /** 状态 → 中文标签，给插件行协议用（插件端不自己维护一份状态表） */
@@ -113,6 +115,9 @@ adminRouter.get(
       where.push('photographer = ?')
       params.push(req.user!.photographer)
     }
+    // 租户隔离：后台列表也只出本租户的单
+    where.push('tenant_id = ?')
+    params.push(tenantId())
     const sql =
       `SELECT ${ORDER_FIELDS} FROM orders` +
       (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
@@ -329,27 +334,72 @@ adminRouter.patch(
       const newDate = body.date
       const newStart = body.slotStart
       const newEnd = body.slotEnd
+      const hours = await loadBusinessHours()
+      const durationMin = Number(order.duration_min ?? 0) > 0 ? Number(order.duration_min) : hours.defaultDurationMin
+      const bufferMin =
+        order.buffer_min === null || order.buffer_min === undefined ? hours.defaultBufferMin : Math.max(0, Number(order.buffer_min))
       await tx(async (conn) => {
-        // 释放旧时段
-        await conn.query(
-          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ?',
-          [order.scheduled_date, order.photographer, order.slot_start],
-        )
+        // 目标日期的休息日：先锁 schedule_days（没有行也不阻塞，按营业时间算）
+        const [restRows] = (await conn.query(
+          'SELECT status FROM schedule_days WHERE date = ? AND photographer = ? AND tenant_id = ? LIMIT 1 FOR UPDATE',
+          [newDate, order.photographer, tenantId()],
+        )) as unknown as [[{ status: string }] | []]
+        if (restRows?.[0]?.status === 'rest') {
+          throw ApiError.conflict('这天不接单（休息日），换一天吧', 'DAY_REST')
+        }
+
+        // 锁目标日期当天已占用的单（排除本单，同一天改时间时不和自己冲突）
         const [rows] = (await conn.query(
-          'SELECT id, capacity, booked FROM schedule_slots WHERE date = ? AND photographer = ? AND start_time = ? FOR UPDATE',
-          [newDate, order.photographer, newStart],
-        )) as unknown as [Array<{ id: string; capacity: number; booked: number }>]
-        const slot = rows[0]
-        if (!slot) throw ApiError.conflict('目标时段不存在', 'SLOT_NOT_FOUND')
-        if (slot.booked >= slot.capacity) throw ApiError.conflict('目标时段已被预约', 'SLOT_FULL')
-        await conn.query('UPDATE schedule_slots SET booked = booked + 1 WHERE id = ?', [slot.id])
-        await conn.query('UPDATE orders SET scheduled_date = ?, slot_start = ?, slot_end = ? WHERE id = ?', [
-          newDate,
-          newStart,
-          newEnd,
-          id,
-        ])
+          `SELECT id, slot_start, slot_end, buffer_min FROM orders
+            WHERE scheduled_date = ? AND photographer = ? AND status <> 'cancelled' AND id <> ? AND tenant_id = ?
+            FOR UPDATE`,
+          [newDate, order.photographer, id, tenantId()],
+        )) as unknown as [Array<{ slot_start: string; slot_end: string; buffer_min: number | null }>]
+
+        const booked = rows.map((row) => ({
+          start: String(row.slot_start).slice(0, 5),
+          end: addMinutes(String(row.slot_end).slice(0, 5), Math.max(0, Number(row.buffer_min ?? 0))),
+        }))
+
+        const [dayWindows] = (await conn.query(
+          'SELECT start_time, end_time, capacity FROM schedule_windows WHERE date = ? AND photographer = ? AND tenant_id = ?',
+          [newDate, order.photographer, tenantId()],
+        )) as unknown as [Array<{ start_time: string; end_time: string; capacity: number | string }> | []]
+        const windows = (dayWindows ?? []).map((w) => {
+          const win = {
+            start: String(w.start_time).slice(0, 5),
+            end: String(w.end_time).slice(0, 5),
+            capacity: Number(w.capacity),
+          }
+          return { ...win, used: countInWindow(booked, win) }
+        })
+
+        // 不再依赖 schedule_slots 里存在目标行：排期是动态生成的，
+        // 改签只校验「营业时间 + 手排时段/容量 + 时长/缓冲 + 没被占用」。
+        assertBookable({
+          request: { start: newStart, end: newEnd, durationMin, bufferMin },
+          hours,
+          windows,
+          booked,
+        })
+
+        // schedule_slots 只是兼容旧数据/统计的计数表：有旧行就减，目标行 upsert（没行也能建）
+        await conn.query(
+          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ? AND tenant_id = ?',
+          [order.scheduled_date, order.photographer, order.slot_start, tenantId()],
+        )
+        await conn.query(
+          `INSERT INTO schedule_slots (id, date, photographer, start_time, end_time, capacity, booked, tenant_id)
+           VALUES (?,?,?,?,?,1,1,?)
+           ON DUPLICATE KEY UPDATE booked = booked + 1, end_time = VALUES(end_time)`,
+          [newId(), newDate, order.photographer, newStart, newEnd, tenantId()],
+        )
+        await conn.query(
+          'UPDATE orders SET scheduled_date = ?, slot_start = ?, slot_end = ? WHERE id = ? AND tenant_id = ?',
+          [newDate, newStart, newEnd, id, tenantId()],
+        )
       })
+      // 目标日期是空的（动态时段没有行）时，这里不会失败；只有真的违反规则才抛上面的错误
       await log(id, 'reschedule', actorId, { date: newDate, slotStart: newStart })
     }
 
@@ -362,8 +412,8 @@ adminRouter.patch(
           ['unused', id, 'used'],
         )
         await conn.query(
-          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ?',
-          [order.scheduled_date, order.photographer, order.slot_start],
+          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ? AND tenant_id = ?',
+          [order.scheduled_date, order.photographer, order.slot_start, tenantId()],
         )
       })
       await log(id, 'cancel', actorId, body.note ? { note: body.note } : undefined)
@@ -667,8 +717,8 @@ adminRouter.put(
     if (b.status === 'rest' && !b.force) {
       const busy = await one<{ n: number }>(
         `SELECT COUNT(*) AS n FROM orders
-          WHERE scheduled_date = ? AND photographer = ? AND status NOT IN ('delivered', 'cancelled')`,
-        [b.date, b.photographer],
+          WHERE scheduled_date = ? AND photographer = ? AND status NOT IN ('delivered', 'cancelled') AND tenant_id = ?`,
+        [b.date, b.photographer, tenantId()],
       )
       const n = Number(busy?.n ?? 0)
       if (n > 0) {
@@ -680,12 +730,12 @@ adminRouter.put(
     }
 
     await exec(
-      `INSERT INTO schedule_days (id, date, photographer, status, note, mode)
-       VALUES (?,?,?,?,?,?)
+      `INSERT INTO schedule_days (id, date, photographer, status, note, mode, tenant_id)
+       VALUES (?,?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE status = VALUES(status),
                                note = VALUES(note),
                                mode = COALESCE(VALUES(mode), mode)`,
-      [newId(), b.date, b.photographer, b.status, b.note ?? null, b.mode ?? null],
+      [newId(), b.date, b.photographer, b.status, b.note ?? null, b.mode ?? null, tenantId()],
     )
 
     ok(res, { ok: true, date: b.date, photographer: b.photographer, status: b.status })
@@ -724,8 +774,8 @@ adminRouter.patch(
 
     // UPSERT：当天还没有行就建一条（status 默认 open），已有行只改传进来的列。
     // kind 传 null 是合法值（未指定），所以不能写 COALESCE；location 也一样。
-    const cols = ['id', 'date', 'photographer', 'status']
-    const vals: unknown[] = [newId(), date, b.photographer, 'open']
+    const cols = ['id', 'date', 'photographer', 'status', 'tenant_id']
+    const vals: unknown[] = [newId(), date, b.photographer, 'open', tenantId()]
     const updates: string[] = []
     if (b.kind !== undefined) {
       cols.push('kind')
@@ -978,7 +1028,10 @@ adminRouter.post(
       ])
     })
 
-    const row = await one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? LIMIT 1`, [orderId])
+    const row = await one<OrderRow>(`SELECT ${ORDER_FIELDS} FROM orders WHERE id = ? AND tenant_id = ? LIMIT 1`, [
+      orderId,
+      tenantId(),
+    ])
     // 后台（含补录）建单同样通知摄影师：异步，不阻塞保存；没配 SMTP 只落 mail_skipped
     void sendOrderCreatedMail(orderId).catch(() => undefined)
     ok(res, row ? mapOrder(row) : { id: orderId })
@@ -1052,13 +1105,13 @@ adminRouter.get(
     const like = `%${q}%`
     const rows = await query(
       `SELECT u.id, u.nickname, u.phone, u.username, u.is_placeholder,
-              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orderCount,
-              (SELECT COALESCE(SUM(o.paid_amount), 0) FROM orders o WHERE o.user_id = u.id) AS paidSum
+              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id AND o.tenant_id = ?) AS orderCount,
+              (SELECT COALESCE(SUM(o.paid_amount), 0) FROM orders o WHERE o.user_id = u.id AND o.tenant_id = ?) AS paidSum
          FROM users u
-        WHERE u.role = 'customer' AND (u.phone LIKE ? OR u.username LIKE ? OR u.nickname LIKE ?)
+        WHERE u.role = 'customer' AND u.tenant_id = ? AND (u.phone LIKE ? OR u.username LIKE ? OR u.nickname LIKE ?)
         ORDER BY u.is_placeholder ASC, orderCount DESC
         LIMIT 20`,
-      [like, like, like],
+      [tenantId(), tenantId(), tenantId(), like, like, like],
     )
     ok(res, rows.map((r) => ({
       id: String(r.id),
@@ -1077,12 +1130,13 @@ adminRouter.get(
   h(async (_req, res) => {
     const rows = await query(
       `SELECT u.id, u.nickname, u.phone, u.placeholder_note, u.created_at,
-              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orderCount,
-              (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.user_id = u.id) AS totalSum
+              (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id AND o.tenant_id = ?) AS orderCount,
+              (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.user_id = u.id AND o.tenant_id = ?) AS totalSum
          FROM users u
-        WHERE u.is_placeholder = 1
+        WHERE u.is_placeholder = 1 AND u.tenant_id = ?
         ORDER BY u.created_at DESC
         LIMIT 50`,
+      [tenantId(), tenantId(), tenantId()],
     )
     ok(res, rows.map((r) => ({
       id: String(r.id),
@@ -1131,7 +1185,8 @@ adminRouter.get(
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    assertOwnOrder(order, req.user!)
+    // 读详情用 404：不区分"不存在"与"不是你的"，避免探测订单号
+    assertOrderAccess(req.user!, order)
 
     const [files, messages, plans, logs, customer, selections] = await Promise.all([
       query(
@@ -1192,7 +1247,7 @@ adminRouter.get(
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    assertOwnOrder(order, req.user!)
+    assertOrderAccess(req.user!, order)
     const [files, messages, selections, plans] = await Promise.all([
       query('SELECT fs_name, name, url, kind FROM order_files WHERE order_id = ? ORDER BY kind, created_at', [order.id]),
       query(
@@ -1413,7 +1468,7 @@ adminRouter.get(
   h(async (req, res) => {
     const order = await loadOrder(req.params.id as string)
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
-    assertOwnOrder(order, req.user!)
+    assertOrderAccess(req.user!, order)
 
     const files = await query<{ kind: string; name: string; url: string; size: number; created_at: string }>(
       'SELECT kind, name, url, size, created_at FROM order_files WHERE order_id = ? ORDER BY kind, created_at',

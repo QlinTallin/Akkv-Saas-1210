@@ -1,9 +1,11 @@
 import { exec, one, query, tx } from '../db'
 import { mapScheduleDay, type ScheduleDayRow, type ScheduleSlotRow } from '../lib/mappers'
-import { datesOfMonth, daysInMonth, isMonth, minutesOf, pad2, todayStr, weekdayOf } from '../lib/time'
+import { addMinutes, datesOfMonth, daysInMonth, isMonth, minutesOf, pad2, todayStr, weekdayOf } from '../lib/time'
 import { newId } from '../lib/id'
-import { generateSlots, conflicts, type TimeRange } from '../lib/slots'
+import { generateSlots, type TimeRange } from '../lib/slots'
+import { assertBookable, countInWindow } from '../lib/booking'
 import { ApiError } from '../http'
+import { tenantId } from '../lib/tenant'
 
 /**
  * 营业参数。
@@ -66,8 +68,8 @@ interface BookingRow {
 export async function bookedRanges(date: string, photographer: string): Promise<TimeRange[]> {
   const rows = await query<BookingRow>(
     `SELECT slot_start, slot_end, duration_min, buffer_min FROM orders
-     WHERE scheduled_date = ? AND photographer = ? AND status <> 'cancelled'`,
-    [date, photographer],
+     WHERE scheduled_date = ? AND photographer = ? AND status <> 'cancelled' AND tenant_id = ?`,
+    [date, photographer, tenantId()],
   )
   return rows.map((r) => {
     const buffer = Math.max(0, Number(r.buffer_min ?? 0))
@@ -97,13 +99,13 @@ export async function ensureMonth(month: string, photographer: string): Promise<
 
   // 这个月覆盖到的漫展（用来把当天标成场照模式并带上地点）
   const cons = await query<{ name: string; start_date: string; end_date: string; location: string }>(
-    'SELECT name, start_date, end_date, location FROM comic_cons WHERE start_date <= ? AND end_date >= ?',
-    [`${monthEnd}`, `${month}-01`],
+    'SELECT name, start_date, end_date, location FROM comic_cons WHERE start_date <= ? AND end_date >= ? AND tenant_id = ?',
+    [`${monthEnd}`, `${month}-01`, tenantId()],
   )
 
   const existingDays = await query<{ date: string }>(
-    'SELECT date FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ?',
-    [photographer, `${month}-01`, `${monthEnd}`],
+    'SELECT date FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ? AND tenant_id = ?',
+    [photographer, `${month}-01`, `${monthEnd}`, tenantId()],
   )
   const haveDay = new Set(existingDays.map((d) => d.date))
 
@@ -119,17 +121,17 @@ export async function ensureMonth(month: string, photographer: string): Promise<
 
     if (!haveDay.has(date)) {
       await exec(
-        `INSERT INTO schedule_days (id, date, photographer, mode, status, location)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO schedule_days (id, date, photographer, mode, status, location, tenant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE mode = VALUES(mode), location = VALUES(location)`,
-        [newId(), date, photographer, mode, status, location],
+        [newId(), date, photographer, mode, status, location, tenantId()],
       )
       haveDay.add(date)
     } else if (con) {
       // 已有记录但后来加了漫展：补上模式和地点（不覆盖运营手工改过的 rest）
       await exec(
-        'UPDATE schedule_days SET mode = ?, location = ? WHERE date = ? AND photographer = ? AND mode IS NULL',
-        [mode, location, date, photographer],
+        'UPDATE schedule_days SET mode = ?, location = ? WHERE date = ? AND photographer = ? AND mode IS NULL AND tenant_id = ?',
+        [mode, location, date, photographer, tenantId()],
       )
     }
   }
@@ -161,14 +163,14 @@ export async function getMonthSchedule(month: string, photographer: string): Pro
   const capacityMin = Math.max(0, minutesOf(hours.closesAt) - minutesOf(hours.opensAt))
 
   const days = await query<ScheduleDayRow>(
-    'SELECT date, photographer, mode, kind, status, location FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ? ORDER BY date',
-    [photographer, `${month}-01`, `${monthEnd}`],
+    'SELECT date, photographer, mode, kind, status, location FROM schedule_days WHERE photographer = ? AND date BETWEEN ? AND ? AND tenant_id = ? ORDER BY date',
+    [photographer, `${month}-01`, `${monthEnd}`, tenantId()],
   )
 
   const orders = await query<{ scheduled_date: string; slot_start: string; slot_end: string; duration_min: number | null; buffer_min: number | null }>(
     `SELECT scheduled_date, slot_start, slot_end, duration_min, buffer_min FROM orders
-     WHERE photographer = ? AND scheduled_date BETWEEN ? AND ? AND status <> 'cancelled'`,
-    [photographer, `${month}-01`, `${monthEnd}`],
+     WHERE photographer = ? AND scheduled_date BETWEEN ? AND ? AND status <> 'cancelled' AND tenant_id = ?`,
+    [photographer, `${month}-01`, `${monthEnd}`, tenantId()],
   )
 
   const usedByDate = new Map<string, number>()
@@ -182,8 +184,8 @@ export async function getMonthSchedule(month: string, photographer: string): Pro
   // 商家点了「一键当日已满」→ 当天手排时段全部 capacity=0。
   // 这类日子营业时长上可能还剩很多分钟，但客户端一档也约不上，所以日历必须显示「已满」。
   const windowRows = await query<{ date: string; capacity: number | string }>(
-    'SELECT date, capacity FROM schedule_windows WHERE photographer = ? AND date BETWEEN ? AND ?',
-    [photographer, `${month}-01`, monthEnd],
+    'SELECT date, capacity FROM schedule_windows WHERE photographer = ? AND date BETWEEN ? AND ? AND tenant_id = ?',
+    [photographer, `${month}-01`, monthEnd, tenantId()],
   )
   const windowStats = new Map<string, { total: number; zero: number }>()
   for (const r of windowRows) {
@@ -239,16 +241,16 @@ export async function getDayDetail(
     kind: 'zhengpian' | 'changzhao' | null
     location: string | null
   }>(
-    'SELECT date, status, mode, kind, location FROM schedule_days WHERE date = ? AND photographer = ? LIMIT 1',
-    [date, photographer],
+    'SELECT date, status, mode, kind, location FROM schedule_days WHERE date = ? AND photographer = ? AND tenant_id = ? LIMIT 1',
+    [date, photographer, tenantId()],
   )
 
   let durationMin = hours.defaultDurationMin
   let bufferMin = hours.defaultBufferMin
   if (packageId) {
     const pkg = await one<{ duration_min: number | null; buffer_min: number | null; active: number }>(
-      'SELECT duration_min, buffer_min, active FROM packages WHERE id = ? LIMIT 1',
-      [packageId],
+      'SELECT duration_min, buffer_min, active FROM packages WHERE id = ? AND tenant_id = ? LIMIT 1',
+      [packageId, tenantId()],
     )
     if (pkg && pkg.active === 1) {
       if (Number(pkg.duration_min) > 0) durationMin = Number(pkg.duration_min)
@@ -316,76 +318,71 @@ export async function bookSlot(
 ): Promise<void> {
   const [locked] = (await conn.query(
     `SELECT slot_start, slot_end, duration_min, buffer_min FROM orders
-     WHERE scheduled_date = ? AND photographer = ? AND status <> 'cancelled' FOR UPDATE`,
-    [input.date, input.photographer],
+     WHERE scheduled_date = ? AND photographer = ? AND status <> 'cancelled' AND tenant_id = ? FOR UPDATE`,
+    [input.date, input.photographer, tenantId()],
   )) as unknown as [BookingRow[]]
 
-  // 时间倒挂会算出 0 分钟，等于绕过冲突检测；休息日则不该被下单。
-  const mins = (v: string) => {
-    const [h, m] = v.split(':').map((x) => Number(x) || 0)
-    return h * 60 + m
-  }
-  if (mins(input.slotEnd) <= mins(input.slotStart)) {
-    throw ApiError.badRequest('结束时间要晚于开始时间', 'BAD_SLOT_RANGE')
-  }
-
   const [restRows] = (await conn.query(
-    'SELECT status FROM schedule_days WHERE date = ? AND photographer = ? LIMIT 1 FOR UPDATE',
-    [input.date, input.photographer],
+    'SELECT status FROM schedule_days WHERE date = ? AND photographer = ? AND tenant_id = ? LIMIT 1 FOR UPDATE',
+    [input.date, input.photographer, tenantId()],
   )) as unknown as [[{ status: string }] | []]
   if (restRows?.[0]?.status === 'rest') {
     throw ApiError.conflict('这天不接单（休息日），换一天吧', 'DAY_REST')
   }
 
-  const request: TimeRange = { start: input.slotStart, end: input.slotEnd }
-
-  // 「一键当日已满」写进来的时段 capacity=0：客户在预约页看得到这一档，但不该能下单。
-  // 这里必须在落单前拦一道，否则绕过前端直接 POST /api/orders 还是能约上。
+  const hours = await loadBusinessHours()
+  // 手排时段（含 capacity=0 的「一键当日已满」）由 assertBookable 统一校验，
+  // 不再依赖 schedule_slots 里预插的行 —— 时段本来就是动态生成的。
   const [dayWindows] = (await conn.query(
-    'SELECT start_time, end_time, capacity FROM schedule_windows WHERE date = ? AND photographer = ?',
-    [input.date, input.photographer],
+    'SELECT start_time, end_time, capacity FROM schedule_windows WHERE date = ? AND photographer = ? AND tenant_id = ?',
+    [input.date, input.photographer, tenantId()],
   )) as unknown as [Array<{ start_time: string; end_time: string; capacity: number | string }> | []]
-  const blocked = (dayWindows ?? []).find(
-    (w) =>
-      Number(w.capacity) <= 0 &&
-      minutesOf(String(w.start_time).slice(0, 5)) < minutesOf(request.end) &&
-      minutesOf(request.start) < minutesOf(String(w.end_time).slice(0, 5)),
-  )
-  if (blocked) throw ApiError.conflict('这天已排满，不接单，换一天吧', 'DAY_FULL')
 
-  for (const row of locked ?? []) {
-    const exists: TimeRange = { start: row.slot_start, end: row.slot_end }
-    if (
-      conflicts(
-        request,
-        exists,
-        input.bufferMin,
-        Math.max(0, Number(row.buffer_min ?? 0)),
-      )
-    ) {
-      throw ApiError.conflict('该时段已被预约，请换一个时间', 'SLOT_CONFLICT')
+  const booked = (locked ?? []).map((row) => ({
+    start: row.slot_start,
+    end: addMinutes(row.slot_end, Math.max(0, Number(row.buffer_min ?? 0))),
+  }))
+  const windows = (dayWindows ?? []).map((w) => {
+    const win = {
+      start: String(w.start_time).slice(0, 5),
+      end: String(w.end_time).slice(0, 5),
+      capacity: Number(w.capacity),
     }
-  }
+    return { ...win, used: countInWindow(booked, win) }
+  })
+
+  assertBookable({
+    request: {
+      start: input.slotStart,
+      end: input.slotEnd,
+      durationMin: input.durationMin,
+      bufferMin: input.bufferMin,
+    },
+    hours,
+    windows,
+    booked,
+  })
 
   await conn.query(
-    `INSERT INTO schedule_slots (id, date, photographer, start_time, end_time, capacity, booked)
-     VALUES (?, ?, ?, ?, ?, 1, 1)
+    `INSERT INTO schedule_slots (id, date, photographer, start_time, end_time, capacity, booked, tenant_id)
+     VALUES (?, ?, ?, ?, ?, 1, 1, ?)
      ON DUPLICATE KEY UPDATE booked = booked + 1, end_time = VALUES(end_time)`,
-    [newId(), input.date, input.photographer, input.slotStart, input.slotEnd],
+    [newId(), input.date, input.photographer, input.slotStart, input.slotEnd, tenantId()],
   )
 }
 
 /** 取消订单时释放时段 */
 export async function releaseSlot(date: string, photographer: string, slotStart: string): Promise<void> {
   await exec(
-    'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ?',
-    [date, photographer, slotStart],
+    'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ? AND tenant_id = ?',
+    [date, photographer, slotStart, tenantId()],
   )
-  await exec('UPDATE schedule_days SET status = ? WHERE date = ? AND photographer = ? AND status = ?', [
+  await exec('UPDATE schedule_days SET status = ? WHERE date = ? AND photographer = ? AND status = ? AND tenant_id = ?', [
     'open',
     date,
     photographer,
     'full',
+    tenantId(),
   ])
 }
 
@@ -408,8 +405,8 @@ function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string): b
 export async function listWindows(date: string, photographer: string): Promise<DayWindow[]> {
   const rows = await query<{ id: string; start_time: string; end_time: string; capacity: number | string }>(
     `SELECT id, start_time, end_time, capacity FROM schedule_windows
-      WHERE date = ? AND photographer = ? ORDER BY start_time`,
-    [date, photographer],
+      WHERE date = ? AND photographer = ? AND tenant_id = ? ORDER BY start_time`,
+    [date, photographer, tenantId()],
   )
   return rows.map((r) => ({
     id: r.id,
@@ -453,18 +450,22 @@ export async function replaceWindows(
   }
 
   await tx(async (conn) => {
-    await conn.query('DELETE FROM schedule_windows WHERE date = ? AND photographer = ?', [date, photographer])
+    await conn.query('DELETE FROM schedule_windows WHERE date = ? AND photographer = ? AND tenant_id = ?', [
+      date,
+      photographer,
+      tenantId(),
+    ])
     for (const w of seen) {
       await conn.query(
-        'INSERT INTO schedule_windows (id, date, photographer, start_time, end_time, capacity) VALUES (?,?,?,?,?,?)',
-        [newId(), date, photographer, w.start, w.end, Math.min(20, Math.max(0, Math.floor(w.capacity ?? 1)))],
+        'INSERT INTO schedule_windows (id, date, photographer, start_time, end_time, capacity, tenant_id) VALUES (?,?,?,?,?,?,?)',
+        [newId(), date, photographer, w.start, w.end, Math.min(20, Math.max(0, Math.floor(w.capacity ?? 1))), tenantId()],
       )
     }
     // 顺手把这一天标记成营业（排了时段就说明要接单），rest 状态由人手动改回去
     await conn.query(
-      `INSERT INTO schedule_days (id, date, photographer, status) VALUES (?,?,?,'open')
+      `INSERT INTO schedule_days (id, date, photographer, status, tenant_id) VALUES (?,?,?,'open',?)
        ON DUPLICATE KEY UPDATE status = IF(status = 'rest', 'open', status)`,
-      [newId(), date, photographer],
+      [newId(), date, photographer, tenantId()],
     )
   })
   return listWindows(date, photographer)
