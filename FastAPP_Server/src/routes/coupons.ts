@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth, requirePhoneBound } from '../auth'
+import { tenantId } from '../lib/tenant'
 import { one, query, tx, txQuery } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId } from '../lib/id'
@@ -19,8 +20,9 @@ async function listAvailable(userId: string | null) {
        FROM coupons c
        LEFT JOIN user_coupons uc ON uc.coupon_id = c.id AND uc.user_id = ?
       WHERE c.active = 1 AND c.code_only = 0 AND c.valid_to >= ? AND (c.stock = 0 OR c.claimed < c.stock)
+        AND c.tenant_id = ?
       ORDER BY c.id`,
-    [userId, todayStr()],
+    [userId, todayStr(), tenantId()],
   )
   return rows.map((r) => mapCoupon(r, { claimed: r.mine !== null }))
 }
@@ -31,9 +33,9 @@ async function listMine(userId: string) {
     `SELECT c.*, uc.status AS uc_status, uc.used_at
        FROM user_coupons uc
        JOIN coupons c ON c.id = uc.coupon_id
-      WHERE uc.user_id = ?
+      WHERE uc.user_id = ? AND c.tenant_id = ?
       ORDER BY uc.status = 'unused' DESC, c.valid_to`,
-    [userId],
+    [userId, tenantId()],
   )
   return rows.map((r) => mapCoupon(r, { claimed: true, used: r.uc_status === 'used' }))
 }
@@ -59,28 +61,49 @@ couponsRouter.post(
     const userId = req.user!.id
     const couponId = req.params.id as string
 
-    const coupon = await one<CouponRow>('SELECT * FROM coupons WHERE id = ? AND active = 1 LIMIT 1', [couponId])
-    if (!coupon) throw ApiError.notFound('优惠券不存在', 'COUPON_NOT_FOUND')
-    // 券码券不能被"领"，只能兑换 —— 否则知道 id 的人就能白拿
-    if (coupon.code_only === 1) throw ApiError.badRequest('这张券需要输入券码兑换', 'CODE_ONLY')
-    if (coupon.stock > 0 && coupon.claimed >= coupon.stock) {
-      throw ApiError.conflict('这张券已经领完了', 'COUPON_SOLD_OUT')
-    }
-    if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
-
-    const existing = await one<{ id: string }>('SELECT id FROM user_coupons WHERE user_id = ? AND coupon_id = ? LIMIT 1', [
-      userId,
-      couponId,
-    ])
-    if (existing) throw ApiError.conflict('你已经领过这张券了', 'ALREADY_CLAIMED')
-
+    // 库存检查与扣减必须在同一个事务里，并且用「带条件的原子 UPDATE」兜底：
+    // 两个人同时点领取时，后到的那个 UPDATE 命中 0 行 → 已领完，不会超发。
     await tx(async (conn) => {
-      await conn.query('INSERT INTO user_coupons (id, user_id, coupon_id) VALUES (?, ?, ?)', [
-        newId(),
-        userId,
-        couponId,
-      ])
-      await conn.query('UPDATE coupons SET claimed = claimed + 1 WHERE id = ?', [couponId])
+      // 先锁券行，把同一张券的并发领取串行化；券码券/库存/有效期都在锁内判断
+      const [rows] = (await conn.query(
+        'SELECT * FROM coupons WHERE id = ? AND active = 1 AND tenant_id = ? FOR UPDATE',
+        [couponId, tenantId()],
+      )) as unknown as [CouponRow[]]
+      const coupon = rows[0]
+      if (!coupon) throw ApiError.notFound('优惠券不存在', 'COUPON_NOT_FOUND')
+      // 券码券不能被"领"，只能兑换 —— 否则知道 id 的人就能白拿
+      if (coupon.code_only === 1) throw ApiError.badRequest('这张券需要输入券码兑换', 'CODE_ONLY')
+      if (coupon.stock > 0 && coupon.claimed >= coupon.stock) {
+        throw ApiError.conflict('这张券已经领完了', 'COUPON_SOLD_OUT')
+      }
+      if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
+
+      const [mine] = (await conn.query(
+        'SELECT id FROM user_coupons WHERE user_id = ? AND coupon_id = ? LIMIT 1 FOR UPDATE',
+        [userId, couponId],
+      )) as unknown as [Array<{ id: string }>]
+      if (mine[0]) throw ApiError.conflict('你已经领过这张券了', 'ALREADY_CLAIMED')
+
+      // 原子扣库存：stock = 0 表示不限量；affectedRows = 0 说明刚好被别人抢完
+      const [upd] = (await conn.query(
+        'UPDATE coupons SET claimed = claimed + 1 WHERE id = ? AND (stock = 0 OR claimed < stock)',
+        [couponId],
+      )) as unknown as [{ affectedRows: number }]
+      if (upd.affectedRows === 0) throw ApiError.conflict('这张券已经领完了', 'COUPON_SOLD_OUT')
+
+      try {
+        await conn.query('INSERT INTO user_coupons (id, user_id, coupon_id) VALUES (?, ?, ?)', [
+          newId(),
+          userId,
+          couponId,
+        ])
+      } catch (err) {
+        // 唯一键兜底：并发下同一用户重复提交（唯一键 uk_uc_user_coupon），事务回滚已扣的 claimed
+        if ((err as { code?: string }).code === 'ER_DUP_ENTRY') {
+          throw ApiError.conflict('你已经领过这张券了', 'ALREADY_CLAIMED')
+        }
+        throw err
+      }
     })
 
     const [available, mine] = await Promise.all([listAvailable(userId), listMine(userId)])
@@ -106,8 +129,8 @@ couponsRouter.post(
 
     const result = await tx(async (conn) => {
       const [rows] = (await conn.query(
-        'SELECT code, coupon_id, status FROM coupon_codes WHERE code = ? FOR UPDATE',
-        [normalized],
+        'SELECT code, coupon_id, status FROM coupon_codes WHERE code = ? AND tenant_id = ? FOR UPDATE',
+        [normalized, tenantId()],
       )) as unknown as [Array<{ code: string; coupon_id: string; status: string }>]
       const row = rows[0]
 
@@ -119,17 +142,18 @@ couponsRouter.post(
       } else {
         // 没命中批量码，再看是不是券码券的固定码
         const [direct] = (await conn.query(
-          'SELECT id FROM coupons WHERE code = ? AND code_only = 1 LIMIT 1',
-          [normalized],
+          'SELECT id FROM coupons WHERE code = ? AND code_only = 1 AND tenant_id = ? LIMIT 1',
+          [normalized, tenantId()],
         )) as unknown as [Array<{ id: string }>]
         if (!direct[0]) throw ApiError.notFound('券码不存在', 'CODE_NOT_FOUND')
         couponId = direct[0].id
         fromCouponTable = true
       }
 
-      const [couponRows] = (await conn.query('SELECT * FROM coupons WHERE id = ? AND active = 1 FOR UPDATE', [
-        couponId,
-      ])) as unknown as [CouponRow[]]
+      const [couponRows] = (await conn.query(
+        'SELECT * FROM coupons WHERE id = ? AND active = 1 AND tenant_id = ? FOR UPDATE',
+        [couponId, tenantId()],
+      )) as unknown as [CouponRow[]]
       const coupon = couponRows[0]
       if (!coupon) throw ApiError.conflict('券码对应的优惠券已下架', 'COUPON_INACTIVE')
       if (coupon.valid_to < todayStr()) throw ApiError.conflict('优惠券已过期', 'COUPON_EXPIRED')
@@ -158,7 +182,11 @@ couponsRouter.post(
         normalized,
         'unused',
       ])
-      await conn.query('UPDATE coupons SET claimed = claimed + 1 WHERE id = ?', [coupon.id])
+      const [upd] = (await conn.query(
+        'UPDATE coupons SET claimed = claimed + 1 WHERE id = ? AND (stock = 0 OR claimed < stock)',
+        [coupon.id],
+      )) as unknown as [{ affectedRows: number }]
+      if (upd.affectedRows === 0) throw ApiError.conflict('这张券已经兑完了', 'COUPON_SOLD_OUT')
 
       return { code: normalized, couponId: coupon.id, status: 'unused' as const }
     })
