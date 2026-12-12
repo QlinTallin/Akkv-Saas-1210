@@ -93,6 +93,39 @@ payRouter.post(
         return { code: 'SUCCESS', message: 'already paid' }
       }
 
+      // 支付与取消/交付竞态：订单已经取消（或已交付）时，钱到了也不能入账。
+      //   · cancelled：客户取消后支付的款项要退款，payments 标记 refund_pending 留给商家处理；
+      //   · delivered：订单已交付，再回调说明是重复/迟到支付，同样不能二次加 paid_amount。
+      // 两种情况都返回 SUCCESS（微信要求 200，否则会无限重试），但绝不改订单状态与金额。
+      if (order.status === 'cancelled' || order.status === 'delivered') {
+        await conn.query(
+          `INSERT INTO payments (id, order_id, stage, amount, provider, status, transaction_id, paid_at)
+           VALUES (?,?,?,?,?,?,?,NOW())
+           ON DUPLICATE KEY UPDATE
+             status = IF(status = 'paid', status, 'refund_pending'),
+             transaction_id = VALUES(transaction_id),
+             paid_at = NOW()`,
+          [newId(), order.id, stage, paidCents, 'wechat', 'refund_pending', data.transaction_id ?? null],
+        )
+        console.warn(
+          `[pay] 订单 ${order.id} 状态=${order.status}，回调不入账：payments 标记 refund_pending ` +
+            `stage=${stage} out_trade_no=${outTradeNo} transaction_id=${data.transaction_id ?? ''}`,
+        )
+        await conn.query('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+          newId(),
+          order.id,
+          `pay_refund_pending_${stage}`,
+          null,
+          JSON.stringify({
+            reason: order.status,
+            amount: paidCents,
+            transactionId: data.transaction_id ?? null,
+            outTradeNo,
+          }),
+        ])
+        return { code: 'SUCCESS', message: `order ${order.status}, payment marked refund_pending` }
+      }
+
       await conn.query(
         `INSERT INTO payments (id, order_id, stage, amount, provider, status, transaction_id, paid_at)
          VALUES (?,?,?,?,?,?,?,NOW())
