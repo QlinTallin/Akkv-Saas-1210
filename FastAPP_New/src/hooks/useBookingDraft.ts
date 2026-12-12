@@ -81,6 +81,15 @@ export function useBookingDraft() {
   const photographers = config.photographers.filter((p) => p.active !== false)
 
   const pkg = site.data?.packages.find((p) => p.id === packageId)
+  /**
+   * 报价以服务端为准：定金比例/下限从 settings 读（/api/site/quote），
+   * 前端只在接口未返回时用同一套 shared/pricing 公式兜底，避免先显示错误金额。
+   */
+  const quote = useQuery(
+    `quote:${packageId}:${photographer}:${guestCount}`,
+    () => api.quote({ packageId, photographer, guestCount }),
+    { enabled: Boolean(packageId && pkg) },
+  )
   const day = schedules.data?.find((d) => d.date === date && d.photographer === photographer)
   /**
    * 当天日型：正片日 / 场照日 / 未指定。
@@ -103,10 +112,13 @@ export function useBookingDraft() {
     toast.info(`这天只能约${dayKind === 'changzhao' ? '场照' : '正片'}，已帮你清掉套系`)
   }, [dayKind, pkg])
   const subtotal = pkg ? subtotalOf(pkg, photographer, guestCount) : 0
-  const amounts = calcAmounts(subtotal, 0, {
-    rate: config.payment.depositRate,
-    minDepositCents: config.payment.minDepositCents,
-  })
+  /** 接口没回来/失败时按同一公式降级，保证页面不跳价 */
+  const amounts =
+    quote.data ??
+    calcAmounts(subtotal, 0, {
+      rate: config.payment.depositRate,
+      minDepositCents: config.payment.minDepositCents,
+    })
 
   return {
     preset,

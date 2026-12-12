@@ -6,10 +6,10 @@ import type { Coupon, PhotoPackage, Photographer } from './types'
  * 导致同一单在小程序端和商家端显示不同金额。现在只有这一份实现。
  */
 
-/** 定金比例：30% */
+/** 定金比例：30%（默认值；实际比例以服务端 /api/site/quote 下发为准） */
 export const DEPOSIT_RATE = 0.3
-/** 定金下限：50 元 */
-export const MIN_DEPOSIT_CENTS = 5000
+/** 定金下限：默认 0（与服务端 lib/money.ts 的 DEFAULT_DEPOSIT_RULE 保持一致，无 50 元下限） */
+export const MIN_DEPOSIT_CENTS = 0
 
 /** 单份价格（团片按人数，其余按套餐价；摄影师差异价优先） */
 export function unitPrice(pkg: PhotoPackage, photographer: Photographer): number {
@@ -60,10 +60,15 @@ export function calcAmounts(
   discount = 0,
   rule: DepositRule = DEFAULT_DEPOSIT_RULE,
 ): AmountBreakdown {
-  const total = Math.max(0, subtotal - discount)
-  const rawDeposit = Math.round((total * rule.rate) / 100) * 100
+  // 与后端 lib/money.ts 的 calcAmounts 保持逐分一致（含优惠不超过小计的钳制），
+  // 这样接口不可用时的本地兜底与 /api/site/quote 算出来的数字完全相同。
+  const safeSubtotal = Math.max(0, Math.round(subtotal))
+  const safeDiscount = Math.min(Math.max(0, Math.round(discount)), safeSubtotal)
+  const total = safeSubtotal - safeDiscount
+  const rate = Math.min(1, Math.max(0, rule.rate))
+  const rawDeposit = Math.round((total * rate) / 100) * 100
   const deposit = Math.min(total, Math.max(rule.minDepositCents, rawDeposit))
-  return { subtotal, discount, total, deposit, balance: total - deposit }
+  return { subtotal: safeSubtotal, discount: safeDiscount, total, deposit, balance: total - deposit }
 }
 
 /** 老库把金额存成「元」的 integer，迁移时统一 ×100 —— 这里给迁移脚本复用 */

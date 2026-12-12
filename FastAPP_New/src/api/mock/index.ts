@@ -98,6 +98,32 @@ export async function mockRequest<T>(
     return db.siteContent() as unknown as T
   }
 
+  // ---------- 报价（金额以服务端为准；mock 用同一套 pricing 公式复算） ----------
+  if (method === 'POST' && path === '/api/site/quote') {
+    const packageId = str('packageId')
+    const pkg = db.PACKAGES.find(p => p.id === packageId)
+    if (!pkg) throw new ApiError('套餐不存在', 404, 'PACKAGE_NOT_FOUND')
+    const photographer = (str('photographer') === 'xiaqi' ? 'xiaqi' : 'qinglin') as 'qinglin' | 'xiaqi'
+    const guestCount = Math.max(1, num('guestCount') || 1)
+    const subtotal = subtotalOf(pkg, photographer, guestCount)
+    const coupon = str('couponId') ? db.COUPONS.find(c => c.id === str('couponId')) : undefined
+    const discount = couponDiscount(coupon, subtotal)
+    const payment = db.siteContent().config.payment
+    const amounts = calcAmounts(subtotal, discount, {
+      rate: payment.depositRate,
+      minDepositCents: payment.minDepositCents,
+    })
+    return {
+      subtotal,
+      discount: amounts.discount,
+      total: amounts.total,
+      deposit: amounts.deposit,
+      balance: amounts.balance,
+      depositRate: payment.depositRate,
+      minDepositCents: payment.minDepositCents,
+    } as unknown as T
+  }
+
   // ---------- 排期 ----------
   if (method === 'GET' && path === '/api/schedules/day') {
     const date = String(q.date ?? todayStr())

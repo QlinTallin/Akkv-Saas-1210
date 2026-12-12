@@ -370,6 +370,29 @@ export interface PaymentConfig {
   onlineEnabled: boolean
 }
 
+/** 报价入参：只传用户的选择，金额（尤其定金）由服务端算 */
+export interface QuoteInput {
+  packageId: string
+  photographer: Photographer
+  /** 团片人数；非团片传 1 */
+  guestCount?: number
+  /** 用券时传，服务端会重新校验券是否可用 */
+  couponId?: string
+}
+
+/** 报价结果：与后端 lib/money.ts、前端 shared/pricing.ts 共用同一套公式 */
+export interface QuoteResult {
+  subtotal: number
+  discount: number
+  total: number
+  deposit: number
+  balance: number
+  /** 当前生效的定金比例（来自 settings.payment） */
+  depositRate: number
+  /** 当前生效的定金下限（分） */
+  minDepositCents: number
+}
+
 /** 营业时间与默认时长 —— 运营在开通向导里改，改完不用发版 */
 export interface BusinessHours {
   /** HH:mm */

@@ -11,6 +11,8 @@ export const EP = {
     me: '/api/auth/me',
   },
   site: '/api/site',
+  /** 报价：body { packageId, photographer, guestCount, couponId? }，返回定金/应付/优惠 */
+  siteQuote: '/api/site/quote',
   schedules: '/api/schedules',
   scheduleDay: '/api/schedules/day',
   coupons: '/api/coupons',

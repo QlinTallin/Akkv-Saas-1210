@@ -114,7 +114,7 @@ ON DUPLICATE KEY UPDATE v = VALUES(v);
 
 -- ---------- 配置 ----------
 INSERT INTO settings (k, v) VALUES
-  ('payment', JSON_OBJECT('depositRate', 0.3, 'minDepositCents', 5000, 'onlineEnabled', true)),
+  ('payment', JSON_OBJECT('depositRate', 0.3, 'minDepositCents', 0, 'onlineEnabled', true)),
   ('slots', JSON_ARRAY(
       JSON_OBJECT('start', '10:00', 'end', '12:00', 'capacity', 1),
       JSON_OBJECT('start', '14:00', 'end', '16:00', 'capacity', 1),

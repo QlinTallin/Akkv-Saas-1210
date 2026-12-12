@@ -1,12 +1,17 @@
 import { Router } from 'express'
+import { z } from 'zod'
 import { config } from '../config'
+import { optionalAuth } from '../auth'
 import { previewPayloadFrom } from '../lib/preview'
 import { one, query } from '../db'
-import { h, ok } from '../http'
+import { ApiError, h, ok } from '../http'
 import { mapPackage, mapPhoto, type PackageRow, type PhotoRow } from '../lib/mappers'
 import { DEFAULT_HOURS, loadBusinessHours } from '../services/schedule'
 import { readPolicies } from '../lib/policies'
 import { tenantId } from '../lib/tenant'
+import { calcAmounts, subtotalOf } from '../lib/money'
+import { loadDepositRule } from '../lib/paymentSettings'
+import { loadOrderCoupon } from '../lib/couponOrder'
 
 export const siteRouter = Router()
 
@@ -219,6 +224,71 @@ siteRouter.get(
         categories,
         policies: policiesOut,
       },
+    })
+  }),
+)
+
+/**
+ * POST /api/site/quote —— 下单前报价（定金 / 尾款 / 优惠）
+ *
+ * 定金比例的**唯一来源**是 settings.payment（默认 30%，下限 0），
+ * 这里和下单走同一个 calcAmounts；小程序端只展示接口返回值，不再本地硬编码比例。
+ * GET /api/site 仍然下发 config.payment 供老客户端使用，但不作为计算依据。
+ */
+const quoteSchema = z.object({
+  packageId: z.string().min(1),
+  photographer: z.enum(['qinglin', 'xiaqi']).default('qinglin'),
+  guestCount: z.number().int().min(1).max(50).default(1),
+  couponId: z.string().min(1).optional(),
+})
+
+siteRouter.post(
+  '/quote',
+  optionalAuth,
+  h(async (req, res) => {
+    const input = quoteSchema.parse(req.body ?? {})
+    const pkg = await one<{
+      id: string
+      price: number
+      price_xiaqi: number | null
+      per_person: number
+      min_guests: number
+      service_type: string
+    }>(
+      'SELECT id, price, price_xiaqi, per_person, min_guests, service_type FROM packages WHERE id = ? AND active = 1 AND tenant_id = ? LIMIT 1',
+      [input.packageId, tenantId()],
+    )
+    if (!pkg) throw ApiError.notFound('套餐不存在或已下架', 'PACKAGE_NOT_FOUND')
+
+    const subtotal = subtotalOf(
+      { price: pkg.price, priceXiaqi: pkg.price_xiaqi, perPerson: pkg.per_person === 1 },
+      input.photographer,
+      input.guestCount,
+    )
+
+    let discount = 0
+    if (input.couponId) {
+      if (!req.user) throw ApiError.unauthorized('使用优惠券请先登录', 'UNAUTHORIZED')
+      const checked = await loadOrderCoupon({
+        couponId: input.couponId,
+        userId: req.user.id,
+        subtotal,
+        packageServiceType: pkg.service_type,
+        packageId: pkg.id,
+      })
+      discount = checked.discount
+    }
+
+    const rule = await loadDepositRule()
+    const amounts = calcAmounts(subtotal, discount, rule)
+    ok(res, {
+      subtotal,
+      discount: amounts.discount,
+      total: amounts.total,
+      deposit: amounts.deposit,
+      balance: amounts.balance,
+      depositRate: rule.rate,
+      minDepositCents: rule.minDepositCents,
     })
   }),
 )

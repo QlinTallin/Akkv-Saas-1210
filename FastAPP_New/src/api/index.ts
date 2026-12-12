@@ -12,6 +12,8 @@ import type {
   OrderStatus,
   PayParams,
   Photo,
+  QuoteInput,
+  QuoteResult,
   ScheduleDay,
   SiteContent,
   User,
@@ -36,8 +38,12 @@ export const api = {
   me: () => request<User>('GET', EP.auth.me),
 
   // ---------- 站点内容 ----------
-  // 注意：H5 预览模式（后台 iframe 带 ?pt=token）会把草稿叠上来，见 lib/preview.ts
+  // 注意：H5 预览模式（后台 iframe 走 /api/preview/page?code=...）的草稿覆盖
+  // 由服务端 /api/site 根据短效 x-preview-token 头完成，前端不再读 ?pt= 的 JWT。
   site: async () => withPreviewDraft(await request<SiteContent>('GET', EP.site, { auth: false })),
+
+  /** 报价：金额（尤其定金）一律以服务端为准，前端不再自己算 */
+  quote: (input: QuoteInput) => request<QuoteResult>('POST', EP.siteQuote, { data: input }),
 
   // ---------- 排期 ----------
   schedules: (month: string, photographer: string) =>

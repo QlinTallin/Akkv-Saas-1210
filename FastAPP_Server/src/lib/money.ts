@@ -20,6 +20,32 @@ export const DEFAULT_DEPOSIT_RULE: DepositRule = {
   minDepositCents: 0,
 }
 
+/**
+ * 把 `settings.payment`（或任意来源的 JSON）解析成定金规则。
+ * 服务端只认这里：后台改比例后所有入口（下单 / 补尾款 / 站点报价）一起变。
+ * 坏数据不抛错，回落到默认 30%、无下限，避免因为运营填错格式导致下单全挂。
+ */
+export function depositRuleFrom(raw: unknown): DepositRule {
+  let value = raw
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      value = null
+    }
+  }
+  const obj = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  const rawRate = obj.depositRate ?? (obj as Record<string, unknown>).rate
+  const rawMin = obj.minDepositCents
+  const rate = typeof rawRate === 'number' && Number.isFinite(rawRate) ? rawRate : DEFAULT_DEPOSIT_RULE.rate
+  const minDepositCents =
+    typeof rawMin === 'number' && Number.isFinite(rawMin) ? Math.max(0, Math.round(rawMin)) : DEFAULT_DEPOSIT_RULE.minDepositCents
+  return {
+    rate: Math.min(1, Math.max(0, rate)),
+    minDepositCents,
+  }
+}
+
 /** 取某摄影师对某套餐的单价（分）。有差异价时用差异价。 */
 export function unitPrice(
   pkg: { price: number; priceXiaqi?: number | null },
