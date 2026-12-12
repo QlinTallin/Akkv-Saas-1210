@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { requireAdmin, requireAuth, requireMerchant } from '../auth'
 import { exec, one, query } from '../db'
@@ -194,10 +195,24 @@ adminCouponsRouter.delete(
 /** 这批码不用 O/0/I/1 —— 客户会照着手机屏幕手打，认错一个字符就是一次客诉 */
 const ALPHABET = 'ACDEFGHJKLMNPQRTUVWXY3456789'
 
-function randomChunk(len: number): string {
+/** 券码总长度：8 位大写字母/数字，和前端展示、客服口播的长度约定一致 */
+export const COUPON_CODE_LENGTH = 8
+
+/**
+ * 生成随机券码片段。必须用 crypto 而不是 Math.random：
+ * Math.random 是可预测的伪随机，券码等于可被推算的「准公开信息」；
+ * crypto.randomInt 用系统 CSPRNG，且天然避免 Math.floor 取模的边界偏差。
+ */
+export function randomCouponCode(length = COUPON_CODE_LENGTH): string {
   let out = ''
-  for (let i = 0; i < len; i += 1) out += ALPHABET[Math.floor(Math.random() * ALPHABET.length)]
+  for (let i = 0; i < length; i += 1) out += ALPHABET[randomInt(ALPHABET.length)]
   return out
+}
+
+/** 保留后台配置的前缀，用随机字符补足到 8 位（前缀本身由 schema 限制为 A-Z0-9） */
+export function couponCodeWithPrefix(prefix: string): string {
+  const p = prefix.slice(0, COUPON_CODE_LENGTH)
+  return p + randomCouponCode(COUPON_CODE_LENGTH - p.length)
 }
 
 /** GET /api/admin/coupons/:id/codes → 最近 200 个码 */
@@ -235,17 +250,24 @@ adminCouponsRouter.post(
     if (!row) throw ApiError.notFound('券不存在', 'COUPON_NOT_FOUND')
 
     const created: string[] = []
-    let guard = 0
-    while (created.length < body.count && guard < body.count * 6) {
-      guard += 1
-      const code = `${body.prefix}-${randomChunk(4)}-${randomChunk(4)}`
-      try {
-        await exec('INSERT INTO coupon_codes (code, coupon_id, status) VALUES (?,?,\'unused\')', [code, id])
-        created.push(code)
-      } catch (e) {
-        // 撞码就重试；其他错误要抛出去，不能静默吞掉
-        if ((e as { code?: string }).code !== 'ER_DUP_ENTRY') throw e
+    for (let i = 0; i < body.count; i += 1) {
+      let code = ''
+      let inserted = false
+      // 撞码最多重试 5 次：券码空间是 31^8，正常几乎不可能连续撞；
+      // 连续 5 次都撞说明数据库里有异常数据或码空间被前缀压缩，直接报错让运营排查。
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        code = couponCodeWithPrefix(body.prefix)
+        try {
+          await exec('INSERT INTO coupon_codes (code, coupon_id, status) VALUES (?,?,\'unused\')', [code, id])
+          inserted = true
+          break
+        } catch (e) {
+          // 撞码就重试；其他错误要抛出去，不能静默吞掉
+          if ((e as { code?: string }).code !== 'ER_DUP_ENTRY') throw e
+        }
       }
+      if (!inserted) throw ApiError.conflict('券码生成连续冲突，请稍后重试', 'CODE_GENERATE_FAILED')
+      created.push(code)
     }
     ok(res, { created: created.length, codes: created })
   }),
