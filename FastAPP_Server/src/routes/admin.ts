@@ -1,10 +1,13 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAdmin, requireAuth, requireMerchant } from '../auth'
-import { exec, one, query, tx } from '../db'
+import { exec, one, query, tx, txExec } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
-import { calcAmounts, subtotalOf, type DepositRule } from '../lib/money'
+import { calcAmounts, subtotalOf } from '../lib/money'
+import { loadDepositRule } from '../lib/paymentSettings'
+import { assertOrderFinalizable, assertOrderSettled, assertStateChanged, noDeliveryFileError } from '../lib/orderGuards'
+import { refundOrderCoupons } from '../lib/couponOrder'
 import { mapOrder, mapPhoto, type OrderRow } from '../lib/mappers'
 import { assertTransition, ORDER_STATUS_META, type OrderStatus } from '../lib/order-status'
 import { assertBookable, countInWindow, overlapsRange } from '../lib/booking'
@@ -23,7 +26,7 @@ import {
   type PluginPlanRowLike,
 } from '../lib/plugin'
 import { assertQuota } from '../lib/quota'
-import { bookSlot, getMonthSchedule, listWindows, loadBusinessHours, replaceWindows } from '../services/schedule'
+import { bookSlot, getMonthSchedule, listWindows, loadBusinessHours, releaseSlot, replaceWindows } from '../services/schedule'
 import { addMinutes, isDate, isMonth, todayStr } from '../lib/time'
 import { acceptedAtAfterPromiseChange, withDeadline, type Deadlines } from '../lib/deadline'
 import { buildZip } from '../lib/zip'
@@ -36,18 +39,8 @@ import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
 import { addReferences, listReferences, referenceBodySchema } from '../lib/references'
 import { manualOrderValues } from '../lib/manualOrder'
 import { sendOrderCreatedMail } from '../lib/mail'
+import { signedDownloadUrlForStoredUrl, viewUrlForOrderFile } from '../lib/fileViews'
 import { POLICY_KEYS, POLICY_LABELS, POLICY_LIMITS, toPolicyInt } from '../lib/policies'
-
-async function loadPaymentRule(): Promise<DepositRule> {
-  const row = await one<{ v: unknown }>('SELECT v FROM settings WHERE k = ? LIMIT 1', ['payment'])
-  if (!row) return { rate: 0.3, minDepositCents: 0 }
-  const raw = typeof row.v === 'string' ? JSON.parse(row.v) : row.v
-  const o = (raw ?? {}) as { depositRate?: number; minDepositCents?: number }
-  return {
-    rate: typeof o.depositRate === 'number' ? o.depositRate : 0.3,
-    minDepositCents: typeof o.minDepositCents === 'number' ? o.minDepositCents : 0,
-  }
-}
 
 export const adminRouter = Router()
 
@@ -218,7 +211,14 @@ adminRouter.patch(
       }
       // 拍完了 → 胶片还在卡里，进入「待拷贝」
       assertTransition(from, 'copying', 'merchant')
-      await exec('UPDATE orders SET status = ? WHERE id = ?', ['copying', id])
+      // 状态更新带原状态条件：两个后台同时点动作时只有一个能成功
+      const shotUpd = await exec('UPDATE orders SET status = ? WHERE id = ? AND tenant_id = ? AND status = ?', [
+        'copying',
+        id,
+        tenantId(),
+        from,
+      ])
+      assertStateChanged(shotUpd.affectedRows)
       await log(id, 'mark_shot', actorId)
     }
 
@@ -232,24 +232,33 @@ adminRouter.patch(
       assertTransition(from, COPY_DONE_NEXT_STATUS, 'merchant')
       const folder = (body.folder ?? '').trim()
       if (!folder) throw ApiError.badRequest('请先填拷贝目录（摄影电脑上的路径）', 'NO_FOLDER')
-      await exec(
-        'UPDATE orders SET status = ?, copy_folder = ?, copied_at = NOW(3), select_opened_at = NOW(3) WHERE id = ?',
-        [COPY_DONE_NEXT_STATUS, folder, id],
+      const copiedUpd = await exec(
+        'UPDATE orders SET status = ?, copy_folder = ?, copied_at = NOW(3), select_opened_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?',
+        [COPY_DONE_NEXT_STATUS, folder, id, tenantId(), from],
       )
+      assertStateChanged(copiedUpd.affectedRows)
       await log(id, 'copy_done', actorId, { folder, autoOpenSelect: true })
     }
 
     // 开放选图：客户在小程序里看图、选图（带水印、禁止保存）
     if (body.action === 'open_select') {
       assertTransition(from, 'selecting', 'merchant')
-      await exec('UPDATE orders SET status = ?, select_opened_at = NOW(3) WHERE id = ?', ['selecting', id])
+      const openUpd = await exec(
+        'UPDATE orders SET status = ?, select_opened_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?',
+        ['selecting', id, tenantId(), from],
+      )
+      assertStateChanged(openUpd.affectedRows)
       await log(id, 'open_select', actorId)
     }
 
     // 关闭选图：回到「拷贝完成」，之后可以再开或直接传试修
     if (body.action === 'close_select') {
       assertTransition(from, 'copied', 'merchant')
-      await exec('UPDATE orders SET status = ?, select_closed_at = NOW(3) WHERE id = ?', ['copied', id])
+      const closeUpd = await exec(
+        'UPDATE orders SET status = ?, select_closed_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?',
+        ['copied', id, tenantId(), from],
+      )
+      assertStateChanged(closeUpd.affectedRows)
       await log(id, 'close_select', actorId)
     }
 
@@ -264,11 +273,11 @@ adminRouter.patch(
       if (!images.length) throw ApiError.badRequest('请先上传试修图', 'NO_IMAGES')
       for (const url of images) assertStoredFileUrl(url)
       if (from !== 'retouch_review') assertTransition(from, 'retouch_review', 'merchant')
-      await exec('UPDATE orders SET status = ?, retouch_images = ? WHERE id = ?', [
-        'retouch_review',
-        JSON.stringify(images),
-        id,
-      ])
+      const retouchUpd = await exec(
+        'UPDATE orders SET status = ?, retouch_images = ? WHERE id = ? AND tenant_id = ? AND status = ?',
+        ['retouch_review', JSON.stringify(images), id, tenantId(), from],
+      )
+      assertStateChanged(retouchUpd.affectedRows)
       await log(id, 'upload_retouch', actorId, { count: images.length, from })
     }
 
@@ -277,10 +286,12 @@ adminRouter.patch(
       if (stage === 'deposit') {
         assertTransition(from, 'waiting_shoot', 'merchant')
         await tx(async (conn) => {
-          await conn.query('UPDATE orders SET status = ?, paid_amount = paid_amount + deposit_amount WHERE id = ?', [
-            'waiting_shoot',
-            id,
-          ])
+          const depUpd = await txExec(
+            conn,
+            'UPDATE orders SET status = ?, paid_amount = paid_amount + deposit_amount WHERE id = ? AND tenant_id = ? AND status = ?',
+            ['waiting_shoot', id, tenantId(), from],
+          )
+          assertStateChanged(depUpd.affectedRows)
           await conn.query(
             `INSERT INTO payments (id, order_id, stage, amount, provider, status, paid_at)
              VALUES (?,?,?,?,?,?,NOW())
@@ -296,10 +307,12 @@ adminRouter.patch(
         await tx(async (conn) => {
           // 交付时刻必须落 delivered_at：客户侧「已交付」时间、小程序刷新判断、SLA 统计都靠它。
           // 只写 status 不写 delivered_at，客户侧看起来就是"卡在待支付尾款/没有交付时间"。
-          await conn.query(
-            "UPDATE orders SET status = ?, paid_amount = total_amount, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ?",
-            ['delivered', id],
+          const balUpd = await txExec(
+            conn,
+            "UPDATE orders SET status = ?, paid_amount = total_amount, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ? AND tenant_id = ? AND status = ?",
+            ['delivered', id, tenantId(), from],
           )
+          assertStateChanged(balUpd.affectedRows)
           await conn.query(
             `INSERT INTO payments (id, order_id, stage, amount, provider, status, paid_at)
              VALUES (?,?,?,?,?,?,NOW())
@@ -319,10 +332,11 @@ adminRouter.patch(
       if (order.paid_amount < order.total_amount) {
         throw ApiError.conflict('还有尾款未收，请先「确认线下收款」或等客户在线支付', 'BALANCE_UNPAID')
       }
-      await exec(
-        "UPDATE orders SET status = ?, download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ?",
-        ['delivered', body.downloadUrl, id],
+      const deliverUpd = await exec(
+        'UPDATE orders SET status = ?, download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)) WHERE id = ? AND tenant_id = ? AND status = ?',
+        ['delivered', body.downloadUrl, id, tenantId(), from],
       )
+      assertStateChanged(deliverUpd.affectedRows)
       await log(id, 'send_delivery', actorId)
     }
 
@@ -406,15 +420,16 @@ adminRouter.patch(
     if (body.action === 'cancel') {
       assertTransition(from, 'cancelled', 'merchant')
       await tx(async (conn) => {
-        await conn.query('UPDATE orders SET status = ? WHERE id = ?', ['cancelled', id])
-        await conn.query(
-          'UPDATE user_coupons SET status = ?, used_at = NULL, order_id = NULL WHERE order_id = ? AND status = ?',
-          ['unused', id, 'used'],
+        const cancelUpd = await txExec(
+          conn,
+          'UPDATE orders SET status = ? WHERE id = ? AND tenant_id = ? AND status = ?',
+          ['cancelled', id, tenantId(), from],
         )
-        await conn.query(
-          'UPDATE schedule_slots SET booked = GREATEST(booked - 1, 0) WHERE date = ? AND photographer = ? AND start_time = ? AND tenant_id = ?',
-          [order.scheduled_date, order.photographer, order.slot_start, tenantId()],
-        )
+        assertStateChanged(cancelUpd.affectedRows)
+        // 与客户取消走同一套退券逻辑：user_coupons 复原 + coupons.claimed 回退
+        await refundOrderCoupons(conn, id)
+        // 释放排期也在事务内，避免「订单没取消、档期却放出去了」
+        await releaseSlot(order.scheduled_date, order.photographer, order.slot_start, conn)
       })
       await log(id, 'cancel', actorId, body.note ? { note: body.note } : undefined)
     }
@@ -946,7 +961,7 @@ adminRouter.post(
     const subtotal = pkg
       ? subtotalOf({ price: pkg.price, priceXiaqi: pkg.price_xiaqi, perPerson: pkg.per_person === 1 }, input.photographer, input.guestCount)
       : serviceType === 'changzhao' ? 12800 : 23800
-    const amounts = calcAmounts(subtotal, 0, await loadPaymentRule())
+    const amounts = calcAmounts(subtotal, 0, await loadDepositRule())
 
     // 订单归属：显式指定 > 按手机号命中已有账号 > 建占位账号（等客户登录后归集）
     const target = await resolveOrderOwner({
@@ -1212,6 +1227,11 @@ adminRouter.get(
         [order.id],
       ),
     ])
+    // 文件清单里的原图地址不能直出（原图直链已关闭）：图片换水印版，PDF/zip 换签名地址
+    const safeFiles = (files as Array<{ id: string; kind: string; url: string | null }>).map((f) => ({
+      ...f,
+      url: viewUrlForOrderFile(f),
+    }))
     const equipment = await query(
       `SELECT e.id, e.plan_id, e.equipment_id, e.custom_label, e.role, e.qty, e.check_state, e.check_note, e.checked_at,
               COALESCE(q.name, e.custom_label) AS name, q.category, q.brand
@@ -1224,7 +1244,7 @@ adminRouter.get(
     ok(res, {
       order: withDeadline(mapOrder(order)),
       customer: { nickname: customer?.nickname ?? '', phone: customer?.phone ?? null },
-      files,
+      files: safeFiles,
       messages,
       plans,
       equipment,
@@ -1263,7 +1283,10 @@ adminRouter.get(
       order: apiOrder,
       statusText: statusLabel(String(apiOrder.status)),
       customerName: String(apiOrder.contactName ?? ''),
-      files: files as unknown as PluginFileRowLike[],
+      // 插件要下载原件：给 10 分钟签名地址（URL 里是能力凭证，不需要登录态）
+      files: (files as Array<{ fs_name: string | null; name: string | null; url: string | null; kind: string | null }>).map(
+        (f) => ({ ...f, url: signedDownloadUrlForStoredUrl(String(f.url ?? '')) }),
+      ) as unknown as PluginFileRowLike[],
       // 老数据 / 手滑可能留下空文件名：buildPluginBundle 里统一过滤
       picked: selections.map((s) => String((s as { file_name?: unknown }).file_name ?? '')),
       // 查的是最近 20 条（DESC），给插件时按时间正序
@@ -1400,6 +1423,13 @@ adminRouter.post(
     if (!order) throw ApiError.notFound('订单不存在', 'ORDER_NOT_FOUND')
     assertOwnOrder(order, req.user!)
 
+    // 完单三道业务闸门（顺序固定：状态 → 收款 → 交付物）：
+    //   1. 只有待付尾款 / 试修确认能完单；已取消、待拍摄等一律拒；
+    //   2. paid_amount 必须 ≥ 应收（total 已扣优惠）；
+    //   3. 必须有终稿文件或外部链接（下面按交付方式逐个校验）。
+    assertOrderFinalizable(order.status)
+    assertOrderSettled(order.paid_amount, order.total_amount)
+
     const choice = deliveryChoiceOf(req.body ?? {})
     let downloadUrl: string
     let deliveredBy: 'external' | 'single' | 'package'
@@ -1412,6 +1442,8 @@ adminRouter.post(
         [order.id],
       )
       const wanted = files.filter((f) => choice.ids.includes(f.id))
+      // 终稿为空（文件没传/被删/没勾选）不能完单：空取件包等于没交付
+      if (wanted.length === 0) throw noDeliveryFileError()
       if (wanted.length !== choice.ids.length) {
         throw ApiError.badRequest('选中的终稿里有已经不存在的文件，刷新后重选', 'DELIVERY_FILE_NOT_FOUND')
       }
@@ -1437,10 +1469,12 @@ adminRouter.post(
       }
     }
 
-    await exec(
-      "UPDATE orders SET status = 'delivered', download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ?",
-      [downloadUrl, order.id],
+    // 完单也是状态推进：带原状态条件，防止商家两个页面同时点、或客户刚好取消后覆盖状态
+    const finalized = await exec(
+      "UPDATE orders SET status = 'delivered', download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?",
+      [downloadUrl, order.id, tenantId(), order.status],
     )
+    assertStateChanged(finalized.affectedRows)
 
     // 完单即清理过程沟通：按约定，服务器上只留「交付地址 + 交付文件」，
     // 聊天内容与计划备注全部删除（客户手机上仍能看到历史，那是本地的）。
