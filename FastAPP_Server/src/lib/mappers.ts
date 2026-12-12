@@ -9,6 +9,7 @@
  */
 import { asBool, asJson, asNumber } from '../db'
 import type { CustomerMessageView } from './orderMessages'
+import { signedDownloadUrlForStoredUrl, viewUrlForStoredUrl } from './fileViews'
 
 // ---------------------------------------------------------------- packages
 
@@ -339,9 +340,11 @@ export function mapOrder(row: OrderRow): ApiOrder {
     contactPhone: row.contact_phone,
     ...(row.contact_wechat ? { contactWechat: row.contact_wechat } : {}),
     ...(row.coupon_id ? { couponId: row.coupon_id } : {}),
-    ...(row.download_url ? { downloadUrl: row.download_url } : {}),
+    // 交付链接：库里存原件地址，返回给客户端时换成 10 分钟签名地址（原图直链已不再公开）
+    ...(row.download_url ? { downloadUrl: signedDownloadUrlForStoredUrl(row.download_url) } : {}),
     ...(row.site_map_url ? { siteMapUrl: row.site_map_url } : {}),
-    ...(images.length ? { retouchImages: images } : {}),
+    // 试修图：客户端只拿得到服务端水印版，原图必须走鉴权
+    ...(images.length ? { retouchImages: images.map(viewUrlForStoredUrl) } : {}),
     ...(row.note ? { note: row.note } : {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),

@@ -58,9 +58,14 @@ test('没有真实成品链接时 downloadUrl 不出现（bug3：不许兜底假
   assert.equal('downloadUrl' in mapOrder(row({ download_url: '' })), false)
 })
 
-test('有真实成品链接时透出 downloadUrl', () => {
+test('有真实成品链接时透出 downloadUrl：换成短时签名地址，不再是原图直链', () => {
   const url = 'http://192.168.100.249:3000/uploads/t-default/delivery/2026/12/x.jpg'
-  assert.equal(mapOrder(row({ download_url: url })).downloadUrl, url)
+  const downloadUrl = mapOrder(row({ download_url: url })).downloadUrl
+  assert.match(String(downloadUrl), /\/api\/files\/signed\/[A-Za-z0-9_-]+\.[0-9a-f]{64}$/)
+  assert.notEqual(downloadUrl, url)
+  // 外部网盘链接不是我们存储的，不能乱签名，原样透出
+  const external = 'https://pan.baidu.com/s/abc?pwd=1234'
+  assert.equal(mapOrder(row({ download_url: external })).downloadUrl, external)
 })
 
 test('started_at 映射成 startedAt（bug4 结束拍摄的时长基准）', () => {

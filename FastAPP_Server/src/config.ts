@@ -50,7 +50,31 @@ export const config = {
     // 真机实测：相机直出 jpg 单张 11–25MB，10MB 上限会把整批上传打成 500。
     // 30MB 覆盖 iPhone 4800 万像素直出 + 桌面 LrC 导出的原图。
     maxMb: num(process.env.UPLOAD_MAX_MB, 30),
+    /**
+     * 单次请求（多图合计）上限。20 张 × 30MB = 600MB 全进内存会直接把 NAS 顶爆，
+     * 所以按「一批总共能传多少」再设一道闸：默认 60MB。
+     */
+    totalMaxMb: num(process.env.UPLOAD_MAX_TOTAL_MB, 60),
+    /**
+     * 单张超过这个大小就不再整块进内存，先落临时文件再转存（默认 8MB）。
+     * memoryStorage 在 20×30MB 时峰值能到 600MB，小机器直接 OOM。
+     */
+    streamThresholdMb: num(process.env.UPLOAD_STREAM_THRESHOLD_MB, 8),
+    /** 进程内并发落盘上限（默认 3）；再多就排队，排队超过 queueTimeoutMs 回 503 TOO_BUSY */
+    maxConcurrentWrites: num(process.env.UPLOAD_MAX_CONCURRENT, 3),
+    queueTimeoutMs: num(process.env.UPLOAD_QUEUE_TIMEOUT_MS, 30_000),
+    /** 服务端水印图缓存目录（相对 uploads 根目录） */
+    cacheSubdir: str(process.env.UPLOAD_CACHE_DIR, 'cache'),
   },
+
+  /**
+   * 图片短时签名 URL 的 HMAC secret。
+   *
+   * 默认从 JWT_SECRET 派生（并不混入随机数：同一文件 + 同一过期时间内 token 稳定，
+   * 便于缓存与幂等重试）。可以在 .env 里单独写 FILE_SIGNING_SECRET 与登录 token 隔离。
+   */
+  fileSigningSecret: str(process.env.FILE_SIGNING_SECRET, `${str(process.env.JWT_SECRET, 'dev-only-please-change-this')}/file-url-v1`),
+
 
   /**
    * 存储：local = 本地盘，s3 = 对象存储（OSS/COS/R2/MinIO 通用）。

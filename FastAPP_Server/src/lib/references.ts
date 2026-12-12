@@ -3,6 +3,7 @@ import { query, tx } from '../db'
 import { ApiError } from '../http'
 import { newId } from './id'
 import { assertStoredFileUrl } from './net'
+import { viewUrlForOrderFile } from './fileViews'
 
 /**
  * 「参考资料」通道（bug5）——用户原话：
@@ -145,7 +146,8 @@ export async function listReferences(orderId: string): Promise<ReferenceBundle> 
   return {
     files: files.map((f) => ({
       id: f.id,
-      url: f.url,
+      // 参考图 = 客户/商家的原片，不直出原图：返回服务端水印地址
+      url: viewUrlForOrderFile({ id: f.id, kind: 'reference', url: f.url }),
       createdAt: String(f.created_at),
       by: byOfRole(f.role),
     })),

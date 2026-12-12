@@ -21,6 +21,7 @@ import { adminCouponsRouter } from './routes/adminCoupons'
 import { adminStatsRouter } from './routes/adminStats'
 import { payRouter } from './routes/pay'
 import { miscRouter } from './routes/misc'
+import { createFilesRouter, createUploadsMiddleware } from './routes/files'
 import { meRouter } from './routes/me'
 import { adminMailRouter } from './routes/adminMail'
 import { platformRouter } from './routes/platform'
@@ -65,9 +66,12 @@ app.use((req, res, next) => {
   next()
 })
 
-// 上传后的图片直接由 Node 静态托管；上线更推荐交给 nginx 的 alias
+// 上传后的图片直接由 Node 静态托管；上线更推荐交给 nginx 的 alias。
+// 注意：这里只放行 uploads/public/ 与历史公开素材，业务原图由 /api/files/:id 鉴权后输出，
+// 见 src/routes/files.ts（原图直链必须 404，否则水印形同虚设）。
 const uploadDir = path.isAbsolute(config.upload.dir) ? config.upload.dir : path.join(process.cwd(), config.upload.dir)
-app.use('/uploads', express.static(uploadDir, { maxAge: '7d', fallthrough: true }))
+app.use('/uploads', createUploadsMiddleware({ uploadsRoot: uploadDir }))
+app.use('/api/files', createFilesRouter())
 // 演示图（public/demo）—— 客片默认用这批本地图，后台上传真实照片后会写绝对 URL 覆盖
 // 后台「小程序预览」用的 H5 包；没有这个目录时说明镜像还没带上 public/，下面的探针会明确告诉前端
 const publicDir = path.join(process.cwd(), 'public')
