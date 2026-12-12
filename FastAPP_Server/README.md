@@ -218,9 +218,11 @@ mkdir -p logs
 pm2 start deploy/ecosystem.config.cjs --env production
 pm2 save && pm2 startup
 
-# 4. nginx
-cp deploy/nginx.conf /etc/nginx/conf.d/fastapp.conf
+# 4. nginx（完整主配置，直接用 nginx.conf 覆盖，别放 conf.d 片段）
+cp deploy/nginx.conf /etc/nginx/nginx.conf
 nginx -t && systemctl reload nginx
+#    没有 docker / 本机 nginx 时可先跑静态检查：
+#    node deploy/check-nginx-config.mjs --no-real
 
 # 5. HTTPS（必须，小程序不认 http）
 certbot --nginx -d api.你的域名.com
