@@ -34,10 +34,9 @@ if (!sg.includes('maven.aliyun.com/repository/google')) {
 // 3) gradle.properties 超时与架构（默认 arm64-v8a，可用 APK_ARCHS 改，如 arm64-v8a,armeabi-v7a）
 const gp = path.join(android, 'gradle.properties')
 let props = read(gp)
-if (!props.includes('reactNativeArchitectures=')) {
-  const arch = process.env.APK_ARCHS || 'arm64-v8a'
-  props += `\nreactNativeArchitectures=${arch}\n`
-}
+const arch = process.env.APK_ARCHS || 'arm64-v8a'
+if (/^reactNativeArchitectures=.*$/m.test(props)) props = props.replace(/^reactNativeArchitectures=.*$/m, `reactNativeArchitectures=${arch}`)
+else props += `\nreactNativeArchitectures=${arch}\n`
 if (!props.includes('org.gradle.internal.http.connectionTimeout')) {
   props += '\nsystemProp.org.gradle.internal.http.socketTimeout=180000\nsystemProp.org.gradle.internal.http.connectionTimeout=120000\n'
 }

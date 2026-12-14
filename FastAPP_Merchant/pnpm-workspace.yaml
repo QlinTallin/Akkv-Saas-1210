@@ -1,2 +1,4 @@
 minimumReleaseAgeExclude:
   - lucide-react-native@1.88.0
+
+nodeLinker: hoisted

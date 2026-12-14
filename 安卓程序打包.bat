@@ -10,7 +10,9 @@ set "BUILD=C:\qtna-apk-build"
 set "OUT=%ROOT%发布包\03-安卓端"
 
 if not exist "%SRC%\package.json" ( echo [x] 找不到 FastAPP_Merchant，请在仓库根目录运行 & pause & exit /b 1 )
+if exist "D:\Android\jdk17\jdk17.0.21_1\bin\java.exe" set "JAVA_HOME=D:\Android\jdk17\jdk17.0.21_1"
 if "%JAVA_HOME%"=="" set "JAVA_HOME=D:\Android\jdk17\jdk17.0.21_1"
+set "PATH=%JAVA_HOME%\bin;%PATH%"
 if "%ANDROID_HOME%"=="" set "ANDROID_HOME=D:\Android\Sdk"
 if not exist "%JAVA_HOME%\bin\java.exe" ( echo [x] 找不到 JDK17：%JAVA_HOME% & echo     先装好 JDK17 或设置 JAVA_HOME & pause & exit /b 1 )
 if not exist "%ANDROID_HOME%\platform-tools" ( echo [x] 找不到 Android SDK：%ANDROID_HOME% & echo     需要 platform-tools / platforms;android-35 / build-tools;35.0.0 & pause & exit /b 1 )
@@ -43,6 +45,7 @@ if errorlevel 1 ( echo [x] 打包失败，看上面的日志 & pause & exit /b 1
 
 set "APK=%BUILD%\android\app\build\outputs\apk\release\app-release.apk"
 if not exist "%APK%" ( echo [x] 没找到产物 %APK% & pause & exit /b 1 )
+cd /d "%BUILD%"
 for /f "delims=" %%v in ('node -p "require('./package.json').version"') do set "VER=%%v"
 if not exist "%OUT%" mkdir "%OUT%"
 copy /y "%APK%" "%OUT%\安卓-两小只摄影-!VER!.apk" >nul
