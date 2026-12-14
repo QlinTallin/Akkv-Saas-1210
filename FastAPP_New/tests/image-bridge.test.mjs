@@ -32,14 +32,14 @@ registerHooks({
 const { isHttpUrl, loadHttpImageTempPath, getCachedImageTempPath } = await import('../src/lib/image.ts')
 
 test('isHttpUrl 只认 http://（https 不需要下载）', () => {
-  assert.equal(isHttpUrl('http://192.168.100.249:3000/uploads/x.jpg'), true)
+  assert.equal(isHttpUrl('http://127.0.0.1:3000/uploads/x.jpg'), true)
   assert.equal(isHttpUrl('https://cdn.example.com/x.jpg'), false)
   assert.equal(isHttpUrl('wxfile://tmp.jpg'), false)
   assert.equal(isHttpUrl(''), false)
 })
 
 test('同一 http 地址并发只下载一次，并缓存 tempFilePath', async () => {
-  const url = 'http://192.168.100.249:3000/uploads/t-default/delivery/2026/12/mxbqlyhlahqm29us0odz7hnr.jpg'
+  const url = 'http://127.0.0.1:3000/uploads/t-default/delivery/2026/12/mxbqlyhlahqm29us0odz7hnr.jpg'
   downloads.length = 0
   const [first, second] = await Promise.all([loadHttpImageTempPath(url), loadHttpImageTempPath(url)])
   assert.equal(first, second)

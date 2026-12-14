@@ -28,7 +28,7 @@ const PORT_LAST: u16 = 17329;
 
 /// 生产包的后端地址（与 .env.production 的 VITE_API_BASE 一致）。
 /// 前端登录后会通过 set_bridge_session 覆盖成它实际用的地址。
-const DEFAULT_API_BASE: &str = "http://192.168.100.249:3000";
+const DEFAULT_API_BASE: &str = "http://127.0.0.1:3000";
 
 /// 后端读写请求超时；插件侧的 LrHttp 等待 10~15 秒，这里必须更短，好让插件拿到明确错误。
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(15);

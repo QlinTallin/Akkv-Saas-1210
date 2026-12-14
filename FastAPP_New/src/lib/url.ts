@@ -5,7 +5,7 @@ import { resolveAbsoluteUrl } from './absolute-url'
  * 后端返回的图片/下载地址 → 小程序能加载的完整地址。
  *
  * 后端（FastAPP_Server）本地存储返回的 url 形如
- *   http://192.168.100.249:3000/uploads/orders/xxx.jpg
+ *   http://127.0.0.1:3000/uploads/orders/xxx.jpg
  * 但历史上也出现过「相对路径 /uploads/x.jpg」「协议相对 //host/x.jpg」两种情况。
  * 这里统一收口，页面里不要再自己拼字符串。
  *

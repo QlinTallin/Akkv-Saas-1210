@@ -22,7 +22,7 @@ export interface BridgeStatus {
 
 /**
  * 后端源站（桥从 Rust 直连后端，必须绝对地址）。
- * 生产包里 VITE_API_BASE = http://192.168.100.249:3000；dev 下为空 → 交给 Rust 用默认值。
+ * 生产包里 VITE_API_BASE = http://127.0.0.1:3000；dev 下为空 → 交给 Rust 用默认值。
  */
 function backendBase(): string {
   const raw = (PREVIEW_BASE || '').trim()

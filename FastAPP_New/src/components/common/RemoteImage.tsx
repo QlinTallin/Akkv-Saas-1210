@@ -9,7 +9,7 @@ import { getCachedImageTempPath, isHttpUrl, loadHttpImageTempPath } from '@/lib/
  * 带兜底的远程图片（缩略图 / 页面内大图共用）。
  *
  * 背景与三件事：
- *   1. 后端返回的图片地址是内网 http（http://192.168.100.249:3000/uploads/...）。
+ *   1. 后端返回的图片地址是内网 http（http://127.0.0.1:3000/uploads/...）。
  *      `absoluteUrl()` 只负责把相对路径/协议相对地址补全，绝对地址原样保留。
  *   2. 微信新基础库禁止 <Image> 直接加载 http 图片（即使勾了"不校验合法域名"）：
  *      errMsg: 图片链接 http://… 不再支持 HTTP，请升级 HTTPS。

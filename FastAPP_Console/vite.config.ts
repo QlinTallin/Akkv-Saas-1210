@@ -8,7 +8,7 @@ import react from '@vitejs/plugin-react'
  *
  * 开发期把 /api 代理到后端，避免浏览器 CORS 与内网 IP 混用问题：
  *   优先读 .env 里的 VITE_API_TARGET，其次读同名环境变量，
- *   默认 192.168.100.1:3000（内网网关）。
+ *   默认 127.0.0.11:3000（内网网关）。
  *
  * 注意：这里必须用 loadEnv 读 .env，process.env 只认命令行传进去的变量。
  */
@@ -88,7 +88,7 @@ function vendorWebwallgl(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const target = env.VITE_API_TARGET || process.env.VITE_API_TARGET || 'http://192.168.100.1:3000'
+  const target = env.VITE_API_TARGET || process.env.VITE_API_TARGET || 'http://127.0.0.11:3000'
 
   return {
     plugins: [react(), vendorWebwallgl()],

@@ -43,11 +43,11 @@ curl http://127.0.0.1:3000/api/site/health
 
 ---
 
-## 3. 内网测试：能不能用 192.168.100.1
+## 3. 内网测试：能不能用 127.0.0.11
 
 **能，但要分清「谁在访问」。** 这是最容易白折腾一天的地方，先说结论：
 
-| 场景 | 能不能用 `http://192.168.100.1:3000` | 需要做什么 |
+| 场景 | 能不能用 `http://127.0.0.11:3000` | 需要做什么 |
 |---|---|---|
 | 微信开发者工具（电脑） | ✅ 能 | 详情 → 本地设置 → 勾选**「不校验合法域名、web-view、TLS 版本以及 HTTPS 证书」** |
 | 手机真机预览/调试 | ✅ 能 | 手机和网关在**同一内网**；预览时点右上角「…」→「开发调试」 |
@@ -59,7 +59,7 @@ curl http://127.0.0.1:3000/api/site/health
 小程序端要改的就两个值（`FastAPP_New/.env`）：
 
 ```ini
-TARO_APP_API_BASE=http://192.168.100.1:3000
+TARO_APP_API_BASE=http://127.0.0.11:3000
 TARO_APP_USE_MOCK=0
 ```
 
@@ -72,7 +72,7 @@ TARO_APP_USE_MOCK=0
    - Linux：`ufw allow 3000/tcp` 或 `firewall-cmd --add-port=3000/tcp --permanent && firewall-cmd --reload`
    - Windows：`New-NetFirewallRule -DisplayName "fastapp" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow`
 3. **MySQL 不要对外**：`bind-address = 127.0.0.1`（默认就是），只让 Node 本机连。
-4. **确认能从手机访问**：手机浏览器打开 `http://192.168.100.1:3000/api/site/health`，能返回 JSON 就通了。打不开就别急着调小程序，先解决网络。
+4. **确认能从手机访问**：手机浏览器打开 `http://127.0.0.11:3000/api/site/health`，能返回 JSON 就通了。打不开就别急着调小程序，先解决网络。
 
 ### 内网期间怎么测"支付"
 
@@ -248,7 +248,7 @@ cd FastAPP_Server
 cp .env.docker.example .env      # 改 JWT_SECRET 与 DB_PASSWORD（不改会拒绝启动）
 docker compose up -d --build     # 起 MySQL + API
 docker compose logs -f api       # 看迁移与启动日志
-curl http://192.168.100.1:3000/api/site/health
+curl http://127.0.0.11:3000/api/site/health
 ```
 
 首次启动会自动做三件事（见 `docker/entrypoint.sh`）：等库就绪 → `db:migrate`（已执行的文件跳过）→ `SEED_ON_START=1` 时灌演示数据。**所以不需要你在宿主机装 MySQL，也不用手工 source 那些 sql 文件**——`003_tenancy.sql` 里有存储过程，mysql 命令行跑不了，只能由 Node 整段执行，这也是迁移放进容器入口的原因。
@@ -274,7 +274,7 @@ docker compose down -v                  # 卸载：容器 + 数据库卷 + 图�
 ### 三个必须知道的点
 
 1. **`DEV_LOGIN=1` 是内网测试用的**：验证码固定 1234，任何人知道手机号就能登录。所以生产环境必须 `DEV_LOGIN=0`，并且把 `ALLOW_DEV_LOGIN` 一起删掉（代码里双重开关，只有显式放行才会启动，启动日志会一直警告）。
-2. **`PUBLIC_BASE` 要写对**：它决定上传图片返回的 URL。内网写 `http://192.168.100.1:3000`，上线写 `https://api.你的域名`。写错的典型现象是"图片上传成功但打不开"。
+2. **`PUBLIC_BASE` 要写对**：它决定上传图片返回的 URL。内网写 `http://127.0.0.11:3000`，上线写 `https://api.你的域名`。写错的典型现象是"图片上传成功但打不开"。
 3. **数据在卷里，不在目录里**：`dbdata` 与 `uploads` 两个命名卷。备份用上面的 mysqldump 命令，别指望 `cp -r` 宿主机目录。
 
 ### 换对象存储 / 换域名
@@ -367,7 +367,7 @@ cp -r dist-h5/. ../FastAPP_Server/public/preview/
 把 `public/preview` 拷到 NAS 的 `fastapp/public/preview`，再 `docker compose restart api`。
 
 **注意**：预览里的接口地址来自 `FastAPP_New/.env` 的 `TARO_APP_API_BASE`，所以 H5 包必须在
-指向 NAS（`http://192.168.100.249:3000`）的配置下构建，否则预览框里会报连不上。
+指向 NAS（`http://127.0.0.1:3000`）的配置下构建，否则预览框里会报连不上。
 
 **已知限制**：预览登录态是后台的 token，所以「我的」页显示的是后台账号；下单、支付这类
 写操作在预览里请勿点击（会真的写库）。要做成"演示模式"需要再加一层只读开关。

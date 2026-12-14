@@ -59,7 +59,7 @@ test('没有真实成品链接时 downloadUrl 不出现（bug3：不许兜底假
 })
 
 test('有真实成品链接时透出 downloadUrl：换成短时签名地址，不再是原图直链', () => {
-  const url = 'http://192.168.100.249:3000/uploads/t-default/delivery/2026/12/x.jpg'
+  const url = 'http://127.0.0.1:3000/uploads/t-default/delivery/2026/12/x.jpg'
   const downloadUrl = mapOrder(row({ download_url: url })).downloadUrl
   assert.match(String(downloadUrl), /\/api\/files\/signed\/[A-Za-z0-9_-]+\.[0-9a-f]{64}$/)
   assert.notEqual(downloadUrl, url)

@@ -5,7 +5,7 @@ const KEY_TOKEN = 'fastapp.token'
 const KEY_USER = 'fastapp.user'
 const KEY_API = 'fastapp.apiBase'
 
-export const DEFAULT_API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'http://192.168.100.249:3000'
+export const DEFAULT_API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'http://127.0.0.1:3000'
 
 let apiBase = DEFAULT_API_BASE
 let warnedSecure = false

@@ -99,8 +99,8 @@ test('紧凑包：计划图 + 计划要点（0.1.8 面板右栏只读字段）',
     statusText: '准备中',
     customerName: '小满',
     files: [
-      { fs_name: 'plan_1.jpg', name: '构图参考 1', url: 'http://192.168.100.249:3000/uploads/a/plan_1.jpg', kind: 'plan' },
-      { fs_name: 'plan_2.jpg', name: '', url: 'http://192.168.100.249:3000/uploads/a/plan_2.jpg', kind: 'plan' },
+      { fs_name: 'plan_1.jpg', name: '构图参考 1', url: 'http://127.0.0.1:3000/uploads/a/plan_1.jpg', kind: 'plan' },
+      { fs_name: 'plan_2.jpg', name: '', url: 'http://127.0.0.1:3000/uploads/a/plan_2.jpg', kind: 'plan' },
       { fs_name: 'DSC_0001.JPG', name: '精修 01', url: 'http://h/uploads/x/1.webp', kind: 'retouch' },
     ],
     picked: [],
@@ -112,8 +112,8 @@ test('紧凑包：计划图 + 计划要点（0.1.8 面板右栏只读字段）',
   })
   // 只有 kind='plan' 的文件进 planFiles；展示名优先 name，空则回退 fsName
   assert.deepEqual(bundle.planFiles, [
-    { name: '构图参考 1', url: 'http://192.168.100.249:3000/uploads/a/plan_1.jpg' },
-    { name: 'plan_2.jpg', url: 'http://192.168.100.249:3000/uploads/a/plan_2.jpg' },
+    { name: '构图参考 1', url: 'http://127.0.0.1:3000/uploads/a/plan_1.jpg' },
+    { name: 'plan_2.jpg', url: 'http://127.0.0.1:3000/uploads/a/plan_2.jpg' },
   ])
   // 计划文字优先商家排产，其次客户简报
   assert.equal(bundle.planNote, '白纱 + 逆光，主灯 8 点方向')

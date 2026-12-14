@@ -33,7 +33,7 @@
         "http://localhost:17328",
         "http://localhost:17329",
         "http://127.0.0.1:3000",
-        "http://192.168.100.249:3000"
+        "http://127.0.0.1:3000"
       ]
     },
     "clipboard": "readAndWrite"

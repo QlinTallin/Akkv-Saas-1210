@@ -21,7 +21,7 @@ cp .env.example .env          # 改 VITE_API_TARGET 指向你的后端
 pnpm dev                      # 打开 http://localhost:5173
 ```
 
-开发期 `/api` 由 vite 代理到 `VITE_API_TARGET`（默认 `http://192.168.100.1:3000`），所以浏览器不会撞 CORS。
+开发期 `/api` 由 vite 代理到 `VITE_API_TARGET`（默认 `http://127.0.0.11:3000`），所以浏览器不会撞 CORS。
 上线后把 `VITE_API_BASE` 设成 `https://api.你的域名`，`dist/` 直接交给 nginx 就行。
 
 登录：手机号 + 验证码。后端 `DEV_LOGIN=1` 时点"发送验证码"会自动填 `1234` 并登录，不用配短信服务商。

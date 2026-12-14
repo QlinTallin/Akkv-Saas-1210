@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const BASE = process.env.VERIFY_BASE || 'http://127.0.0.1:5210'
-const API = process.env.VERIFY_API || 'http://192.168.100.249:3000'
+const API = process.env.VERIFY_API || 'http://127.0.0.1:3000'
 const EDGE = process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const OUT = process.env.VERIFY_OUT || 'D:/Saas(DeepSeek)/发布包/验证截图-0.6.9'
 const TOKEN_KEY = 'fastapp.console.token'

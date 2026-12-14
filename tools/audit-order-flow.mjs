@@ -4,7 +4,7 @@
  *
  * 用法：
  *   node tools/audit-order-flow.mjs                    # 默认打本机 3000
- *   BASE=http://192.168.100.249:3000 ADMIN_PHONE=13800000000 node tools/audit-order-flow.mjs
+ *   BASE=http://127.0.0.1:3000 ADMIN_PHONE=13800000000 node tools/audit-order-flow.mjs
  *
  * 它做的是"事后核对"：拿管理员令牌把所有订单拉一遍，逐单检查
  * 状态与字段是否自相矛盾（而不是重新走一遍下单流程）。

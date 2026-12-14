@@ -110,8 +110,8 @@ if (manifest) {
     for (let port = 17321; port <= 17329; port++) expectedDomains.push(`http://${h}:${port}`);
   }
   /* 0.1.8：拍摄计划图由服务端返回绝对 URL 的 <img> 直接加载（只读图片，不参与桥请求）。
-     PUBLIC_BASE 生产默认 192.168.100.249:3000，本地调试 127.0.0.1:3000。 */
-  const planImageOrigins = ['http://127.0.0.1:3000', 'http://192.168.100.249:3000'];
+     PUBLIC_BASE 生产默认 127.0.0.1:3000，本地调试 127.0.0.1:3000。 */
+  const planImageOrigins = ['http://127.0.0.1:3000', 'http://127.0.0.1:3000'];
   expectedDomains.push(...planImageOrigins);
   const missingDomains = expectedDomains.filter((d) => !domains.includes(d));
   const unexpectedDomains = domains.filter((d) => !expectedDomains.includes(d));

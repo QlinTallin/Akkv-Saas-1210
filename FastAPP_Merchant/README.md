@@ -24,7 +24,7 @@
 
 ## 二、跑起来（内网，5 分钟）
 
-前提：后端已经能在浏览器打开 `http://192.168.100.1:3000/api/site/health`。
+前提：后端已经能在浏览器打开 `http://127.0.0.11:3000/api/site/health`。
 
 ```bash
 cd FastAPP_Merchant

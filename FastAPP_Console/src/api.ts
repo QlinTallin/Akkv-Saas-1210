@@ -14,7 +14,7 @@ const BASE: string = import.meta.env.VITE_API_BASE ?? ''
  * 开发期 console 走 vite proxy，值只能相对，所以 iframe 必须显式拿到后端源站。
  */
 export const PREVIEW_BASE: string =
-  (import.meta.env.VITE_PREVIEW_BASE as string | undefined) ?? (BASE || 'http://192.168.100.249:3000')
+  (import.meta.env.VITE_PREVIEW_BASE as string | undefined) ?? (BASE || 'http://127.0.0.1:3000')
 
 const TOKEN_KEY = 'fastapp.console.token'
 
