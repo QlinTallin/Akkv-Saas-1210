@@ -23,8 +23,8 @@ interface AuthValue {
   loginWithWechat: () => Promise<User>
   loginAsGuest: () => Promise<User>
   loginWithPhone: (phone: string, code: string) => Promise<User>
-  /** 已登录账号（游客/微信）补绑手机号：保留原账号与订单归属，只更新 user */
-  bindPhone: (phone: string) => Promise<User>
+  /** 已登录账号（游客/微信）补绑手机号：保留原账号与订单归属，只更新 user；需短信验证码 */
+  bindPhone: (phone: string, code: string) => Promise<User>
   logout: () => void
   refresh: () => Promise<void>
 }
@@ -105,8 +105,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     [apply],
   )
 
-  const bindPhone = useCallback(async (phone: string) => {
-    const next = await api.bindPhone(phone)
+  const bindPhone = useCallback(async (phone: string, code: string) => {
+    const next = await api.bindPhone(phone, code)
     Taro.setStorageSync(STORAGE_KEYS.user, next)
     setUser(next)
     return next

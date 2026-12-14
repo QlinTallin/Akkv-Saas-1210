@@ -109,7 +109,9 @@ export const api = {
       data: input,
     }),
 
-  bindPhone: (phone: string) => request<User>('POST', EP.bindPhone, { data: { phone } }),
+  /** 绑定手机号：必须带短信验证码（后端 5 分钟有效 / 一次性 / 错 5 次锁 10 分钟） */
+  bindPhone: (phone: string, code: string) =>
+    request<User>('POST', EP.bindPhone, { data: { phone, code } }),
 
   sendFeedback: (input: { type: string; content: string; contact?: string }) =>
     request<{ ok: boolean }>('POST', EP.feedback, { data: input }),

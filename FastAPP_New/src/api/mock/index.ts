@@ -290,6 +290,8 @@ export async function mockRequest<T>(
   }
 
   if (method === 'POST' && path === '/api/bind-phone') {
+    // 与后端一致：绑定手机号必须带短信验证码
+    if (str('code') !== '1234') throw new ApiError('验证码不正确', 400, 'BAD_CODE')
     return { ...MOCK_USER, phone: str('phone') } as unknown as T
   }
 
