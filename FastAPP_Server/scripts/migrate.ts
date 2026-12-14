@@ -55,7 +55,17 @@ function splitStatements(sql: string): Stmt[] {
  * 所以"加字段"放在这里用 information_schema 判断后逐条执行，比写进 SQL 文件可靠。
  * 只加不删，不改类型 —— 要改就写新迁移。
  */
+async function tableExists(conn: mysql.Connection, table: string): Promise<boolean> {
+  const [rows] = await conn.query(
+    'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+    [table],
+  )
+  return Number((rows as Array<{ n: number }>)[0]?.n ?? 0) > 0
+}
+
 async function ensureColumns(conn: mysql.Connection, table: string, columns: Array<[string, string]>): Promise<void> {
+  // 全新库：表还没建，先跳过；等建表迁移跑完由第二遍补字段收尾（不然 ALTER 不存在的表直接失败）
+  if (!(await tableExists(conn, table))) return
   for (const [name, def] of columns) {
     const [rows] = await conn.query(
       'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
@@ -69,26 +79,12 @@ async function ensureColumns(conn: mysql.Connection, table: string, columns: Arr
   }
 }
 
-async function main(): Promise<void> {
-  const files = readdirSync(SQL_DIR)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()
-
-  const conn = await mysql.createConnection({
-    host: config.db.host,
-    port: config.db.port,
-    user: config.db.user,
-    password: config.db.password,
-    database: config.db.database,
-    multipleStatements: true,
-    charset: 'utf8mb4',
-  })
-
-  await conn.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
-    version VARCHAR(128) NOT NULL PRIMARY KEY,
-    applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
-
+/**
+ * 补字段序列：可重复执行。
+ * 之前是"在所有 SQL 之前只跑一次"，全新库上会先给不存在的表 ALTER 直接失败；
+ * 现在：表不存在就跳过，建表迁移跑完后再调一次，把新表的字段补齐。
+ */
+async function patchColumns(conn: mysql.Connection): Promise<void> {
   // 先补字段，再跑 SQL：SQL 文件里只放建表/索引（ADD COLUMN IF NOT EXISTS 在 MySQL 8 不存在）
   await ensureColumns(conn, 'users', [
     ['permissions', 'JSON NULL'],
@@ -128,6 +124,31 @@ async function main(): Promise<void> {
   // 之前只有 attempts 计数，超过 5 次也只是拒这一次，换个号码/重发就能继续试。
   await ensureColumns(conn, 'phone_codes', [['locked_until', 'DATETIME(3) NULL']])
 
+}
+
+async function main(): Promise<void> {
+  const files = readdirSync(SQL_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+
+  const conn = await mysql.createConnection({
+    host: config.db.host,
+    port: config.db.port,
+    user: config.db.user,
+    password: config.db.password,
+    database: config.db.database,
+    multipleStatements: true,
+    charset: 'utf8mb4',
+  })
+
+  await conn.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(128) NOT NULL PRIMARY KEY,
+    applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+
+  // 先补字段（已有表先补），SQL 跑完再补一遍（全新库刚建出来的表）
+  await patchColumns(conn)
+
   const [doneRows] = await conn.query<mysql.RowDataPacket[]>('SELECT version FROM schema_migrations')
   const done = new Set(doneRows.map((r) => String(r.version)))
 
@@ -141,6 +162,9 @@ async function main(): Promise<void> {
     try {
       await conn.query(sql)
       await conn.query('INSERT INTO schema_migrations (version) VALUES (?)', [file])
+      // 每建完一批表就补一次字段：像 020 这种迁移会用到 users.permissions（由补字段加的），
+      // 只在整个循环结束后补，全新库跑到 020 就会因没有该列而失败。
+      await patchColumns(conn)
       console.log('完成')
     } catch (e) {
       console.log('失败')
@@ -164,6 +188,9 @@ async function main(): Promise<void> {
       process.exit(1)
     }
   }
+
+  // 全新库建表完成后再补一次字段（第一遍时这些表还不存在）
+  await patchColumns(conn)
 
   const [tables] = await conn.query<mysql.RowDataPacket[]>('SHOW TABLES')
   console.log(`\n[migrate] 当前共 ${tables.length} 张表`)
