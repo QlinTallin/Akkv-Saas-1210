@@ -45,6 +45,10 @@ export interface OrderAccessRow extends OrderOwnable {
  *   - photographer 只能看自己负责的单（含未绑定摄影师的账号一律拒绝）；
  *   - customer 按 user_id 判；历史补录单 user_id 可能为空/占位，再按手机号兜底。
  *
+ * 手机号兜底只在 `order.user_id` 为空时生效（审计第 2 条）：订单已经绑定了别的
+ * 账号时，即使 contact_phone 和当前用户相同也不放行 —— 否则历史脏数据（同一个
+ * 手机号挂过多个账号）会让日志/选图/订单详情互相串号。订单 truly 无主时才认手机号。
+ *
  * 写接口仍用 assertOwnOrder（403）：读接口用 404，避免通过状态码探测订单是否存在。
  */
 export function canAccessOrder(viewer: OrderViewer, order: OrderAccessRow): boolean {
@@ -52,7 +56,7 @@ export function canAccessOrder(viewer: OrderViewer, order: OrderAccessRow): bool
   if (viewer.role === 'photographer') {
     return !!viewer.photographer && order.photographer === viewer.photographer
   }
-  if (order.user_id && order.user_id === viewer.id) return true
+  if (order.user_id) return order.user_id === viewer.id
   return !!viewer.phone && !!order.contact_phone && order.contact_phone === viewer.phone
 }
 
