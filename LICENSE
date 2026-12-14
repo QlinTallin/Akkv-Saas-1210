@@ -1,21 +1,18 @@
-MIT License
+GNU AFFERO GENERAL PUBLIC LICENSE
+Version 3, 19 November 2007
 
-Copyright (c) 2026 QlinTallin
+SPDX-License-Identifier: AGPL-3.0-only
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Copyright (c) 2026 QlinTallin (两小只摄影)
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This project is licensed under the GNU Affero General Public License v3.0 only.
+完整许可证条文见 https://www.gnu.org/licenses/agpl-3.0.txt
+（仓库根目录应包含 AGPL-3.0 全文；若缺失，请从上述地址获取并按原名 LICENSE 放置。）
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+AGPL-3.0 的要点：
+  1. 你可以自由运行、修改、再分发本程序；
+  2. 再分发（包括修改版）必须以 AGPL-3.0 开源，并保留本声明；
+  3. 若你修改本程序并作为网络服务提供，也必须向该服务的用户公开修改后的源代码；
+  4. 不提供任何担保。
+
+完整条款以 AGPL-3.0 原文为准。
