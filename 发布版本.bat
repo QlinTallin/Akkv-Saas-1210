@@ -1,4 +1,5 @@
 @echo off
+chcp 936 >nul
 cd /d "%~dp0"
 echo Commit and tag current branch. No branch switching.
 echo.
