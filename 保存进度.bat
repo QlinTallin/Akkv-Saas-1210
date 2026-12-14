@@ -5,8 +5,8 @@ set "MSG=%*"
 if "%MSG%"=="" set "MSG=save progress"
 git add -A
 git commit -m "%MSG%" 2>nul
-if errorlevel 1 echo (nothing to commit, or rejected)
+if errorlevel 1 echo （没有新的改动）
 echo.
-echo last 3 commits:
+echo 最近三次提交：
 git --no-pager log --oneline -3
 pause
