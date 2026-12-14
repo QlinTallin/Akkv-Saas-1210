@@ -1,0 +1,21 @@
+# 只用于本地开发：只起 MySQL，不含后端
+services:
+  mysql:
+    image: mysql:8.0.46
+    container_name: fastapp-mysql-local
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: fastapp_dev_pwd
+      MYSQL_DATABASE: fastapp
+      TZ: Asia/Shanghai
+    command: ["--character-set-server=utf8mb4","--collation-server=utf8mb4_general_ci","--default-time-zone=+08:00"]
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./data-local/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL","mysqladmin ping -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s

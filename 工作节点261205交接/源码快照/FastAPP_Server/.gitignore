@@ -1,7 +1,0 @@
-node_modules/
-dist/
-logs/
-uploads/
-.env
-*.log
-.DS_Store
