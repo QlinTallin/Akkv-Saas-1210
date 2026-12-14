@@ -58,6 +58,9 @@ const AREA: Array<[RegExp, string]> = [
   [/^\/equipment/, 'device'],
   [/^\/coupons/, 'coupon'],
   [/^\/(content|photos|studio|comic-cons|prefs|settings|mail-config)/, 'content'],
+  // 备份导入/恢复会整库覆盖业务数据，按"改内容"的高危写操作处理（审计第 3 条）：
+  // 之前没登记 → 写请求 fail-closed 直接把店长也挡在门外。
+  [/^\/(backup|restore)/, 'content'],
   [/^\/stats/, 'finance'],
   [/^\/staff/, 'staff'],
 ]
