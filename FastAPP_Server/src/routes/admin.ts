@@ -1460,6 +1460,8 @@ adminRouter.post(
     const choice = deliveryChoiceOf(req.body ?? {})
     let downloadUrl: string
     let deliveredBy: 'external' | 'single' | 'package'
+    // 取件包记录在事务里写（见下），这里先只记下 id/大小
+    let packageFile: { id: string; size: number } | null = null
     if (choice.kind === 'external') {
       downloadUrl = choice.url
       deliveredBy = 'external'
@@ -1488,30 +1490,51 @@ adminRouter.post(
         downloadUrl = await storage().url(key)
         // 记一行 order_files（note 打标记），商家在文件列表里也能看见取件包；
         // 以后再打包时按 note 排除，避免把旧取件包又包进去。
-        await exec(
-          'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
-          [newId(), order.id, 'final', `${order.order_no}-取件包.zip`, `${order.order_no}-取件包.zip`, downloadUrl, pkg.zip.length, 'delivery-package', req.user!.id],
-        )
+        // 记录本身在下面的事务里 INSERT：完单失败要连这行一起回滚。
+        packageFile = { id: newId(), size: pkg.zip.length }
         deliveredBy = 'package'
       }
     }
 
-    // 完单也是状态推进：带原状态条件，防止商家两个页面同时点、或客户刚好取消后覆盖状态
-    const finalized = await exec(
-      "UPDATE orders SET status = 'delivered', download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?",
-      [downloadUrl, order.id, tenantId(), order.status],
-    )
-    assertStateChanged(finalized.affectedRows)
+    // 审计第 5 条：完单是复合写操作（状态 CAS + 取件包记录 + 完单清理 + 日志），
+    // 全部放同一事务：任一步失败整体回滚，不会留下"已交付但没有日志/没有清理"的不一致。
+    await tx(async (conn) => {
+      if (packageFile) {
+        await txExec(
+          conn,
+          'INSERT INTO order_files (id, order_id, kind, name, fs_name, url, size, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+          [
+            packageFile.id,
+            order.id,
+            'final',
+            `${order.order_no}-取件包.zip`,
+            `${order.order_no}-取件包.zip`,
+            downloadUrl,
+            packageFile.size,
+            'delivery-package',
+            req.user!.id,
+          ],
+        )
+      }
 
-    // 完单即清理过程沟通：按约定，服务器上只留「交付地址 + 交付文件」，
-    // 聊天内容与计划备注全部删除（客户手机上仍能看到历史，那是本地的）。
-    const purged = await exec('DELETE FROM order_messages WHERE order_id = ?', [order.id])
-    await exec('UPDATE order_plans SET note = NULL WHERE order_id = ?', [order.id])
+      // 完单也是状态推进：带原状态条件，防止商家两个页面同时点、或客户刚好取消后覆盖状态
+      const finalized = await txExec(
+        conn,
+        "UPDATE orders SET status = 'delivered', download_url = ?, delivered_at = COALESCE(delivered_at, NOW(3)), finalized_at = NOW(3) WHERE id = ? AND tenant_id = ? AND status = ?",
+        [downloadUrl, order.id, tenantId(), order.status],
+      )
+      assertStateChanged(finalized.affectedRows)
 
-    await log(order.id, 'finalize', req.user!.id, {
-      prevStatus: order.status,
-      deliveredBy,
-      purgedMessages: (purged as { affectedRows?: number }).affectedRows ?? 0,
+      // 完单即清理过程沟通：按约定，服务器上只留「交付地址 + 交付文件」，
+      // 聊天内容与计划备注全部删除（客户手机上仍能看到历史，那是本地的）。
+      const purged = await txExec(conn, 'DELETE FROM order_messages WHERE order_id = ?', [order.id])
+      await txExec(conn, 'UPDATE order_plans SET note = NULL WHERE order_id = ?', [order.id])
+
+      await logTx(conn, order.id, 'finalize', req.user!.id, {
+        prevStatus: order.status,
+        deliveredBy,
+        purgedMessages: purged.affectedRows ?? 0,
+      })
     })
     const row = await loadOrder(order.id)
     ok(res, row ? mapOrder(row) : { id: order.id })
