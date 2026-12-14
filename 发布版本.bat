@@ -1,18 +1,17 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-echo è¿™ä¸ªè„šæœ¬ä¼šæŠŠ dev åˆ†æ”¯åˆå¹¶åˆ° mainï¼Œå¹¶æ‰“ä¸€ä¸ªç‰ˆæœ¬å·ã€‚
-echo åªåœ¨"è¿™ä¸€ç‰ˆæµ‹è¿‡ã€èƒ½è·‘"çš„æ—¶å€™ç”¨ã€‚
+echo Õâ¸ö½Å±¾»áÔÚµ±Ç°·ÖÖ§ÉÏÌá½»²¢´òÒ»¸ö°æ±¾±êÇ©£¨²»¶¯·ÖÖ§£©¡£
+echo Ö»ÔÚ"ÕâÒ»°æ²â¹ı¡¢ÄÜÅÜ"µÄÊ±ºòÓÃ¡£
 echo.
-set /p VER=è¾“å…¥ç‰ˆæœ¬å·ï¼ˆä¾‹å¦‚ v0.9.1ï¼‰ï¼š
-if "%VER%"=="" goto :eof
+set /p VER=ÊäÈë°æ±¾ºÅ£¨ÀıÈç v1.0.1£©£º
+if "%VER%"=="" goto end
 git add -A
-git commit -m "å‘å¸ƒ %VER%" 2>nul
-git checkout main
-git merge dev --no-ff -m "åˆå¹¶ dev åˆ° mainï¼š%VER%"
-git tag -a %VER% -m "å‘å¸ƒ %VER%"
-git checkout dev
+git commit -m "·¢²¼ %VER%" 2>nul
+git tag -a %VER% -m "·¢²¼ %VER%"
+if errorlevel 1 echo [x] ´ò±êÇ©Ê§°Ü£¨¿ÉÄÜÊÇ±êÇ©ÒÑ´æÔÚ£©
 echo.
-echo å®Œæˆã€‚å½“å‰åœ¨ devï¼Œmain å·²æ›´æ–°åˆ° %VER%ã€‚
-git log --oneline -3
+echo Íê³É¡£¿ªÁË´úÀíºóÍÆÉÏÈ¥£º
+echo     git push origin main --tags
+git --no-pager log --oneline -3
+:end
 pause

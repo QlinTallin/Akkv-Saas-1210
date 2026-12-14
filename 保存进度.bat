@@ -1,16 +1,11 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-for /f "tokens=1-3 delims=/ " %%a in ("%date%") do set D=%%c-%%a-%%b
-for /f "tokens=1-2 delims=:." %%a in ("%time%") do set T=%%a:%%b
-set MSG=%*
-if "%MSG%"=="" set MSG=淇濆瓨杩涘害 %D% %T%
+set "MSG=%*"
+if "%MSG%"=="" set "MSG=保存进度"
 git add -A
-git commit -m "%MSG%"
+git commit -m "%MSG%" 2>nul
+if errorlevel 1 echo （没有新的改动，或提交被拒）
 echo.
-echo 宸蹭繚瀛樸�傚綋鍓嶅垎鏀細
-git branch --show-current
-echo.
-echo 鏈�杩戜笁娆℃彁浜わ細
-git log --oneline -3
+echo 最近三次提交：
+git --no-pager log --oneline -3
 pause
