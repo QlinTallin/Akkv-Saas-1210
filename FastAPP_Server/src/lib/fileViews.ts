@@ -41,12 +41,13 @@ export function originalFileApiUrl(fileId: string): string {
 /**
  * 订单文件行 → 给前端的 URL。
  * 非图片（pdf / zip / 未知二进制）给短时签名原图地址，`<a download>` 可直接点。
+ * 签名时绑定来源 `row.id`（审计第 4 条）：删掉 order_files 记录后旧地址 404。
  */
 export function viewUrlForOrderFile(row: { id: string; kind?: string | null; url?: string | null }): string {
   const raw = String(row.url ?? '')
   if (isImageFile(String(row.kind ?? ''), raw)) return watermarkedFileUrl(row.id)
   const key = keyFromUrl(raw)
-  if (key) return signedFileUrlForKey(key, { mode: 'o' }).url
+  if (key) return signedFileUrlForKey(key, { mode: 'o', fileId: row.id }).url
   return raw
 }
 

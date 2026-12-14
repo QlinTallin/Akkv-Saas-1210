@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import type { PoolConnection } from 'mysql2/promise'
 import { requireAdmin, requireAuth, requireMerchant } from '../auth'
+import { config } from '../config'
 import { exec, one, query, tx, txExec } from '../db'
 import { ApiError, h, ok } from '../http'
 import { newId, newOrderNo } from '../lib/id'
@@ -33,6 +35,7 @@ import { buildZip } from '../lib/zip'
 import { keyFromUrl, buildKey, storage } from '../storage'
 import { deliveryChoiceOf } from '../lib/deliveryTarget'
 import { buildDeliveryZip } from '../lib/orderPackage'
+import { clearWatermarkCache, defaultWatermarkCacheDir } from '../lib/watermarkCache'
 import { assertOrderAccess, assertOwnOrder, assertPhotographerScope } from '../lib/ownership'
 import { isAdminForce, isMobileMerchant, MOBILE_ONLY_MESSAGE } from '../lib/clientSource'
 import { assertStoredFileUrl, fetchExportBuffer } from '../lib/net'
@@ -65,6 +68,23 @@ function statusLabel(status: string): string {
 
 async function log(orderId: string, action: string, actorId: string, payload?: unknown): Promise<void> {
   await exec('INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
+    newId(),
+    orderId,
+    action,
+    actorId,
+    payload ? JSON.stringify(payload) : null,
+  ])
+}
+
+/** 事务内写日志（审计第 4/5 条）：和主操作同生共死，主操作失败时日志一起回滚 */
+async function logTx(
+  conn: PoolConnection,
+  orderId: string,
+  action: string,
+  actorId: string,
+  payload?: unknown,
+): Promise<void> {
+  await txExec(conn, 'INSERT INTO order_logs (id, order_id, action, actor_id, payload) VALUES (?,?,?,?,?)', [
     newId(),
     orderId,
     action,
@@ -1346,20 +1366,27 @@ adminRouter.delete(
       [req.params.fileId as string, order.id],
     )
     if (!row) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
-    await exec('DELETE FROM order_files WHERE id = ?', [row.id])
-    // 默认只删记录、保留底层文件：同一个对象可能被别的订单/参考资料/插件引用，
-    // 历史上就因为复用了 URL 而误删过用户的真图（2026-12-06）。
-    // 真要清盘时显式带 ?purge=1。
+    // 审计第 4 条：删记录 / 清交付链接 / 写日志放同一事务，避免"记录删了日志没写"。
+    // 缓存与对象存储属于外部副作用，放提交之后。
     const purge = String(req.query.purge ?? '') === '1'
     const key = keyFromUrl(row.url)
+    await tx(async (conn) => {
+      await txExec(conn, 'DELETE FROM order_files WHERE id = ?', [row.id])
+      // 默认只删记录、保留底层文件：同一个对象可能被别的订单/参考资料/插件引用，
+      // 历史上就因为复用了 URL 而误删过用户的真图（2026-12-06）。
+      // 真要清盘时显式带 ?purge=1。
+      // bug3：删掉的正是当前交付链接（orders.download_url）指向的文件时，必须把链接一起清掉。
+      // 真机：商家先传 final 生成 download_url，再删掉该文件，url 残留 → 客户选图阶段就看到取件链接。
+      if (order.download_url && order.download_url === row.url) {
+        await txExec(conn, 'UPDATE orders SET download_url = NULL WHERE id = ?', [order.id])
+        await logTx(conn, order.id, 'download_url_cleared', req.user!.id, { url: row.url })
+      }
+      await logTx(conn, order.id, 'file_remove', req.user!.id, { name: row.url })
+    })
+    // 提交后清外部副作用：① 显式 ?purge=1 才清对象存储；② 水印磁盘缓存一律清
+    // （否则删记录后旧 watermarked URL 还能命中缓存继续出图）。
     if (purge && key) await storage().remove(key).catch(() => undefined)
-    // bug3：删掉的正是当前交付链接（orders.download_url）指向的文件时，必须把链接一起清掉。
-    // 真机：商家先传 final 生成 download_url，再删掉该文件，url 残留 → 客户选图阶段就看到取件链接。
-    if (order.download_url && order.download_url === row.url) {
-      await exec('UPDATE orders SET download_url = NULL WHERE id = ?', [order.id])
-      await log(order.id, 'download_url_cleared', req.user!.id, { url: row.url })
-    }
-    await log(order.id, 'file_remove', req.user!.id, { name: row.url })
+    clearWatermarkCache(defaultWatermarkCacheDir(config.upload.dir, config.upload.cacheSubdir), row.id)
     ok(res, { ok: true })
   }),
 )

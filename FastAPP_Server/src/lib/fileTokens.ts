@@ -39,6 +39,15 @@ export interface FileTokenPayload {
   /** 水印宽度；0 = 原尺寸 */
   width: number
   mode: FileTokenMode
+  /**
+   * 绑定来源 order_files.id（审计第 4 条）。
+   *
+   * 只对「由 order_files 行派生」的 key 签名地址追加（第 5 段）；访问时先确认
+   * 这条记录仍存在，删记录后旧链接立刻 404，不会靠对象存储里的残留文件继续可用。
+   * 没有来源行的地址（交付 ZIP、retouch_images 老字段、插件下载）不带此段，
+   * 老 token（4 段）也继续有效。
+   */
+  boundFileId?: string
 }
 
 export type FileTokenCheck =
@@ -64,8 +73,10 @@ function safeEqualHex(a: string, b: string): boolean {
 
 /** 签发 token（payload 的 exp 由调用方给，单位秒） */
 export function signFileToken(payload: FileTokenPayload, secret = config.fileSigningSecret): string {
-  const raw = `${payload.subject}.${payload.exp}.${payload.width}.${payload.mode}`
-  const encoded = b64url(raw)
+  const parts: Array<string | number> = [payload.subject, payload.exp, payload.width, payload.mode]
+  // 只有带来源文件的地址才有第 5 段；不带时历史 token 形状完全不变
+  if (payload.boundFileId) parts.push(payload.boundFileId)
+  const encoded = b64url(parts.join('.'))
   return `${encoded}.${hmacHex(encoded, secret)}`
 }
 
@@ -84,14 +95,17 @@ export function verifyFileToken(token: string, secret = config.fileSigningSecret
     return { ok: false, reason: 'invalid' }
   }
   const parts = raw.split('.')
-  if (parts.length !== 4) return { ok: false, reason: 'invalid' }
+  // 4 段 = 历史/无来源 token；5 段 = 带 boundFileId 的订单文件 token
+  if (parts.length !== 4 && parts.length !== 5) return { ok: false, reason: 'invalid' }
   const [subject, expRaw, widthRaw, modeRaw] = parts as [string, string, string, string]
   const exp = Number(expRaw)
   const width = Number(widthRaw)
   if (!subject || !Number.isFinite(exp) || !Number.isFinite(width)) return { ok: false, reason: 'invalid' }
   if (modeRaw !== 'w' && modeRaw !== 'o') return { ok: false, reason: 'invalid' }
+  const boundFileId = parts[4]
+  if (boundFileId !== undefined && !/^[0-9a-z]{26}$/.test(boundFileId)) return { ok: false, reason: 'invalid' }
   if (exp * 1000 <= nowMs) return { ok: false, reason: 'expired' }
-  return { ok: true, payload: { subject, exp, width, mode: modeRaw } }
+  return { ok: true, payload: { subject, exp, width, mode: modeRaw, ...(boundFileId ? { boundFileId } : {}) } }
 }
 
 /** 文件 id → subject */
@@ -145,17 +159,34 @@ export function signedFileUrlForId(
   return { url: `${base}/api/files/signed/${token}`, exp, expiresAt: new Date(exp * 1000).toISOString() }
 }
 
-/** 签发面向对象存储 key 的短时地址（下载包、旧 URL 兜底） */
+/**
+ * 签发面向对象存储 key 的短时地址（下载包、旧 URL 兜底）。
+ *
+ * 传 `fileId` 时把来源 order_files.id 绑进 token（审计第 4 条）：路由会先确认
+ * 该文件记录仍存在，删记录后旧签名地址返回 404。
+ */
 export function signedFileUrlForKey(
   key: string,
-  opts: { mode?: FileTokenMode; width?: number; ttlSeconds?: number; nowMs?: number; secret?: string; publicBase?: string } = {},
+  opts: {
+    mode?: FileTokenMode
+    width?: number
+    ttlSeconds?: number
+    nowMs?: number
+    secret?: string
+    publicBase?: string
+    /** 来源 order_files.id；有就绑定 */
+    fileId?: string
+  } = {},
 ): SignedFileUrl {
   const nowMs = opts.nowMs ?? Date.now()
   const ttl = opts.ttlSeconds ?? FILE_TOKEN_TTL_SECONDS
   const exp = Math.floor(nowMs / 1000) + ttl
   const mode = opts.mode ?? 'o'
   const width = mode === 'w' ? (opts.width ?? DEFAULT_WATERMARK_WIDTH) : 0
-  const token = signFileToken({ subject: storageKeySubject(key), exp, width, mode }, opts.secret)
+  const token = signFileToken(
+    { subject: storageKeySubject(key), exp, width, mode, ...(opts.fileId ? { boundFileId: opts.fileId } : {}) },
+    opts.secret,
+  )
   const base = (opts.publicBase ?? config.publicBase).replace(/\/+$/, '')
   return { url: `${base}/api/files/signed/${token}`, exp, expiresAt: new Date(exp * 1000).toISOString() }
 }

@@ -14,6 +14,7 @@ import {
   type FileTokenMode,
 } from '../lib/fileTokens'
 import { isRasterImage, watermarkImage } from '../lib/watermark'
+import { watermarkCachePath } from '../lib/watermarkCache'
 import { keyFromUrl, storage } from '../storage'
 
 /**
@@ -210,10 +211,16 @@ export function createFilesRouter(overrides: Partial<FilesDeps> = {}): Router {
     h(async (req, res) => {
       const check = verifyFileToken(String(req.params.token ?? ''), deps.secret, deps.now())
       if (!check.ok) throw tokenError(check.reason)
-      const { subject, width, mode } = check.payload
+      const { subject, width, mode, boundFileId } = check.payload
 
       const key = storageKeyOfSubject(subject)
       if (key) {
+        // 审计第 4 条：由 order_files 行派生的签名地址，必须先确认记录还在。
+        // 否则删掉 order_files 后，只要对象存储里的文件还在，旧签名 URL 就一直能取到原图。
+        if (boundFileId) {
+          const bound = await deps.loadFile(boundFileId)
+          if (!bound || keyFromUrl(bound.url) !== key) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
+        }
         const body = await deps.readStorageKey(key)
         if (!body) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
         const contentType = mimeOf(key)
@@ -247,18 +254,21 @@ export function createFilesRouter(overrides: Partial<FilesDeps> = {}): Router {
       const fileId = String(req.params.fileId ?? '')
       if (!FILE_ID_RE.test(fileId)) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
       const width = clampWatermarkWidth(req.query.w)
-      const cachePath = join(deps.cacheDir, `${fileId}-${width}.jpg`)
-      if (existsSync(cachePath)) {
-        res.type('image/jpeg').set('Cache-Control', 'public, max-age=86400').send(readFileSync(cachePath))
-        return
-      }
-
+      // 审计第 4 条：先查 order_files 记录，再读磁盘缓存。
+      // 旧实现先看缓存 —— 删了记录之后旧 URL 还能命中缓存继续出图，等于没删干净。
       const row = await deps.loadFile(fileId)
       if (!row) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
       const contentType = mimeOf(row.name || row.url)
       if (!isRasterImage(contentType, row.name || row.url)) {
         throw new ApiError(415, '该文件不是图片，无法生成水印预览', 'NOT_AN_IMAGE')
       }
+
+      const cachePath = watermarkCachePath(deps.cacheDir, fileId, width)
+      if (existsSync(cachePath)) {
+        res.type('image/jpeg').set('Cache-Control', 'public, max-age=86400').send(readFileSync(cachePath))
+        return
+      }
+
       const body = await deps.readOriginal(row)
       if (!body) throw ApiError.notFound('文件不存在', 'FILE_NOT_FOUND')
 
