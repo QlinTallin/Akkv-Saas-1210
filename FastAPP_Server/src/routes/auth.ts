@@ -9,10 +9,46 @@ import { jscode2session } from '../lib/wechat'
 import { toDateTimeStr, cnNow } from '../lib/time'
 import { FixedWindowLimiter, clientIp } from '../lib/rateLimit'
 import { verifyPassword } from '../lib/password'
+import {
+  PHONE_CODE_LOCK_MINUTES,
+  checkPhoneCode,
+  phoneCodeError,
+  type PhoneCodeRow,
+} from '../lib/phoneCode'
 
 export const authRouter = Router()
 
 const PHONE_RE = /^1[3-9]\d{9}$/
+
+/** 取验证码时顺带把 DB 侧的 locked / expired 算成布尔，避免 JS 解析 DATETIME 时区 */
+const PHONE_CODE_SELECT = `SELECT code, attempts,
+  (locked_until IS NOT NULL AND locked_until > NOW(3)) AS locked,
+  (expires_at <= NOW(3)) AS expired
+  FROM phone_codes WHERE phone = ? LIMIT 1`
+
+/**
+ * 校验短信验证码（绑定手机号 / 手机号登录共用）。
+ *
+ * 规则（审计第三轮第 1 条）：5 分钟有效、一次性、连续错 5 次锁 10 分钟。
+ * 错误码按老前端契约给 400：CODE_NOT_SENT / CODE_EXPIRED / CODE_WRONG / TOO_MANY_ATTEMPTS；
+ * 一次性由调用方在成功路径 DELETE 掉验证码（这里只校验，不消费）。
+ */
+async function assertPhoneCode(phone: string, code: string): Promise<void> {
+  const row = await one<PhoneCodeRow>(PHONE_CODE_SELECT, [phone])
+  const verdict = checkPhoneCode(row, code)
+  if (verdict.kind === 'ok') return
+  if (verdict.kind === 'wrong') {
+    const lockedUntil = verdict.lock
+      ? toDateTimeStr(new Date(cnNow().getTime() + PHONE_CODE_LOCK_MINUTES * 60_000))
+      : null
+    await exec('UPDATE phone_codes SET attempts = ?, locked_until = ? WHERE phone = ?', [
+      verdict.attempts,
+      lockedUntil,
+      phone,
+    ])
+  }
+  throw phoneCodeError(verdict)
+}
 
 interface UserRow {
   id: string
@@ -140,6 +176,15 @@ authRouter.post(
     const { phone } = z.object({ phone: z.string() }).parse(req.body)
     if (!PHONE_RE.test(phone)) throw ApiError.badRequest('手机号格式不正确', 'BAD_PHONE')
 
+    // 锁定期内不发新码：否则「错 5 次锁 10 分钟」可以靠重新获取验证码绕过
+    const state = await one<{ locked: number }>(
+      'SELECT (locked_until IS NOT NULL AND locked_until > NOW(3)) AS locked FROM phone_codes WHERE phone = ? LIMIT 1',
+      [phone],
+    )
+    if (state && Number(state.locked) === 1) {
+      throw ApiError.badRequest('验证码连续输错太多次，请 10 分钟后再试', 'TOO_MANY_ATTEMPTS')
+    }
+
     const recent = await one<{ created_at: string }>(
       'SELECT created_at FROM phone_codes WHERE phone = ? LIMIT 1',
       [phone],
@@ -152,9 +197,9 @@ authRouter.post(
     const code = config.devLogin ? (process.env.DEV_SMS_CODE ?? '1234') : newSmsCode()
     const expires = new Date(cnNow().getTime() + 5 * 60 * 1000)
     await exec(
-      `INSERT INTO phone_codes (phone, code, expires_at, attempts, created_at)
-       VALUES (?, ?, ?, 0, ?)
-       ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, created_at = VALUES(created_at)`,
+      `INSERT INTO phone_codes (phone, code, expires_at, attempts, locked_until, created_at)
+       VALUES (?, ?, ?, 0, NULL, ?)
+       ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, locked_until = NULL, created_at = VALUES(created_at)`,
       [phone, code, toDateTimeStr(expires), toDateTimeStr(cnNow())],
     )
 
@@ -177,19 +222,9 @@ authRouter.post(
     const { phone, code } = z.object({ phone: z.string(), code: z.string() }).parse(req.body)
     if (!PHONE_RE.test(phone)) throw ApiError.badRequest('手机号格式不正确', 'BAD_PHONE')
 
-    const row = await one<{ code: string; expires_at: string; attempts: number }>(
-      'SELECT code, expires_at, attempts FROM phone_codes WHERE phone = ? LIMIT 1',
-      [phone],
-    )
-    if (!row) throw ApiError.badRequest('请先获取验证码', 'CODE_NOT_SENT')
-    if (new Date(row.expires_at.replace(' ', 'T') + '+08:00').getTime() < Date.now()) {
-      throw ApiError.badRequest('验证码已过期', 'CODE_EXPIRED')
-    }
-    if (row.attempts >= 5) throw ApiError.badRequest('尝试次数过多，请重新获取', 'TOO_MANY_ATTEMPTS')
-    if (row.code !== code) {
-      await exec('UPDATE phone_codes SET attempts = attempts + 1 WHERE phone = ?', [phone])
-      throw ApiError.badRequest('验证码不正确', 'CODE_WRONG')
-    }
+    // 验证码校验统一走 assertPhoneCode：5 分钟有效 / 错 5 次锁 10 分钟
+    await assertPhoneCode(phone, code)
+    // 一次性：成功即作废，同一个码不能用第二次
     await exec('DELETE FROM phone_codes WHERE phone = ?', [phone])
 
     let user = await one<UserRow>(
@@ -318,8 +353,14 @@ authRouter.get(
 )
 
 // ------------------------------------------------------------
-// 绑定手机号：POST /api/bind-phone { phone }
+// 绑定手机号：POST /api/bind-phone { phone, code }
 // 游客/微信用户把手机号补上，之后用手机号也能登录同一账号
+//
+// 审计第三轮第 1 条：以前只要登录态就接受任意 phone，可以把别人的未占用号码
+// 绑到自己账号（账号劫持的入口）。现在必须带短信验证码，且：
+//   - 验证码 5 分钟有效、一次性、错 5 次锁 10 分钟（与手机号登录共用一套规则）
+//   - 目标号码已属于别人 → 409 PHONE_TAKEN
+//   - 绑定成功只改 users.phone / is_guest，不动令牌、密码、权限等其它东西
 //
 // 注意：这条按契约挂在 /api 下（不是 /api/auth），因为小程序端
 // `EP.bindPhone` 就是 '/api/bind-phone'。挂在 /api/auth 下会 404。
@@ -330,14 +371,25 @@ bindPhoneRouter.post(
   '/bind-phone',
   requireAuth,
   h(async (req, res) => {
-    const { phone } = z.object({ phone: z.string() }).parse(req.body)
+    const { phone, code } = z
+      .object({ phone: z.string(), code: z.string().trim().min(1).max(10) })
+      .parse(req.body)
     if (!PHONE_RE.test(phone)) throw ApiError.badRequest('手机号格式不正确', 'BAD_PHONE')
+
+    // 先验码：码不对直接 400（错误次数在 assertPhoneCode 里累计/上锁）
+    await assertPhoneCode(phone, code)
 
     const owner = await query<{ id: string }>(
       'SELECT id FROM users WHERE phone = ? AND id <> ?',
       [phone, req.user!.id],
     )
     if (owner.length) throw ApiError.conflict('该手机号已绑定其它账号', 'PHONE_TAKEN')
+
+    // 一次性消费：DELETE 带 code 条件，并发下只有一个人能成功；被别人先用掉 → 400
+    const consumed = await exec('DELETE FROM phone_codes WHERE phone = ? AND code = ?', [phone, code])
+    if (!consumed.affectedRows) {
+      throw ApiError.badRequest('验证码已使用，请重新获取', 'CODE_USED')
+    }
 
     await exec('UPDATE users SET phone = ?, is_guest = 0 WHERE id = ?', [phone, req.user!.id])
     const user = await findById(req.user!.id)

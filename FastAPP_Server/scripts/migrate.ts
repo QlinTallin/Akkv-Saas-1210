@@ -124,6 +124,9 @@ async function main(): Promise<void> {
   // 设备件数：同一型号可能带多件（“我有四个 AD200Pro，每次出门可能不止带一个”）。
   // 老数据一律补 1；接口层再按 1–99 夹取，这里只负责落列。
   await ensureColumns(conn, 'plan_equipment', [['qty', 'INT NOT NULL DEFAULT 1 COMMENT \'携带件数（1-99）\'']])
+  // 验证码锁定时间（审计第三轮第 1 条）：连续输错 5 次锁 10 分钟，NULL = 未锁。
+  // 之前只有 attempts 计数，超过 5 次也只是拒这一次，换个号码/重发就能继续试。
+  await ensureColumns(conn, 'phone_codes', [['locked_until', 'DATETIME(3) NULL']])
 
   const [doneRows] = await conn.query<mysql.RowDataPacket[]>('SELECT version FROM schema_migrations')
   const done = new Set(doneRows.map((r) => String(r.version)))
