@@ -1,11 +1,11 @@
 @echo off
 cd /d "%~dp0"
 set "MSG=%*"
-if "%MSG%"=="" set "MSG=保存进度"
+if "%MSG%"=="" set "MSG=save progress"
 git add -A
 git commit -m "%MSG%" 2>nul
-if errorlevel 1 echo （没有新的改动，或提交被拒）
+if errorlevel 1 echo (nothing to commit, or rejected)
 echo.
-echo 最近三次提交：
+echo last 3 commits:
 git --no-pager log --oneline -3
 pause
